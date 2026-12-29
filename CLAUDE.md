@@ -32,15 +32,15 @@ is settled, as is D1 (build the package); the others are proposals.
 
 ## Current state
 
-Stages 0 to 5 of [.agents/roadmap.md](.agents/roadmap.md) are done: Rayforce
+Stages 0 to 6 of [.agents/roadmap.md](.agents/roadmap.md) are done: Rayforce
 is vendored, R runs Rayfall text in it, data frames go in and come back, with
 zutempo's times to the nanosecond, and the verbs build queries on rows, groups
-and two tables.
+and two tables, by equal keys and by time.
 Exported: `ray_table()`, `ray_eval()`, `ray_filter()`, `ray_select()`,
-`ray_arrange()`, `ray_group()`, `ray_join()`, `ray_pivot()`, `ray_collect()`,
-`ray_explain()`, `ray_runtime_info()`, `ray_set_threads()`. A table and a query
-have `as.data.frame()` and `as_tibble()` methods. There are no as-of or window
-joins and no store on disk yet.
+`ray_arrange()`, `ray_group()`, `ray_join()`, `ray_asof_join()`,
+`ray_window_join()`, `ray_pivot()`, `ray_collect()`, `ray_explain()`,
+`ray_runtime_info()`, `ray_set_threads()`. A table and a query have
+`as.data.frame()` and `as_tibble()` methods. There is no store on disk yet.
 
 ## Versions and dependents
 
@@ -99,7 +99,11 @@ and run `kill` and `rm`. `tests/c/rfl-suite.sh` refuses outside CI.
 - `R/group.R`: `ray_group()`. An aggregate becomes the engine's own in an inner
   `select` and a guard on it in an outer one (`aggregate_node()`).
 - `R/join.R`: `ray_join()`. `join_sides()` prepares two queries for any of the
-  engine's joins: new ids for `y`, keys of one type.
+  engine's joins: new ids for `y`, keys of one type, which `type_of` chooses.
+- `R/asof.R`: `ray_asof_join()`, and `time_keys()`, the keys of both joins by time.
+- `R/window.R`: `ray_window_join()`. `window_ends()` makes the window's width digits,
+  and `window_bounds()` each row's first and last time. `window_node()` takes the
+  place of `aggregate_node()` where the engine is wrong in a window.
 - `R/pivot.R`: `ray_pivot()`. It runs a query for the names of the columns; no
   other verb runs one.
 - `R/translate.R`: `translate()` makes a Rayfall tree of an R expression. The
@@ -173,6 +177,14 @@ Fixed by the design. Add others when a stage establishes them.
   and reading them can crash R. No verb does it, but the text of `ray_eval()` can.
 - **An engine function passed as an argument** is a `rayfall_function()` in the
   tree, or the check for rebound ones does not see it.
+- **A window join takes only a column made before, `h1` and so on**: the engine drops
+  an expression in silence. And an aggregate that is right in `ray_group()` can be
+  wrong there; the reasons are in design §5.2. Test a new one with
+  `expect_window_like_dt()`.
+- **A window's width is never a double on the way to the engine**, unless it was given
+  as one. `window_ends()` has the engine split it in two exact parts.
+- **`asof-join` is not told that a time is of 32 bits**: it reads 64. `time_type()`
+  widens it.
 - **The engine sorts -0 before 0**, so a double is sorted as `x + 0.0`.
 - **An untranslatable function in a verb is an error that names it**, never a
   silent fallback to R (§5, D7).
@@ -198,6 +210,8 @@ Fixed by the design. Add others when a stage establishes them.
   x86_64 and arm64, so a green local run says nothing about CI there.
   `expect_groups_like_dt()` and `expect_joins_like_dt()` compare with data.table,
   which works only when called from outside a package's namespace (`by_groups()`).
+  `expect_asof_like_dt()` and `expect_window_like_dt()` do so for the joins by time,
+  and need bit64 too.
 - `tests/c/test_convert.c`: the conversion loops, at the limits of each type.
 - `tests/c/test_host.c`: the host side, and every place a patch changed. Both
   programs run one process per case (`cases.h`), because the fatal flag cannot

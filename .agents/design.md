@@ -293,6 +293,16 @@ second and prints its times. It uses fewer rows on a build where one query
 takes over half a second, such as the one for coverage. The spike's
 40-million-row sort took up to 1.45 s.
 
+**An as-of join does not stop** (Stage 6, 2026-12-29). The engine looks for no
+interrupt in it, so Ctrl-C takes effect when the join is done. The runs above did not
+show that, because their rows were in the order of time, which is fast. In no order,
+10 million rows on an M-series Mac took 7.7 s, and a Ctrl-C in the first 0.3 s was
+heard after 7.3 s. In order the same join took 0.4 s, and 40 million rows 2.4 s. A
+window join is the same while it sorts `y`, up to 1.8 s there, and stops at once after
+that. The result is dropped in all cases. `ray_arrange()` before the join helps, and
+the documentation says so: both tables sorted, and then joined, took 1.4 s. The engine
+is not patched for this; whether to is open.
+
 An interrupt is not an error. R code gets a condition of the classes
 `zuray_interrupt` and `interrupt`, and then the top level, as from R's own
 Ctrl-C (2026-12-29).
@@ -414,6 +424,31 @@ Decided in Stage 5, for groups, joins and pivots (2026-12-29):
 - **A pivot of no rows has only the columns in `rows`**, for there are no values to
   name others.
 
+Decided in Stage 6, for as-of and window joins (2026-12-29):
+
+- **The rows of a result are those of `x`, in their order**, each once. In other joins
+  there is no order.
+- **`NA` matches nothing**, in a key or in a time, in both joins. In a window join the
+  engine would match it to `NA`.
+- **Of equal times the last row of `y` counts** in an as-of join, as in data.table with
+  `mult = "last"`. The time in the result is that of `x`.
+- **`NULL` in place of keys makes all rows candidates**, in `on` and `.on`. They have
+  no default, so that nobody forgets them.
+- **A time is a date-time, a date, a time of day, a duration, an integer or an
+  `int64`.** The two times match in type as keys do. A double is refused, as a time and
+  as a key, and so is text in `STR`: the engine takes neither.
+- **Both ends of a window are included.** `.window` is two values, the earlier one
+  first: a `difftime` or a `duration`, a number for an integer, and either for a date.
+- **A window is exact.** A `duration`'s nanoseconds go to the engine as digits. A part
+  of a day, for a date, or of any unit reaches no value beyond it. An end past the
+  engine's last time stops there and does not wrap round.
+- **In a window join an aggregate takes the columns of `.y`, and all else those of
+  `.x`.** So the two may have columns of one name. A column of `.x` alone in an
+  aggregate is an error. The columns of `.y` are not in the result.
+- **A window without rows** gives 0 for `n()` and `sum()`, and `NA` for all others, as
+  a group of no values does.
+- **`sd()` and `var()` can be `NA` in a window for lack of digits** (§5.2).
+
 `ray_eval()` returns a scalar or a vector as an R vector, with the types of §6,
 and a table as a data frame. A dict, a list or a function, for which R has no
 one form, is an engine handle (2026-12-29).
@@ -529,7 +564,23 @@ rules differ:
   unless sorted.
 - **Window joins.** `median` is refused, because the engine returned null
   for every window. Expression arguments are computed as columns first,
-  because the engine dropped them.
+  because the engine dropped them. More of v3.6.0's faults there (2026-12-29):
+  - `min`, `max`, `first` and `last` of a `TIMESPAN` keep one byte of eight. They run
+    on 64-bit integers.
+  - `first` and `last` of a logical are not set where a window has no rows. They run
+    on integers.
+  - The mean of 64-bit integers and times adds in 64 bits and wraps round. It runs on
+    doubles, and for a date-time on days and the rest of the day apart.
+  - Text is refused. Its `first` and `last` are found by row number, and its `min` and
+    `max` by place in the sorted order.
+  - `sd` and `var` subtract two large numbers, and no digit is right for values far
+    from 0. They run a second time on the values less their mean over all rows with
+    the same keys, and the better one is taken. The variance of equal values is 0. One
+    that is less than 1e-10 of the squared mean would have few right digits, so it is
+    `NA`, and the documentation says so.
+- **As-of joins (2026-12-29).** The engine reads a time of 32 bits as 64, past the end
+  of the column, so an integer is widened. It orders a double by its bits, wrongly
+  below 0, so a double is refused.
 
 ## 6. Types
 

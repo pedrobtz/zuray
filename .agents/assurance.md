@@ -49,6 +49,8 @@ not an oracle.
 | Sorting by `ray_arrange()` | `data.table::setorderv()`, with ties and up to four keys of any type | `test-arrange.R` |
 | Aggregates of groups by `ray_group()` | data.table's on the same groups, with bit64 for the sums of integers: groups that are all `NA`, in part `NA` and of one row, `NA` as a key, no rows, 150,000 rows; base R for expressions of aggregates | `test-group.R`, `helper-oracle.R` |
 | Joins by `ray_join()` | data.table's `merge()`: duplicate, missing and `NA` keys of every type and of two types, no rows, 100,000 rows | `test-join.R` |
+| As-of joins by `ray_asof_join()` | data.table's rolling join, on 1 and 2 threads: every type of time, equal and duplicate times, a time before the first, `NA` keys and times, unsorted and no rows; known instants one nanosecond apart | `test-asof.R`, `helper-oracle.R` |
+| Window joins by `ray_window_join()` | data.table's non-equi join with `by = .EACHI`, with bit64 for the sums of integers, on 1 and 2 threads: every aggregate but the median of every type, every type of time, empty windows, `NA`, no rows; at both ends and one nanosecond either side the rows that a sum of powers of 2 names | `test-window.R`, `helper-oracle.R` |
 | Pivots by `ray_pivot()` | data.table's `dcast()`, with missing cells; for the names known text, also in a session with another locale, time zone and options | `test-pivot.R` |
 | Column names in a query | the same query on plain names | `test-names.R` |
 | The Rayfall that `ray_explain()` shows | `ray_collect()`'s rows, from the text run by `ray_eval()` with the values in its comments | `test-explain.R` |
@@ -95,6 +97,8 @@ cannot apply.
 | `int64` `+`, `-` and `*` in a verb, ± (2^63 - 1) | integers | `test-translate.R`: the same, and 3037000499 and 3037000500 squared |
 | `sum()` of integers in `ray_group()`, ± (2^63 - 1) | integers | `test-group.R`: the last one inside and the first outside, both ends, and once and twice around |
 | `n()` and `sum()` of a logical, 2^31 - 1 | rows | `test-group.R`: the Rayfall for it at 2^31 - 2 to 2^31, for no test makes so many rows |
+| Ends of a window, ± (2^63 - 1) ns, or days, milliseconds or integers of the time | the time's unit | `test-window.R`: from the engine's first and last time and from 0, widths of 0, 1 and 2^63 - 1; for dates past 2^31 - 1 days |
+| `sd()` and `var()` in a window, a mean of 1e5 deviations | ratio | `test-window.R`: 0.9e5 and 1.1e5 |
 | Numbers as names in `ray_pivot()`, 15 digits | digits | `test-pivot.R`: two that differ in the 16th, which get 17 |
 | A double written as text, 15 digits from 1e-7 to 1e15 | numbers | `test-translate.R`: 80,000 random ones from 1e-8 to 1e16, read back by the engine |
 | Rows of a data frame, 2^31 - 1 | rows | `test-refuse.R`: 2^31, with the number faked; no test makes 2^31 - 1 |
@@ -106,6 +110,12 @@ may recurse end in a classed error (`test-eval.R`).
 ## Interrupts
 
 `test-interrupt.R` sends a fresh R process a real Ctrl-C during a group-by, a
-sort, an as-of join and a copy each way, on Linux, macOS and Windows. Not tested: the stop
-button of a graphical console. It is heard where R hears a time limit, which
-is tested.
+sort, an as-of join, a window join and a copy each way, on Linux, macOS and Windows.
+Also there: an as-of and a window join that are stopped return no table.
+
+The engine does not look for an interrupt during an as-of join, nor while a window
+join sorts. The tests of these use rows in the order of time, which are joined within
+a second; ten million in no order took some eight (design §4.5).
+
+Not tested: the stop button of a graphical console. It is heard where R hears a time
+limit, which is tested.
