@@ -32,9 +32,11 @@ if [ "$os" = ubuntu ]; then
   echo "::group::C tests under valgrind"
   sudo apt-get update -qq
   sudo apt-get install -y -qq valgrind > /dev/null
-  tests/c/run-tests.sh tests/c/build/plain/test_host \
-    valgrind -q --error-exitcode=9 --leak-check=full \
-    --show-leak-kinds=definite,indirect --errors-for-leak-kinds=definite,indirect
+  for program in test_convert test_host; do
+    tests/c/run-tests.sh tests/c/build/plain/$program \
+      valgrind -q --error-exitcode=9 --leak-check=full \
+      --show-leak-kinds=definite,indirect --errors-for-leak-kinds=definite,indirect
+  done
   echo "::endgroup::"
 else # upstream-suite.yaml has Linux
   echo "::group::Upstream's tests"

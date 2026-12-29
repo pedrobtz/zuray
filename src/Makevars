@@ -8,7 +8,7 @@ PKG_CFLAGS = $(C_VISIBILITY) -pthread
 PKG_LIBS = -pthread
 
 # Every .c file in vendor/rayforce, which tools/verify-vendor checks.
-OBJECTS = zuray.o zuray_host.o zuray_net.o \
+OBJECTS = zuray.o zuray_convert.o zuray_host.o zuray_net.o \
   vendor/rayforce/src/core/block.o \
   vendor/rayforce/src/core/crc32.o \
   vendor/rayforce/src/core/morsel.o \
