@@ -298,10 +298,11 @@ engine looked for no interrupt in an as-of join, nor while a window join sorts `
 runs with 10 million rows in no order on an M-series Mac a Ctrl-C was heard after up to
 19 s, and in the sort after up to 5 s. Patch 0010 looks once in 65,536 rows, as the
 engine's other serial loops do, and there also calls the progress callback, on the main
-thread alone. In the same runs it is now heard within 0.02 s. The cost is about 1% for
-the sort in an as-of join, and none that could be measured elsewhere. It looks too
-where the join searches an index of parts for each symbol (§5). To the engine too
-a cancelled join is now an error, which has freed what it held.
+thread alone. In the same runs it is now heard within 0.02 s. The cost is about 1% of
+an as-of join, and none that could be measured in a window join. It looks too where the
+join searches an index of parts for each symbol (§5), and where it asks of each row
+whether a key is null: a build without optimisation needs over a second for that. To
+the engine too a cancelled join is now an error, which has freed what it held.
 
 An interrupt is not an error. R code gets a condition of the classes
 `zuray_interrupt` and `interrupt`, and then the top level, as from R's own

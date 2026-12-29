@@ -570,11 +570,13 @@ static void cancel_asof(void)
     cancel_join("(asof-join [t] x (select {from: y t: t v: v}))",
                 "(asof-join [t] x (select {from: by_t t: t v: v}))", 60);
     cancel_join("(asof-join [k t] d e)", "(asof-join [k t] d (xasc e ['t]))", 60);
-    /* `y` by time, with one group of rows and with many */
+    /* `y` by time, with one group of rows and with many. A symbol can be null, so
+     * there are ten looks more while the join asks each one */
     cancel_join("(asof-join [t] x (select {from: by_t t: t v: v}))",
                 "(asof-join [t] x (select {from: y t: t v: v}))", 20);
     cancel_join("(asof-join [k t] x by_t)", "(asof-join [k t] x y)", 12);
-    cancel_join("(asof-join [s k t] x by_t)", "(asof-join [s k t] x y)", 12);
+    cancel_join("(asof-join [s k t] x by_t)", "(asof-join [s k t] x y)", 31);
+    cancel_join("(asof-join [s t] x by_t)", "(asof-join [s t] x y)", 44);
     /* `y` by time within each key */
     cancel_join("(asof-join [k t] x by_k)", "(asof-join [k t] x y)", 12);
     cancel_join("(asof-join [s k t] x by_kst)", "(asof-join [s k t] x y)", 12);

@@ -4809,17 +4809,17 @@ static ray_t* exec_window_join_flat(ray_graph_t* g, ray_op_t* op,
     if (left_n > 0) memset(lt_null, 0, (size_t)left_n);
     if (right_n > 0) memset(rt_null, 0, (size_t)right_n);
     if (ray_vec_may_have_nulls(lt_time_vec))
-        for (int64_t i = 0; i < left_n; i++)
+        for (int64_t i = 0; i < left_n && !RAY_ROW_CANCELLED(i, left_n); i++)
             if (ray_vec_is_null(lt_time_vec, i)) lt_null[i] = 1;
     if (ray_vec_may_have_nulls(rt_time_vec))
-        for (int64_t i = 0; i < right_n; i++)
+        for (int64_t i = 0; i < right_n && !RAY_ROW_CANCELLED(i, right_n); i++)
             if (ray_vec_is_null(rt_time_vec, i)) rt_null[i] = 1;
     for (uint32_t k = 0; k < n_eq; k++) {
         if (ray_vec_may_have_nulls(lt_eq[k]))
-            for (int64_t i = 0; i < left_n; i++)
+            for (int64_t i = 0; i < left_n && !RAY_ROW_CANCELLED(i, left_n); i++)
                 if (ray_vec_is_null(lt_eq[k], i)) lt_null[i] = 1;
         if (ray_vec_may_have_nulls(rt_eq[k]))
-            for (int64_t i = 0; i < right_n; i++)
+            for (int64_t i = 0; i < right_n && !RAY_ROW_CANCELLED(i, right_n); i++)
                 if (ray_vec_is_null(rt_eq[k], i)) rt_null[i] = 1;
     }
 
@@ -4846,6 +4846,7 @@ static ray_t* exec_window_join_flat(ray_graph_t* g, ray_op_t* op,
     int64_t* li_idx = NULL;
     int64_t* ri_idx = NULL;
     int64_t* match  = NULL;
+    if (ray_cancel_poll()) goto cancelled;   /* the passes above only stop */
 
     /* Primary strategy: hash-group the right side + per-left binary search
      * (no sorting of either side; a fresh CSR grouped index on a single eq
