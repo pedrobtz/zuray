@@ -42,3 +42,5 @@ jobs:
       # The vendored engine is 122 C files.
       env: |
         MAKEFLAGS=-j4
+      # R-devel has no binaries of the Suggests here; this gets them.
+      pre-install: Rscript tools/ci-binaries.R

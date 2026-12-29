@@ -10,8 +10,10 @@ vignette: >
 
 ```{r, include = FALSE}
 # Not evaluated: written from .agents/design.md before the API exists.
-# Switch eval on, and check the output, once the functions are in.
-knitr::opts_chunk$set(collapse = TRUE, comment = "#>", eval = FALSE)
+# Remove `eval = FALSE` from each chunk, and check the output, once the
+# functions are in. It is on each chunk, not in opts_chunk, because R CMD check
+# may run the extracted code, which does not see opts_chunk.
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
 ```
 
 zuray runs the Rayforce columnar engine inside R. It is for time-stamped
@@ -19,7 +21,7 @@ tables: matching each trade to the latest quote, and querying tables on disk
 without loading them. This page shows the planned interface on a few trades;
 the functions are not built yet.
 
-```{r setup}
+```{r setup, eval = FALSE}
 library(zuray)
 
 start <- as.POSIXct("2026-01-05 09:30:00", tz = "UTC")
@@ -42,7 +44,7 @@ quotes <- data.frame(
 `ray_table()` copies a data frame into the engine once. Queries then run
 there, and `ray_collect()` brings the result back as R vectors.
 
-```{r}
+```{r, eval = FALSE}
 rt <- ray_table(trades)
 
 ray_group(rt, by = "Symbol", qty = sum(Qty), price = mean(Price)) |>
@@ -55,7 +57,7 @@ A verb only adds a step to a query, so the engine can optimise the whole
 query before it runs. `ray_explain()` shows the query in Rayfall, the engine's
 own language.
 
-```{r}
+```{r, eval = FALSE}
 large <- ray_filter(rt, Qty >= 75L) |>
   ray_group(by = "Symbol", qty = sum(Qty))
 
@@ -66,7 +68,7 @@ ray_collect(large)
 Only a fixed set of functions is translated. Any other is an error that names
 the function, so a query never falls back to R unnoticed.
 
-```{r, error = TRUE}
+```{r, eval = FALSE, error = TRUE}
 ray_filter(rt, startsWith(Symbol, "A")) |>
   ray_collect()
 ```
@@ -76,7 +78,7 @@ ray_filter(rt, startsWith(Symbol, "A")) |>
 An as-of join gives each trade the most recent quote for its symbol. It is a
 verb of its own because trade and quote times rarely match exactly.
 
-```{r}
+```{r, eval = FALSE}
 ray_asof_join(rt, ray_table(quotes), on = "Symbol", by_time = "Time") |>
   ray_collect()
 ```
@@ -86,7 +88,7 @@ ray_asof_join(rt, ray_table(quotes), on = "Symbol", by_time = "Time") |>
 A splayed table is a directory with one file per column. `ray_open()` maps
 those files instead of loading them, and the same verbs work on the result.
 
-```{r}
+```{r, eval = FALSE}
 dir <- file.path(tempdir(), "trades")
 ray_write_splayed(rt, dir)
 

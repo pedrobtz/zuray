@@ -163,8 +163,10 @@ tag, the commit, a digest of the files taken and the patches applied (D17).
 v3.6.0 needs the same kinds of patch as v3.0.2 and carries two more
 releases of fixes. It is about 347,000 lines, against 240,000. The spike's
 source package is 4 MB. Installed, it takes 6.1 MB on Windows, 6.8 MB on
-macOS and 30.2 MB on Linux, where the cause was not investigated (probably
-debug symbols).
+macOS and 30.2 MB on Linux. The Linux size is debug information: R compiles
+with `-g` there and keeps it in the library, 24 MB of it (measured 2026-12-29;
+without it the library is 7.4 MB). `R CMD check` reports the size as INFO, not
+as a NOTE, so nothing is done about it.
 
 The networking can be left out, but `ops/system.c` and others still refer
 to it. One small file of stubs, `src/zuray_net.c`, supplies the missing
@@ -175,9 +177,13 @@ be read.
 
 `src/Makevars` lists the objects and passes only `-I`, `-include` and
 `-pthread`. It serves Windows too: every macro the engine needs is in
-`src/zuray_host.h`, the header put in front of each file (2026-12-29). `DESCRIPTION` asks for C17 with
-`SystemRequirements: USE_C17`. R's checks flag any `-O`, `-f`, `-m` or
-`-std` flag in `PKG_CFLAGS`, so neither upstream's `-march=native` nor its
+`src/zuray_host.h`, the header put in front of each file (2026-12-29).
+`DESCRIPTION` does not ask for a C standard (2026-12-29; the spike used
+`USE_C17`). The engine is C17 and compiles cleanly as C23 too, R's default,
+with GCC 16 and with clang. With `USE_C17`, R takes the compiler and its flags
+from `CC17` and `C17FLAGS`. The shared analyzer and UBSan jobs set only `CC` and
+`CFLAGS`, so they did not work. R's checks flag any `-O`, `-f`, `-m` or `-std`
+flag in `PKG_CFLAGS`, so neither upstream's `-march=native` nor its
 per-file strict floating-point flags (`FP_STRICT_*`) carry over. Without
 them, sums and means were bit-identical to upstream's release build, and
 `dev` and `var` differed by about 1e-13 relative. One risk remains: gcc on

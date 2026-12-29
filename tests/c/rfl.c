@@ -112,7 +112,9 @@ static char *find_marker(char *s, const char *marker)
 static bool failed(const char *path, int line, const char *why, ray_t *got, const char *src)
 {
     char *s = shown(got, NULL);
-    printf("FAIL %s:%d %s, got \"%.160s\" -- %.160s\n", path, line, why, s, src);
+    const char *msg = got && RAY_IS_ERR(got) ? ray_err_msg(got) : NULL;
+    printf("FAIL %s:%d %s, got \"%.160s\"%s%.160s -- %.160s\n", path, line, why, s,
+           msg ? " " : "", msg ? msg : "", src);
     free(s);
     return false;
 }
@@ -224,6 +226,8 @@ int main(int argc, char **argv)
     const char *path = argv[1], *why = unmet(src), *tmp = getenv("TMPDIR");
     if (why) { printf("SKIP %s %s\n", path, why); return 0; }
     snprintf(root, sizeof root, "%s/rayforce_t.%ld", tmp && *tmp ? tmp : "/tmp", (long)getpid());
+    /* It goes into Rayfall strings, where a backslash starts an escape. */
+    for (char *c = root; *c; c++) if (*c == '\\') *c = '/';
     if (make_dir(root) != 0) { perror(root); return 2; }
 
     bool ok = true;

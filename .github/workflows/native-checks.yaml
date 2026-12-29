@@ -4,7 +4,8 @@
 # request. gctorture has its own caller, gctorture.yaml.
 #
 # MAKEFLAGS: the vendored engine is 122 C files. The workflows without an
-# `env` input compile it with one process.
+# `env` input compile it with one process. In sanitizers, `env` comes after the
+# first of its two compiles, so `pre-install` sets it too.
 on:
   # No `push:`: a pull request already checks its merge with main, and the
   # schedule checks main (r-actions README, "Pushes to main").
@@ -38,6 +39,8 @@ jobs:
       profile: auto
       env: |
         MAKEFLAGS=-j4
+      pre-install: >-
+        Rscript tools/ci-binaries.R && echo MAKEFLAGS=-j4 >> "$GITHUB_ENV"
 
   # Only definite and indirect leaks count: "possibly lost" includes interior
   # pointers into live blocks, which the engine's allocator hands out.
@@ -77,7 +80,8 @@ jobs:
       fail-on-findings: true
 
   # gcc -fanalyzer. Findings in the vendored tree are reported under their own
-  # heading and not gated on.
+  # heading and not gated on, so an ordinary pull request skips the tree: its
+  # analysis takes most of the job's time.
   analyzers:
     if: >-
       github.event_name != 'pull_request'
@@ -88,8 +92,13 @@ jobs:
     uses: pedrobtz/r-actions/.github/workflows/analyzers.yml@v1
     with:
       fail-on-findings: true
+      timeout-minutes: 120
       exclude: |
         src/vendor
+      skip: >-
+        ${{ github.event_name == 'pull_request'
+        && !contains(github.event.pull_request.labels.*.name, 'full-ci')
+        && 'src/vendor' || '' }}
 
   # CRAN's rcnst, rlibro and vnu checks. Full profile only.
   cran-special:

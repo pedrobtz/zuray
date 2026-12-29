@@ -1,4 +1,4 @@
-# The engine is C17 (SystemRequirements in DESCRIPTION). Its own build adds
+# The engine is C17, and compiles as R's default C23 too. Its own build adds
 # -march=native and strict floating-point flags for three files; R's checks
 # allow no -O, -f, -m or -std flag here, and the package does without them
 # (.agents/design.md, section 4.2). C_VISIBILITY is R's, and keeps the

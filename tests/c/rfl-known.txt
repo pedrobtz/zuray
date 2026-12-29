@@ -1,13 +1,70 @@
 # Upstream .rfl files that do not pass on the package's build of the engine.
-# <platform> <file> <reason>. The platform is all, linux, macos or windows.
-# tests/c/rfl-compare.R fails on a file missing here and on one that passes.
+# <platform> <file>:<line> <reason>. The platform is all, linux, macos or
+# windows; the line is where the file stops, so what follows it does not run.
+# tests/c/rfl-compare.R fails on a file missing here, on one that stops at
+# another line and on one that passes.
 #
 # The package leaves out networking and the REPL (design D4), so what these
-# files ask of them is an error.
-all test/rfl/system/ipc_open_opts.rfl no networking: .ipc.open with options
-all test/rfl/system/ipc_send_timeout.rfl no networking: .ipc.send
-all test/rfl/system/ipc_txlimit.rfl no networking: the limits of a connection
-all test/rfl/system/repl_complete.rfl no REPL: .repl.complete
-all test/rfl/system/reserved_namespace.rfl no networking: .ipc.handle
-all test/rfl/system/system_branch_cov2.rfl no networking: .ipc.open
-all test/rfl/system/usage_coverage.rfl no REPL: .repl.complete lists the names it checks
+# files ask of them is an error. The files named *_restricted_* test the
+# engine's restricted mode through a server.
+all test/rfl/agg/variance_parted.rfl:76 no networking: .ipc.open
+all test/rfl/collection/map_in_cancel_status.rfl:20 no networking: .ipc.open
+all test/rfl/group/multi_key_distinct_cancel.rfl:21 no networking: .ipc.open
+all test/rfl/io/ipc_error_leak.rfl:13 no networking: .ipc.open
+all test/rfl/io/ipc_transport.rfl:31 no networking: .ipc.open
+all test/rfl/io/ipc_transport_edges.rfl:48 no networking: .ipc.open
+all test/rfl/io/serve_cleanup.rfl:18 no networking: .ipc.open
+all test/rfl/symbol/sym_nul_byte.rfl:219 no networking: .ipc.open
+all test/rfl/system/by_concat_alias_restricted_2724.rfl:9 no networking: .ipc.open
+all test/rfl/system/by_helper_restricted_2150.rfl:9 no networking: .ipc.open
+all test/rfl/system/by_helper_restricted_2261.rfl:10 no networking: .ipc.open
+all test/rfl/system/by_mix_restricted_2150.rfl:9 no networking: .ipc.open
+all test/rfl/system/cli_query_mem.rfl:31 no networking: .ipc.open
+all test/rfl/system/deep_value_restricted.rfl:10 no networking: .ipc.open
+all test/rfl/system/dotted_accessor_restricted.rfl:12 no networking: .ipc.open
+all test/rfl/system/dotted_head_restricted_2544.rfl:11 no networking: .ipc.open
+all test/rfl/system/dotted_segment_local_restricted_2559.rfl:10 no networking: .ipc.open
+all test/rfl/system/empty_str_agg_restricted_2760.rfl:10 no networking: .ipc.open
+all test/rfl/system/eval_alias_window_restricted_2785.rfl:9 no networking: .ipc.open
+all test/rfl/system/frame_seg_restricted_2567.rfl:12 no networking: .ipc.open
+all test/rfl/system/helper_local_restricted_2496.rfl:10 no networking: .ipc.open
+all test/rfl/system/hoist_dotted_restricted_2549.rfl:12 no networking: .ipc.open
+all test/rfl/system/if_str_agg_restricted_2712.rfl:9 no networking: .ipc.open
+all test/rfl/system/ipc_auth_bounds.rfl:11 no networking: .ipc.open
+all test/rfl/system/ipc_diff.rfl:35 no networking: .ipc.open
+all test/rfl/system/ipc_error_trace.rfl:19 no networking: .ipc.open
+all test/rfl/system/ipc_first_last.rfl:25 no networking: .ipc.open
+all test/rfl/system/ipc_handles.rfl:21 no networking: .ipc.open
+all test/rfl/system/ipc_open_errors.rfl:35 no networking: .ipc.open
+all test/rfl/system/ipc_open_opts.rfl:20 no networking: .ipc.open
+all test/rfl/system/ipc_open_timeout.rfl:26 no networking: .ipc.open
+all test/rfl/system/ipc_send_timeout.rfl:12 no networking: .ipc.send
+all test/rfl/system/ipc_txlimit.rfl:6 no networking: .ipc.txlimit
+all test/rfl/system/keyless_enlist_alias_restricted_2735.rfl:9 no networking: .ipc.open
+all test/rfl/system/keyless_rotate_restricted_2715.rfl:9 no networking: .ipc.open
+all test/rfl/system/keyless_verb_agg_restricted_2710.rfl:9 no networking: .ipc.open
+all test/rfl/system/listen_ipv6.rfl:7 no networking: .sys.listen
+all test/rfl/system/listeners_accepted.rfl:9 no networking: .ipc.open
+all test/rfl/system/listeners_restricted.rfl:7 no networking: .ipc.open
+all test/rfl/system/local_builtin_name_window_restricted_2757.rfl:10 no networking: .ipc.open
+all test/rfl/system/local_helper_bare_fold_restricted_2774.rfl:10 no networking: .ipc.open
+all test/rfl/system/local_helper_lambda_restricted_2767.rfl:10 no networking: .ipc.open
+all test/rfl/system/local_lead_helper_restricted_2753.rfl:9 no networking: .ipc.open
+all test/rfl/system/log_journal.rfl:43 no networking: .ipc.open
+all test/rfl/system/log_journal_advanced.rfl:41 no networking: .ipc.open
+all test/rfl/system/nested_helper_free_vector_restricted_2271.rfl:9 no networking: .ipc.open
+all test/rfl/system/prior_if_restricted_2236.rfl:11 no networking: .ipc.open
+all test/rfl/system/querylog_ipc.rfl:17 no networking: .ipc.open
+all test/rfl/system/repl_complete.rfl:13 no REPL: .repl.complete
+all test/rfl/system/repl_definition.rfl:53 no networking: .ipc.open
+all test/rfl/system/repl_inspect.rfl:120 no networking: .ipc.open
+all test/rfl/system/restricted_query_value.rfl:8 no networking: .ipc.open
+all test/rfl/system/shared_value_restricted.rfl:9 no networking: .ipc.open
+all test/rfl/system/str_agg_private_head_2718.rfl:13 no networking: .ipc.open
+all test/rfl/system/syscmd_coverage.rfl:96 no networking: .sys.listen
+all test/rfl/system/syscmd_coverage_process.rfl:5 no networking: .sys.listen
+all test/rfl/system/time_sleep_server.rfl:28 no networking: .ipc.open
+all test/rfl/system/usage_coverage.rfl:5 no REPL: .repl.complete
+windows test/rfl/regress/issue_2549.rfl:31 the test needs a POSIX shell: ";" in .sys.exec, which cmd.exe runs
+windows test/rfl/store/parted_remount.rfl:49 Windows does not let a mapped file be overwritten
+windows test/rfl/system/splayed.rfl:49 the test needs a POSIX shell: "mkdir -p" in .sys.exec, which cmd.exe runs
