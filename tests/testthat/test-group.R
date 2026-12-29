@@ -226,6 +226,28 @@ test_that("a key, and the values that an aggregate picks, keep their R type", {
   }
 })
 
+test_that("text that is not in symbols is right beside any other aggregate", {
+  # The engine answers some of these group by group, and text was then wrong.
+  words <- c("b", "longer than twelve bytes", "B", "longer than twelve bytez")
+  df <- data.frame(g = c(1L, 1L, 2L, 2L), h = c("p", "q", "p", "p"), s = words)
+  df$i <- c(1L, 2L, 3L, 5L)
+  q <- ray_group(
+    ray_table(df, strings = "s"),
+    c("g", "h"),
+    least = min(s),
+    most = max(s, na.rm = TRUE),
+    middle = median(i),
+    product = sum(i * i),
+    odd = sum(i %% 2L == 1L)
+  )
+  got <- ray_collect(ray_arrange(q, g, h))
+  expect_identical(got$least, words[1:3])
+  expect_identical(got$most, words[c(1, 2, 4)])
+  expect_identical(got$middle, c(1, 2, 4))
+  expect_identical(as.character(got$product), c("1", "4", "34"))
+  expect_identical(got$odd, c(1L, 0L, 2L))
+})
+
 test_that("a condition that is the same for all rows is counted for each", {
   rt <- ray_table(data.frame(g = c(1L, 1L, 2L), x = 1:3))
   counts <- function(rt, by) {
