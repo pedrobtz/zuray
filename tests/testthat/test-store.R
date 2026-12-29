@@ -177,7 +177,7 @@ test_that("every verb gives on a stored table what it gives in memory", {
     txt = some(c("short", "longer than twelve bytes", NA))
   )
   quotes <- data.frame(
-    sym = sample(c("AAA", "BBB", "h\u00e9"), 200, TRUE),
+    sym = sample(c("AAA", "BBB", "h\u00e9", NA), 200, TRUE),
     at = as.POSIXct("2024-01-01", tz = "UTC") + sort(sample(1e5, 200)),
     bid = runif(200)
   )
@@ -540,6 +540,7 @@ test_that("only a table with the same columns can be added to another", {
   add(cbind(df, more = 1))
   add(df[c(2, 1, 3:7)])
   add(transform(df, size = as.double(size)))
+  add(structure(df, names = sub("size", "qty", names(df))))
   # An ordered factor has no place for another level.
   add(transform(df, rank = factor("mid", ordered = TRUE)))
   add(transform(df, rank = "lo"))
@@ -733,9 +734,19 @@ test_that("a write that fails leaves the table that was there, or none", {
   expect_store_error(ray_write_splayed(rt, file.path(dir, "new")), dir)
   Sys.chmod(dir, "0755")
 
+  # When the first of three partitions cannot be moved in, all is as it was.
+  ray_write_splayed(rt, dir, "date")
+  day <- file.path(dir, "2024.01.01", "table")
+  Sys.chmod(day, "0555")
+  withr::defer(Sys.chmod(day, "0755"))
+  other <- ray_select(rt, sym, date, price = 0, size, buy, note)
+  write <- function() ray_write_splayed(other, dir, "date", overwrite = TRUE)
+  expect_store_error(write(), dir)
+  Sys.chmod(day, "0755")
+  expect_identical(read_store(dir), as_written(rt))
+
   # The last of three partitions cannot be moved in. Two are, and so the table is
   # refused until all three are written.
-  ray_write_splayed(rt, dir, "date")
   day <- file.path(dir, "2024.01.04", "table")
   Sys.chmod(day, "0555")
   withr::defer(Sys.chmod(day, "0755"))
@@ -863,6 +874,35 @@ test_that("a table can be opened while another process replaces it", {
     })
     expect_false(is.unsorted(seen))
     expect_gt(length(unique(seen)), 1)
+  }
+})
+
+test_that("a table that appears just before the write is not replaced", {
+  # R has looked by then, so this asks the C code, which looks again.
+  dir <- local_store()
+  df <- some_trades()
+  write_trades(file.path(dir, "splayed"), df)
+  write_trades(file.path(dir, "parted"), df, partition_by = "date")
+  source <- stored_source(ray_table(df[1:3, ], strings = "note"), quote(test()))
+  bytes <- raw(1)
+  path <- file.path(dir, "splayed")
+  done <- .Call(zuray_splayed_write, source$handle, path, FALSE, bytes)
+  expect_true(is_code(done, "exists"))
+
+  write <- function(old) {
+    path <- file.path(dir, "parted")
+    days <- .Call(zuray_table_days, source$handle, 2L)
+    dates <- date_dirs(days)
+    records <- list(old, bytes, bytes)
+    args <- list(source$handle, 2L, path, "table", dates, days, FALSE, records)
+    do.call(.Call, c(list(zuray_parted_write), args))
+  }
+  # The record is not the one that R has read, or it is.
+  expect_true(is_code(write(NULL), "changed"))
+  record <- parted_record_path(file.path(dir, "parted"), "table")
+  expect_true(is_code(write(read_bytes(record)), "exists"))
+  for (name in c("splayed", "parted")) {
+    expect_identical(read_store(file.path(dir, name)), df)
   }
 })
 

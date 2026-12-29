@@ -276,8 +276,12 @@ static ray_t *check_column(const source *in, const char *name, size_t len, int64
     if (!err && h.type == RAY_BOOL && in->deep)
         err = check_below(&f, &h, 2, "has a logical value that is neither true nor false");
     /* Without the mark that each text's hash is there, the engine reads all of it. */
-    if (!err && h.type == RAY_STR && (in->deep || h.rc != MARK('H', 'A', 'S', 'H')))
-        err = check_text(&f, &h);
+    if (!err && h.type == RAY_STR) {
+        const char *pool;
+        size_t room;
+        int all = in->deep || h.rc != MARK('H', 'A', 'S', 'H');
+        err = all ? check_text(&f, &h) : text_pool(&f, &h, &pool, &room);
+    }
     if (own) ray_sym_domain_release(own);
     close_file(&f);
     return err;
@@ -318,10 +322,10 @@ static ray_t *open_table(const source *in)
     ray_t *t = ray_read_splayed_dom(in->dir, in->dom);
     if (!t) return no_memory();
     if (RAY_IS_ERR(t)) return t;
-    /* The engine leaves out the second of two columns with one name. */
+    /* It has read the files once more, and they can be others by now. */
     if (ray_table_ncols(t) != columns || (columns && ray_table_nrows(t) != rows)) {
         ray_release(t);
-        return ray_error("corrupt", "%s names a column twice", label);
+        return ray_error("changed", "the files changed while they were opened");
     }
     return t;
 }

@@ -39,8 +39,8 @@ int LLVMFuzzerInitialize(int *argc, char ***argv);
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 
 /* stderr is the engine's here. */
-static void tell(const char *fmt, ...) ZURAY_PRINTF(1, 2);
-static void tell(const char *fmt, ...)
+static void report(const char *fmt, ...) ZURAY_PRINTF(1, 2);
+static void report(const char *fmt, ...)
 {
     char buf[1024];
     va_list ap;
@@ -52,7 +52,7 @@ static void tell(const char *fmt, ...)
 }
 
 #define NEED(cond) \
-    do { if (!(cond)) { tell("line %d: %s\n", __LINE__, #cond); abort(); } } while (0)
+    do { if (!(cond)) { report("line %d: %s\n", __LINE__, #cond); abort(); } } while (0)
 
 #define PARTS 3
 #define COLUMNS 16
@@ -96,7 +96,7 @@ static ray_t *run(const char *text)
     ray_t *v = ray_eval_str(text);
     if (v && RAY_IS_ERR(v)) {
         const char *why = ray_err_msg(v);
-        tell("%.60s...: %s %s\n", text, ray_err_code(v), why ? why : "");
+        report("%.60s...: %s %s\n", text, ray_err_code(v), why ? why : "");
         abort();
     }
     return v;
@@ -211,7 +211,7 @@ static void describe(store *s)
     }
     qsort(s->files, (size_t)s->n, sizeof *s->files, by_path);
     ray_t *t = open_store(s);
-    if (t && RAY_IS_ERR(t)) tell("%s\n", ray_err_msg(t));
+    if (t && RAY_IS_ERR(t)) report("%s\n", ray_err_msg(t));
     NEED(t && !RAY_IS_ERR(t));
     s->rows = ray_table_nrows(t);
     s->columns = ray_table_ncols(t);
@@ -371,7 +371,7 @@ static void counts(const char *text, int64_t want)
 {
     ray_t *v = ray_eval_str(text);
     if (v && !RAY_IS_ERR(v) && v->type == -RAY_I64) {
-        if (v->i64 != want) tell("%s: %lld for %lld\n", text, (long long)v->i64, (long long)want);
+        if (v->i64 != want) report("%s: %lld for %lld\n", text, (long long)v->i64, (long long)want);
         NEED(v->i64 == want);
     }
     drop(v);
@@ -424,7 +424,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     ray_t *t = open_store(s);
     NEED(t);
     if (RAY_IS_ERR(t)) {
-        if (!any) tell("%s\n", ray_err_msg(t));
+        if (!any) report("%s\n", ray_err_msg(t));
         NEED(any);
         ray_error_free(t);
     } else {
@@ -450,7 +450,7 @@ int main(int argc, char **argv)
     LLVMFuzzerInitialize(&argc, &argv);
     for (int i = 1; i < argc; i++) {
         FILE *f = fopen(argv[i], "rb");
-        if (!f) { tell("no file %s\n", argv[i]); return 2; }
+        if (!f) { report("no file %s\n", argv[i]); return 2; }
         size_t n = fread(data, 1, sizeof data, f);
         fclose(f);
         LLVMFuzzerTestOneInput(data, n);
@@ -464,7 +464,7 @@ int main(int argc, char **argv)
         } while (n < 8 + (size_t)i % 32);
         LLVMFuzzerTestOneInput(data, n);
     }
-    tell("==> %d seeds and %d more damaged stores: no fault\n", argc - 1, MORE);
+    report("==> %d seeds and %d more damaged stores: no fault\n", argc - 1, MORE);
     return argc > 1 ? 0 : 2;
 }
 #endif

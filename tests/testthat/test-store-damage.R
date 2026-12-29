@@ -23,14 +23,25 @@ damage_stores <- function(dir) {
 # order, type, attributes, count of references, number of values.
 header_ends <- c(4, 16, 17, 18, 19, 20, 24, 32)
 
-expect_damaged <- function(store, ..., info = NULL) {
+# What the checks in src/zuray_store.c say. The engine refuses many of these files
+# too, but not all, and only after it has mapped them.
+our_words <- paste(
+  "is cut short|is empty|is missing|is not a file|is damaged",
+  "has a type that is not known|has -?[0-9]+ values for [0-9]+ rows",
+  "has (symbols|text|a logical value) (that|outside)",
+  "is not that of the other partitions|has the name of the partitions' key",
+  sep = "|"
+)
+
+expect_damaged <- function(store, ..., info = NULL, words = our_words) {
   for (check in c(TRUE, FALSE)) {
     e <- expect_error(
       ray_open(store$dir, check = check),
       class = "zuray_store_error",
       info = paste(info, check)
     )
-    # The message names what is wrong, not a place in the engine.
+    expect_match(conditionMessage(e), words, info = paste(info, check))
+    # The message names the store, not a place in the engine.
     expect_match(conditionMessage(e), basename(store$dir), fixed = TRUE)
   }
 }
@@ -98,7 +109,7 @@ test_that("a file that is missing is an error", {
 test_that("a partition or table without its list of columns is an error", {
   stores <- damage_stores(local_store())
   unlink(file.path(stores$splayed$files, ".d"))
-  expect_damaged(stores$splayed)
+  expect_damaged(stores$splayed, words = "holds no table")
   unlink(file.path(stores$parted$files, ".d"))
   expect_damaged(stores$parted)
 })
@@ -241,6 +252,19 @@ test_that("a type that is not known is an error", {
         expect_identical(read, c(30L, 6L))
       }
     }
+    # Refused by its number, before a width is looked up for it.
+    for (type in c(0, 60, 127, 128, 255)) {
+      change_file(path, function(x) {
+        whole[19] <- as.raw(type)
+        whole
+      })
+      e <- expect_store_error(ray_open(store$dir), store$dir)
+      expect_match(
+        conditionMessage(e),
+        "a type that is not known",
+        fixed = TRUE
+      )
+    }
     # The other partitions still have the type that it was.
     if (basename(store$dir) == "parted") {
       expect_identical(good, 1)
@@ -284,14 +308,17 @@ test_that("a symbol file that claims more than it has is an error", {
 })
 
 test_that("a list of columns cannot name a file elsewhere, or one twice", {
-  dir <- local_store()
-  for (names in list(
+  dir <- file.path(local_store(), "store")
+  dir.create(dirname(dir))
+  bad <- list(
     c("a", "a"),
     c("a", "../a"),
-    c("a", "b/c"),
+    c("a", "sub/a"),
     c("a", ""),
-    c("a", ".d")
-  )) {
+    c("a", ".hidden"),
+    c("a", "sub\\a")
+  )
+  for (names in bad) {
     unlink(dir, recursive = TRUE)
     ray_write_splayed(ray_table(data.frame(a = 1:2, b = 3:4)), dir)
     ray_write_splayed(
@@ -299,9 +326,18 @@ test_that("a list of columns cannot name a file elsewhere, or one twice", {
       other <- local_store()
     )
     file.copy(file.path(other, "n"), file.path(dir, ".d"), overwrite = TRUE)
-    # Without our record, which has the names too.
-    unlink(file.path(dir, ".zuray"))
-    expect_damaged(list(dir = dir), info = names)
+    # The files that they name are there, and good.
+    dir.create(file.path(dir, "sub"))
+    for (to in file.path(dir, c("../a", "sub/a", ".hidden"))) {
+      file.copy(file.path(dir, "a"), to, overwrite = TRUE)
+    }
+    # Of two columns with one name the engine knows itself.
+    words <- if (identical(names, bad[[1]])) {
+      "duplicate column name"
+    } else {
+      our_words
+    }
+    expect_damaged(list(dir = dir), info = names, words = words)
   }
 })
 
@@ -397,6 +433,12 @@ test_that("a column file of a newer format is refused", {
       e <- expect_store_error(ray_open(store$dir), store$dir)
       expected <- if (order == 2) "nyi" else "version"
       expect_identical(e$code, expected)
+      words <- if (order == 2) {
+        "is compressed"
+      } else {
+        sprintf("has version %d", order)
+      }
+      expect_match(conditionMessage(e), words, fixed = TRUE)
     }
   }
 })
@@ -499,6 +541,7 @@ test_that("a record cannot make a column what it is not", {
     # What would change the vector, or R
     c(ok, "attribute integer 1 dim", "=3"),
     c(ok, "attribute character 1 dimnames", "=3"),
+    c(ok, "attribute integer 1 row.names", "=3"),
     c(ok, "attribute double 1 tsp", "=3ff0000000000000"),
     c(ok, "attribute double 1 n", "=1"),
     c(ok, "attribute double 1 n", "=3ff000000000000x"),
@@ -628,4 +671,55 @@ test_that("a store waits for a writer that lives, and not for one that is gone",
   row.names(day) <- NULL
   write_trades(dir, day, partition_by = "date", overwrite = TRUE)
   expect_identical(read_store(dir), some_trades())
+})
+
+# ---- indexes -----------------------------------------------------------------
+
+test_that("an index in a file is not used, whatever it says", {
+  dir <- local_store()
+  dir.create(dir)
+  # Sorted by two columns, so that Rayforce puts an index of parts after `k`.
+  write <- function(name, times) {
+    df <- data.frame(k = rep(c("a", "b", "c"), times), x = 1:1200)
+    text <- '(do (.db.splayed.set "%s/%s/" (xasc t [\'k \'x])) 1)'
+    ray_eval(sprintf(text, dir, name), t = ray_table(df))
+    df
+  }
+  df <- write("s", c(400, 400, 400))
+  write("other", c(200, 700, 300))
+  path <- file.path(dir, "s", "k")
+  bytes <- function(path) readBin(path, "raw", file.size(path))
+  whole <- bytes(path)
+  # 32 bytes, a value each, and then the index.
+  expect_identical(rawToChar(whole[1:4]), "XIDX")
+  values <- seq_len(32 + 1200)
+  expect_gt(length(whole), length(values))
+  want <- ray_collect(ray_group(ray_table(df), "k", n = n(), s = sum(x)))
+  look <- function(index) {
+    change_file(path, function(x) c(whole[values], index))
+    rt <- ray_open(file.path(dir, "s"))
+    expect_identical(as.data.frame(rt), df)
+    expect_identical(ray_collect(ray_group(rt, "k", n = n(), s = sum(x))), want)
+    expect_identical(ray_collect(ray_filter(rt, k == "b"))$x, 401:800)
+    joined <- ray_join(ray_table(data.frame(k = "c")), rt, "k")
+    expect_identical(sort(ray_collect(joined)$x), 801:1200)
+    last <- ray_table(data.frame(k = c("a", "b", "c"), x = 5000L))
+    before <- ray_asof_join(last, ray_select(rt, k, x, at = x), "k", "x")
+    expect_identical(ray_collect(before)$at, c(400L, 800L, 1200L))
+    # The engine's own functions have more ways to use one.
+    text <- '(at (select {n: (count x) from: t by: k}) \'n)'
+    expect_equal(ray_eval(text, t = rt), c(400, 400, 400), ignore_attr = TRUE)
+  }
+  # As it was written, one that fits other rows, none, and bytes that are none.
+  look(whole[-values])
+  look(bytes(file.path(dir, "other", "k"))[-values])
+  look(raw())
+  for (byte in c(0x00, 0xff, 0x41)) {
+    look(as.raw(rep(byte, length(whole) - length(values))))
+  }
+  # Rayforce keeps an index of the symbols beside their file too.
+  for (name in c(".sym.ix", ".sym.ixh")) {
+    writeBin(as.raw(rep(0xff, 5000)), file.path(dir, "s", name))
+  }
+  look(raw())
 })

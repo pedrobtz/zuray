@@ -228,7 +228,8 @@ Decided in Stage 2 (2026-12-29):
 - **The library stays loaded while there are handles**, since their
   finalisers are in it. `.onUnload()` stops the engine all the same.
 - **Workers take no signals.** One could otherwise run a signal handler of
-  R's.
+  R's. Since Stage 7 that holds for every thread that the engine starts, also
+  the one that writes files back on Linux.
 - **1 to 256 threads**, the caller's included. The engine sizes its counters
   for 256 (`RAY_QS_MAX_WORKERS`). R CMD check gets two.
 
@@ -337,8 +338,8 @@ ray_explain(q)                     # the Rayfall query the verbs became
 ray_collect(q, times = NULL)       # and as.data.frame(q), as_tibble(q)
 
 # On disk
-ray_write_splayed(rt, dir, partition_by = NULL)
-ray_open(dir)                      # mmap; no load
+ray_write_splayed(rt, dir, partition_by = NULL, table = NULL, overwrite = FALSE)
+ray_open(dir, table = NULL, check = TRUE)   # mmap; no load
 ```
 
 Expressions in the verbs are R expressions, captured and translated to a
@@ -445,7 +446,7 @@ Decided in Stage 6, for as-of and window joins (2026-12-29):
   0.6 s. But `xasc` by several columns leaves an index of parts on the first, in which
   the engine looks for a symbol from the first part on: with 100,000 symbols in a
   million rows the join took 16 s, and 0.7 s without any sort. The engine's own text
-  can still meet this, and so could a table from a store.
+  can still meet this. A table from a store cannot: its indexes are not read (§7).
 - **A time is a date-time, a date, a time of day, a duration, an integer or an
   `int64`.** The two times match in type as keys do. A double is refused, as a time and
   as a key, and so is text in `STR`: the engine takes neither.
@@ -481,9 +482,9 @@ Values in `ray_eval(src, ...)` (2026-12-29):
 
 Each error has the class `zuray_error` and one of `zuray_engine_error` (with
 the engine's `code`), `zuray_fatal_error`, `zuray_fork_error`,
-`zuray_busy_error`, `zuray_handle_error`, `zuray_argument_error` and
+`zuray_busy_error`, `zuray_handle_error`, `zuray_argument_error`,
 `zuray_value_error` (with `column` and `row`: a value that one side cannot
-hold). These are the portfolio's `<package>_<kind>_error`, one for each thing
+hold) and `zuray_store_error` (files on disk, §7). These are the portfolio's `<package>_<kind>_error`, one for each thing
 a caller would do differently (2026-12-29).
 
 ### 5.1 Translation
@@ -749,8 +750,112 @@ the store's format, but upstream gives no stability promise for it.
 D6 records the format version a file was written with and refuses one
 from a newer version.
 
-On Windows, a column file cannot be overwritten in place while a table that
-maps it is open; the engine reports an `io` error (§9).
+The files are the engine's, so that Rayforce reads what zuray writes and the
+other way round. What zuray adds is in three places: a check of every file
+before the engine maps it, and the writing and opening of partitions
+(`src/zuray_store.c`), and a record of what R knows of the columns
+(`R/record.R`).
+
+Decided in Stage 7 (2026-12-29). The interface:
+
+- **`ray_write_splayed(rt, dir, partition_by = NULL, table = NULL,
+  overwrite = FALSE)` and `ray_open(dir, table = NULL, check = TRUE)`.** One
+  function writes both kinds, for they differ in one argument. `rt` is a table
+  or a query. A store can have more than one partitioned table, so `table`
+  names it: `"table"` by default when writing, and when opening the only one
+  there is.
+- **`partition_by` is the name of one column of dates**, in the years 0 to 9999,
+  which `YYYY.MM.DD` can write. Rayforce also has partitions by month, year or
+  number. They are refused, not guessed at.
+- **The date column comes back where it was and under its name.** kdb+ and
+  Rayforce put it first and call it `date`; then a table would not come back
+  `identical()`. So the record says where it was. Rows come back in order of
+  date, and within one date in theirs.
+- **A table is replaced only with `overwrite = TRUE`**, as in the other `zu*`
+  packages. For partitions that is per date: new dates are added, those that are
+  there are an error or are replaced, and all others stay. A daily load is then
+  one call that cannot lose a day by mistake.
+- **Added rows need the columns of the table**: names, types and order. Its
+  classes and time zones hold for all rows. A factor gets the new levels after
+  its own. An ordered factor is refused if there are other levels, for where they
+  belong is not known.
+- **An error is a `zuray_store_error`**, with the engine's `code` if it has one.
+  It is about files, and the caller would try again or look at the disk, which is
+  not so for a wrong argument or a failed query.
+- **Column and table names are names of files**, so they have to be good ones on
+  Linux, macOS and Windows alike: no `/ \ : * ? " < > |`, no device name, no dot
+  first or last, and no two that differ only in case. A store can be copied to
+  another system, and an error then would come too late.
+- **A directory with anything else in it is refused**, and so is a splayed table
+  where there are partitions and the other way round.
+
+The record:
+
+- **It is a text file of zuray's own**, `.zuray` beside the columns of a splayed
+  table and `.zuray-<table>` at the root of a partitioned one. Rayforce ignores
+  it. It has each column's name and engine type, and the storage and attributes
+  that a table in memory carries (§6): classes, levels, units, time zone. Other
+  attributes that are plain vectors are kept too. Row names, and names of
+  elements, are not.
+- **It is not R code or R's serialization.** Reading those from a file that
+  somebody else made could run code. A column's template has to be one that
+  `column_plan()` accepts for that engine type, or the record is damaged.
+- **It has a version, 1, and a checksum** (D6). A newer version is refused before
+  any other file is looked at. The engine's own format numbers its files too:
+  the generation in a column's header has to be 0. 2 is the compressed form,
+  which v3.6.0 reads and zuray does not, and a higher one is refused as unknown.
+- **A store without the record is one that Rayforce wrote.** Its columns come
+  back as results of `ray_eval()` do: base R's types, UTC, and text as character.
+  If Rayforce has written over one of zuray's, the record holds for the columns
+  whose type is the same.
+
+Damaged and hostile files:
+
+- **Every file is checked before the engine maps it**: that it is a file, its
+  kind, its type, and that it has all the values it claims, as many as the other
+  columns. v3.6.0 trusts much of this: a short file was a bus error. The checks
+  are in zuray and not in patches, so that an engine update cannot drop them.
+- **`check = TRUE` also reads the values that point somewhere**: places in the
+  symbol file, the place and length of each text, and logicals. For 10 million
+  rows in five columns that took 0.03 s. `check = FALSE` is for files that one
+  trusts. A changed number is noticed by neither: there is no checksum of values.
+- **Files with lists, links to other tables or compression are refused.** zuray
+  writes none. Lists nest, so that their check would be a second reader.
+- **Indexes in files are not read** (patch 0012). v3.6.0 trusts them, and one
+  that is wrong gives wrong rows without an error. zuray writes none. This also
+  settles an as-of join on a table parted by symbol, which was slow through such
+  an index (#31): on a stored table of a million rows with 100,000 symbols, in
+  order of symbol, `ray_asof_join()` takes 0.08 s. The text of `ray_eval()` on a
+  table sorted in memory can still meet it, and took 6.6 s.
+
+Writing:
+
+- **A table is whole or not there.** A splayed table is written to a directory of
+  its own and then named the current one, by the engine. For partitions the
+  engine has nothing alike, so zuray writes them all to `.zuray.tmp`, flushes them
+  to the disk, and then moves them in. Until the last one is in, the record lists
+  them as pending. A reader waits as long as the writer lives, and refuses the
+  table if the writer is gone. Writing these dates again mends it.
+- **Ctrl-C is heard until the moving begins**, and then waits for its end.
+- **One process writes at a time**, by a lock of the file `.zuray.lock` or of the
+  engine's `.write.lock`. The second gets an error. Rayforce's own functions do
+  not know the first lock.
+- **The files of an open table are never changed.** A new table has new files, so
+  a table that is open has its old rows until it is opened again. On Linux and
+  macOS its files can also be deleted. Windows refuses that while they are open.
+  So what §9 says of overwriting on Windows does not come up here.
+- **The symbol file only grows**, for places in it are in the files of all
+  partitions.
+
+Symbols:
+
+- **A stored table has its own symbols**: a place in a column is one in its
+  symbol file, not in the session's table. The engine's joins translate between
+  the two, but a window join did not and gave wrong rows (patch 0011).
+
+Set aside: the engine's own function for opening partitions, which wants the table
+in every one and the date first; checking by patches; `saveRDS()` for the record; and
+a column of dates in each partition, which Rayforce does not have.
 
 ## 8. Testing and validation
 
@@ -814,7 +919,8 @@ past patches that upstream could accept.
   upstream. They are carried locally until upstream accepts them. The hook
   for a fatal error sets a flag; it does not jump (§4.4).
 - **D6.** Files on disk record the vendored format version. A newer
-  version is refused, not guessed at.
+  version is refused, not guessed at. Since Stage 7 (2026-12-29) a record
+  beside the columns has the version, and the version of the engine (§7).
 - **D7.** Verb expressions are R expressions, translated over a fixed
   set of functions. An unsupported function is an error.
 - **D8 (maintainer, 2026-11-29).** The package is named `zuray` for
