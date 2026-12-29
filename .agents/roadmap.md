@@ -16,6 +16,7 @@ Its branches are throwaway; Stage 1 rebuilds the work properly.
 | 1 | [Vendored engine](#stage-1--vendored-engine) | full | [#3](https://github.com/pedrobtz/zuray/issues/3) | [#16](https://github.com/pedrobtz/zuray/pull/16) | 2026-12-29 |
 | 2 | [Runtime and interrupts](#stage-2--runtime-and-interrupts) | full | [#4](https://github.com/pedrobtz/zuray/issues/4) | [#18](https://github.com/pedrobtz/zuray/pull/18) | 2026-12-29 |
 | 3 | [Tables and types](#stage-3--tables-and-types) | full | [#5](https://github.com/pedrobtz/zuray/issues/5) | [#19](https://github.com/pedrobtz/zuray/pull/19) | 2026-12-29 |
+| 3b | [Exact times with zutempo](#stage-3b--exact-times-with-zutempo) | full | [#20](https://github.com/pedrobtz/zuray/issues/20) | | |
 | 4 | [Row verbs](#stage-4--row-verbs) | quick | [#6](https://github.com/pedrobtz/zuray/issues/6) | | |
 | 5 | [Groups, joins and pivot](#stage-5--groups-joins-and-pivot) | quick | [#7](https://github.com/pedrobtz/zuray/issues/7) | | |
 | 6 | [As-of and window joins](#stage-6--as-of-and-window-joins) | quick | [#8](https://github.com/pedrobtz/zuray/issues/8) | | |
@@ -307,6 +308,57 @@ values. That is a `zuray_value_error`.
 **For Stage 7.** A partitioned column (`PARTED`) is a `zuray_value_error` until
 then.
 
+## Stage 3b — Exact times with zutempo
+
+**Issue.** [#20](https://github.com/pedrobtz/zuray/issues/20), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zuray/issues/1).
+
+**CI.** `full — C code that converts and allocates, which the verbs build on`.
+Dispatch gctorture at step 100 before merging.
+
+**Goal.** zutempo's times go into the engine and come back to the nanosecond,
+and any result can be read as zutempo's.
+
+Added on 2026-12-29, after Stage 3: base R's times are doubles and are rounded
+to the nearest nanosecond, zutempo's are exact. It comes before the verbs
+because they carry each column's R type along. It is numbered 3b so that the
+later stages keep their numbers.
+
+**Work.**
+
+- `instant`, `plain_date`, `plain_time` and `duration` columns in `ray_table()`
+  and as values in `ray_eval()`.
+- `times = "zutempo"` in `as.data.frame()`, `as_tibble()` and `ray_eval()`.
+- The conversion loops in `src/zuray_convert.c`, without R.
+- `zutempo` in `Suggests` and `Remotes`. Nothing needs it unless asked for.
+
+**Tests.**
+
+- Each of the four types: `identical()` after a round trip, with `NA`, zero
+  rows, one row, and moments before 1970 and 2000, in `test-zutempo.R`. A
+  `duration` compares by `duration_compare()`, and by its documented form.
+- 100,000 random nanosecond instants (fixed seed): equal to the input, and to
+  zutempo's own `epoch_nanoseconds()`, in `test-zutempo.R`.
+- What the engine holds: Rayfall's printed value for known times, written by
+  hand, in `test-zutempo.R`.
+- Limits: the first and last nanosecond of the engine's range and one either
+  side, in `tests/c/test_convert.c` and `test-zutempo.R`.
+- Refusals: years, months or weeks in a `duration`, a `plain_time` finer than a
+  millisecond, a time out of range, and the types left out, each a
+  `zuray_value_error` with the column, and the row where one value is at fault,
+  and nothing left in the engine, in `test-zutempo.R`.
+- `times`: the same query read both ways agrees to what a double can hold; the
+  default is unchanged, in `test-zutempo.R`.
+- Without zutempo: a classed condition that names it, in a process that cannot
+  load it, in `test-zutempo.R`.
+
+**Exit criteria.**
+
+- Every line above holds, and runs in at least one CI leg with zutempo 0.1.0.
+- ASan, Valgrind, rchk and the step-100 gctorture run are green.
+
+**Design.** [§6.1](design.md#61-exact-times-with-zutempo); D19.
+
 ## Stage 4 — Row verbs
 
 **Issue.** [#6](https://github.com/pedrobtz/zuray/issues/6), sub-issue of
@@ -319,7 +371,8 @@ select and sort use it with R's answers.
 
 **Work.**
 
-- The lazy query object, `ray_collect()` and `ray_explain()`.
+- The lazy query object, `ray_collect()` (with `times`, as in Stage 3b) and
+  `ray_explain()`.
 - The expression translator: column checks, safe names, null guards, integer
   overflow, `%in%`, and the error for an unknown function.
 - The check for rebound builtins.
@@ -560,8 +613,8 @@ read.
   environments.
 - The README, and the Get started vignette with its code running.
 - The Linux installed size, explained or reduced.
-- `Remotes: pedrobtz/zuint` is removed, and zuint is on CRAN or declared
-  through `Additional_repositories`.
+- `Remotes` is removed, and zuint and zutempo are on CRAN or declared through
+  `Additional_repositories`.
 - Links and spelling clean.
 
 **Tests.**
