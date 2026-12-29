@@ -1,0 +1,40 @@
+# Run `text` with R functions called while the query runs (`during`, at most
+# every 50 ms, so only for a query that takes longer) and when it has ended
+# but its result has not been returned (`after`).
+eval_with <- function(text, during = NULL, after = NULL) {
+  engine_value(eval_text(text, during, after))
+}
+
+used_bytes <- function() ray_runtime_info()$used_bytes
+
+int64 <- function(x) {
+  skip_if_not_installed("bit64")
+  bit64::as.integer64(x)
+}
+
+# A query over a million rows, repeated so that it takes a while. Its answer is
+# the sum of the values 0 to 999,999.
+slow_query <- function(times = 200) {
+  paste(
+    "(set zt_slow (table [k v]",
+    "  (list (% (* (til 1000000) 7919) 100003) (til 1000000))))",
+    strrep(
+      "(sum (at (select {s: (sum v) m: (med v) from: zt_slow by: k}) 's))\n",
+      times
+    )
+  )
+}
+slow_answer <- sum(0:999999)
+
+# The class of the error or interrupt that `expr` raises, or "none". Not
+# expect_condition(), which lets an interrupt through.
+raised <- function(expr) {
+  tryCatch(
+    {
+      expr
+      "none"
+    },
+    error = function(e) class(e)[1],
+    interrupt = function(e) class(e)[1]
+  )
+}
