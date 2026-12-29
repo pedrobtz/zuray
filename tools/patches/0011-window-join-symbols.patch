@@ -1,0 +1,40 @@
+Subject: Match symbols of two symbol tables in a window join
+Files: src/ops/query.c
+
+`window-join` and `window-join1` compared the numbers of symbols, not their
+text. Those of a table read from disk are places in its symbol file, and those
+of a table in memory are places in the session's own table. So a window join of
+the two, or of two tables with a symbol file each, matched wrong rows or none,
+in silence. The engine's other joins translate one side first, with
+ray_sym_domain_xlat(). Now this one does too.
+
+diff --git a/src/ops/query.c b/src/ops/query.c
+--- a/src/ops/query.c
++++ b/src/ops/query.c
+@@ -76349,6 +76349,26 @@ static ray_t* window_join_impl(ray_t** args, int64_t n, int mode) {
+             uint8_t at = left_eq[e]->attrs;
+             for (int64_t lr = 0; lr < left_nrows; lr++)
+                 left_eq_arr[e][lr] = read_col_i64(sd, lr, t, at);
++            /* Symbols of two domains (a table from disk and one in memory, or
++             * two symfiles) have ids of their own.  The left one's become
++             * positions in the right one's domain, and -1, which no right row
++             * has, for a string that is not there. */
++            if (t == RAY_SYM && right_eq[e]->type == RAY_SYM && left_nrows > 0) {
++                struct ray_sym_domain_s* ld = ray_sym_vec_domain(left_eq[e]);
++                struct ray_sym_domain_s* rd = ray_sym_vec_domain(right_eq[e]);
++                if (ld != rd && ray_sym_domain_xlat(ld, rd, left_eq_arr[e], left_nrows,
++                                                    left_eq_arr[e]) < 0) {
++                    if (lo_hdr) scratch_free(lo_hdr);
++                    if (hi_hdr) scratch_free(hi_hdr);
++                    for (int64_t f = 0; f <= e; f++)
++                        if (left_eq_hdr[f]) scratch_free(left_eq_hdr[f]);
++                    WJ_CLEANUP_TEMP();
++                    for (int64_t a = 0; a < n_agg; a++) ray_release(agg_result_vecs[a]);
++                    for (int i = 0; i < 4; i++) ray_release(eargs[i]);
++                    scratch_free(agg_hdr); scratch_free(eq_hdr);
++                    return ray_error("oom", NULL);
++                }
++            }
+         }
+ 
+         /* Pre-size each result vector and allocate a 1-byte-per-row null

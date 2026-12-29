@@ -1102,6 +1102,9 @@ static void dom_destroy(ray_sym_domain_t* d) {
 /* Symfiles smaller than this get no index file: walking them at open costs
  * less than reading one.  RAY_SYM_INDEX_MIN overrides it (bytes). */
 static size_t dom_ix_min(void) {
+#ifdef RAY_NO_STORED_INDEX
+    return SIZE_MAX;   /* no file is that large: none is written */
+#endif
     const char* e = getenv("RAY_SYM_INDEX_MIN");
     if (e && *e) return (size_t)strtoull(e, NULL, 10);
     return (size_t)1 << 20;
@@ -1225,6 +1228,9 @@ static void dom_keep_map(ray_sym_domain_t* d, void* m, size_t sz) {
 static dom_blk_t* dom_ix_load(const char* path, const uint8_t* map, size_t size, int64_t count,
                               const ray_file_id_t* id, void** ixmap, size_t* ixsize,
                               dom_ixh_t* hx) {
+#ifdef RAY_NO_STORED_INDEX
+    return NULL;   /* its offsets are not checked: walk the records, which is */
+#endif
     char ip[PATH_MAX];
     if (count <= 0 || !path || !id || !id->valid || id->size != size ||
         !dom_ix_name(ip, sizeof(ip), path, ""))
@@ -1826,7 +1832,9 @@ static bool dom_index_image(ray_sym_domain_t* d, int64_t count) {
         d->ix_count = count;
         d->ix_end = b->end;
     } else if (!have && b->end < dom_ix_min()) {
+#ifndef RAY_NO_STORED_INDEX   /* else it may be another program's, and right */
         ray_sym_domain_index_remove(d->path);   /* one left by a larger file of the name */
+#endif
     }
     return true;
 }

@@ -195,10 +195,10 @@ ray_err_t ray_mkdir_p(const char* path) {
         if (buf[i] == '/' || buf[i] == '\\') {
             char saved = buf[i];
             buf[i] = '\0';
-            if (!CreateDirectoryA(buf, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) {
-                buf[i] = saved;
-                return RAY_ERR_IO;
-            }
+            /* A failure here is not told: a drive ("D:") and a share's server
+             * cannot be created and are there.  Without a part that is
+             * missing, the last one below fails. */
+            (void)CreateDirectoryA(buf, NULL);
             buf[i] = saved;
         }
     }
