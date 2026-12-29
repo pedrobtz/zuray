@@ -67,6 +67,13 @@ whose tests first use them. Only `testthat` is raised, to 3.2.0, as the
 design asks. The shuffled runner itself needs `testthat` 3.3.0 for
 `shuffle`, which CI installs.
 
+**Deviation (2026-12-29).** The quick profile is not under five minutes: the
+`clang23` job took 5m33s on the stage's pull request, against 4m54s on the
+pull request before it. About 4m30s of it installs dependencies from source,
+2m of that `sass`, which `rmarkdown` needs for the vignette. The stage adds no
+dependency. No check was trimmed; Stage 1, which has to tune this job for the
+engine's compile time anyway, takes it over.
+
 ## Stage 1 — Vendored engine
 
 **Issue.** [#3](https://github.com/pedrobtz/zuray/issues/3), sub-issue of
