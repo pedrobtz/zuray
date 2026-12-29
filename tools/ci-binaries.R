@@ -1,9 +1,10 @@
 # Run by the R-CMD-check and native-checks workflows (`pre-install`) before
 # they install the dependencies. R-devel on Linux builds those from source,
 # and `sass`, which the vignette's rmarkdown needs, takes one to two minutes
-# alone. cran.r-universe.dev publishes binaries of CRAN's releases for
-# R-devel; install those first and the dependency step keeps them. Anywhere
-# else this does nothing.
+# alone. callr brings processx and ps, and bit64 brings bit, which are C too.
+# cran.r-universe.dev publishes binaries of CRAN's releases for R-devel;
+# install those first and the dependency step keeps them. Anywhere else this
+# does nothing.
 if (
   R.version$status != "Under development (unstable)" ||
     Sys.info()[["sysname"]] != "Linux"
@@ -23,4 +24,7 @@ repo <- sprintf(
   R.version$arch,
   rv
 )
-install.packages(c("testthat", "knitr", "rmarkdown"), repos = repo)
+install.packages(
+  c("testthat", "knitr", "rmarkdown", "callr", "bit64", "withr"),
+  repos = repo
+)
