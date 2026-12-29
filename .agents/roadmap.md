@@ -12,7 +12,7 @@ Its branches are throwaway; Stage 1 rebuilds the work properly.
 
 | Stage | Title | CI | Issue | Pull request | Done |
 | --- | --- | --- | --- | --- | --- |
-| 0 | [Package identity](#stage-0--package-identity) | quick | [#2](https://github.com/pedrobtz/zuray/issues/2) | | |
+| 0 | [Package identity](#stage-0--package-identity) | quick | [#2](https://github.com/pedrobtz/zuray/issues/2) | | 2026-12-29 |
 | 1 | [Vendored engine](#stage-1--vendored-engine) | full | [#3](https://github.com/pedrobtz/zuray/issues/3) | | |
 | 2 | [Runtime and interrupts](#stage-2--runtime-and-interrupts) | full | [#4](https://github.com/pedrobtz/zuray/issues/4) | | |
 | 3 | [Tables and types](#stage-3--tables-and-types) | full | [#5](https://github.com/pedrobtz/zuray/issues/5) | | |
@@ -59,6 +59,13 @@ ready for compiled code.
 - No placeholder text is left in `DESCRIPTION`.
 
 **Design.** The header, and [§2](design.md#2-scope).
+
+**Deviation (2026-12-29).** `Suggests` gains no test-only package in this
+stage: nothing here uses one, and an unused `Suggests` slows CI. `callr` is
+added in Stage 2; `bit64`, `hms`, `tibble` and `data.table` in the stage
+whose tests first use them. Only `testthat` is raised, to 3.2.0, as the
+design asks. The shuffled runner itself needs `testthat` 3.3.0 for
+`shuffle`, which CI installs.
 
 ## Stage 1 — Vendored engine
 

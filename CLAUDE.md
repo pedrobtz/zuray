@@ -32,10 +32,10 @@ is settled, as is D1 (build the package); the others are proposals.
 
 ## Current state
 
-Scaffolded 2026-12-28 with `create-pkg.sh`; no functionality yet, and Rayforce
-is not vendored. A go/no-go spike passed on 2026-12-28 (design §9); its code is
-only on the throwaway branches `spike-windows` and `spike-package`, never to be
-merged. [.agents/roadmap.md](.agents/roadmap.md) takes the package to v0.1.0.
+Stage 0 (package identity) of [.agents/roadmap.md](.agents/roadmap.md) is
+done: real `DESCRIPTION` metadata, `.agents/assurance.md`, the CI callers and
+the shuffled test runner. There is no functionality yet, and Rayforce is not
+vendored; Stage 1 does that. The spike (design §9) answered go.
 
 ## Versions and dependents
 
@@ -44,7 +44,12 @@ Open version issue:
 
 ## Commands
 
-Only the shared commands so far.
+The shared commands, and the suite as the coverage job runs it (shuffled,
+against the installed package; `ZURAY_TEST_SEED` replays an order):
+
+```sh
+R CMD INSTALL . && Rscript tools/ci-run-tests.R
+```
 
 ## Architecture
 
@@ -80,13 +85,18 @@ establishes them.
 
 ## Testing
 
-None yet: no conformance suite, helpers or measured runtime. The planned
+No behaviour tests yet: no conformance suite, helpers or measured runtime. The planned
 oracles are `data.table`, base R, upstream's Rayfall tests and an unpatched
 upstream build (§8).
 
 ## Continuous integration
 
-- `R-CMD-check.yaml` and `coverage.yaml` call the shared r-actions workflows.
+- `R-CMD-check.yaml` calls the shared r-actions workflow. Its `runners` add
+  Windows R-devel, which the full profile runs.
+- `coverage.yaml` calls the shared one, pinned to a commit, with `native: true`
+  and `tools/ci-run-tests.R` as `native-run`.
+- `assurance.yaml` calls the shared one with `ungated-jobs: fail`; it checks
+  `.agents/assurance.md`.
 - `cran-release.yaml` calls the shared one when `CRAN-SUBMISSION` is pushed.
 - `pkgdown.yaml` is the package's own: it builds the site on pull requests and
   deploys it to `gh-pages` from `main`.
