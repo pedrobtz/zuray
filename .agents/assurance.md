@@ -45,7 +45,7 @@ not an oracle.
 | Values copied between R and the engine | round trip by `identical()`, and against two opposite errors the engine's printed form of known dates, times, numbers and text | `test-types.R`, `test-values.R`; without R `tests/c/test_convert.c` |
 | Values that one side cannot hold | the row they were put in, and the engine's memory and symbols as before | `test-refuse.R`, `test-zutempo.R`; `in_first_bad`, `zt_first_bad` and `zt_invalid` in `tests/c/test_convert.c` |
 | zutempo's storage, read and made by zuray | zutempo's own constructors, accessors and `temporal_round()`; the engine's printed form of known times; 100,000 random nanoseconds against `epoch_nanoseconds()` | `test-zutempo.R`; without R `zt_known`, `zt_out` and `zt_there_and_back` in `tests/c/test_convert.c` |
-| R expressions translated to Rayfall by the verbs | base R, and zuint for 64 bits, on the same data: every pair of values that a rule turns on, 200 random nested expressions, 300,000 rows | `test-translate.R`, `helper-oracle.R` |
+| R expressions translated to Rayfall by the verbs | base R, zuint for 64 bits, and an exact division for `%%` and `%/%` of doubles, on the same data: every pair of values that a rule turns on, 200 random nested expressions, 300,000 rows | `test-translate.R`, `helper-oracle.R` |
 | Sorting by `ray_arrange()` | `data.table::setorderv()`, with ties and up to four keys of any type | `test-arrange.R` |
 | Column names in a query | the same query on plain names | `test-names.R` |
 | The Rayfall that `ray_explain()` shows | `ray_collect()`'s rows, from the text run by `ray_eval()` with the values in its comments | `test-explain.R` |

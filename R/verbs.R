@@ -37,8 +37,10 @@
 #'   `x / 1` turns an `int64` into a double.
 #' * `%in%` looks at each value in turn for a column stored as `STR`, so a long
 #'   set is slow there. See `strings` in [ray_table()].
-#' * `^` can differ from R in the last digit. As in R, `%%` and `%/%` of two
-#'   doubles are not reliable where their quotient is beyond 2^53.
+#' * `^` can differ from R in the last digit.
+#' * `%%` of doubles is the exact remainder. R rounds on the way, differently on
+#'   each kind of machine, so its last digits can differ. As in R, `%/%` is not
+#'   reliable where the quotient of two doubles is beyond 2^53.
 #'
 #' @param rt A table from [ray_table()], or a query.
 #' @param expr A condition on the columns. Rows where it is `NA` are dropped.

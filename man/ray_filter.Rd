@@ -71,8 +71,10 @@ equality.
 \code{x / 1} turns an \code{int64} into a double.
 \item \code{\%in\%} looks at each value in turn for a column stored as \code{STR}, so a long
 set is slow there. See \code{strings} in \code{\link[=ray_table]{ray_table()}}.
-\item \code{^} can differ from R in the last digit. As in R, \code{\%\%} and \code{\%/\%} of two
-doubles are not reliable where their quotient is beyond 2^53.
+\item \code{^} can differ from R in the last digit.
+\item \code{\%\%} of doubles is the exact remainder. R rounds on the way, differently on
+each kind of machine, so its last digits can differ. As in R, \code{\%/\%} is not
+reliable where the quotient of two doubles is beyond 2^53.
 }
 }
 

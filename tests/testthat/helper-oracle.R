@@ -17,6 +17,35 @@ engine_table <- function(df, strings = NULL) {
   do.call(ray_select, c(list(rt), setNames(exprs, names(df))))
 }
 
+# `x %/% y` and `x %% y` of doubles, without rounding on the way. R's own go
+# through `long double`, so with R on x86_64, on arm64 or built without that type
+# the last digits differ, and even `1 %/% 0.1` does.
+exact_division <- function(x, y) {
+  size <- max(length(x), length(y)) * (length(x) > 0 && length(y) > 0)
+  x <- rep_len(as.double(x), size)
+  y <- rep_len(as.double(y), size)
+  valid <- is.finite(x) & is.finite(y) & y != 0
+  rest <- ifelse(valid, abs(x), NA)
+  by <- ifelse(valid, abs(y), NA)
+  times <- ifelse(valid, 0, NA)
+  # The largest `by * 2^k` that fits is taken off, which is exact.
+  while (length(at <- which(rest >= by))) {
+    k <- 2^floor(log2(rest[at] / by[at]))
+    k <- ifelse(by[at] * k > rest[at], k / 2, k)
+    k <- ifelse(by[at] * k * 2 <= rest[at], k * 2, k)
+    rest[at] <- rest[at] - by[at] * k
+    times[at] <- times[at] + k
+  }
+  # Down, not toward zero. A remainder that rounds to `y` itself is 0.
+  below <- which((x < 0) != (y < 0) & rest > 0)
+  rest[below] <- by[below] - rest[below]
+  rest[which(rest == by)] <- 0
+  times[below] <- times[below] + 1
+  sign <- ifelse((x < 0) != (y < 0), -1, 1)
+  # Adding 0 makes 0 of -0.
+  list(rest = rest * ifelse(y < 0, -1, 1) + 0, times = times * sign + 0)
+}
+
 # What base R gives for an expression. The engine has no infinite numbers and one
 # missing value, so an infinite result of any step is NA, and so is NaN.
 base_answer <- function(expr, df, env = parent.frame()) {
@@ -31,6 +60,20 @@ base_answer <- function(expr, df, env = parent.frame()) {
   }
   names <- c("+", "-", "*", "/", "^", "%%", "%/%")
   steps <- list2env(lapply(setNames(nm = names), function(f) finite(get(f))))
+  for (name in c("%%", "%/%")) {
+    local({
+      part <- if (name == "%%") "rest" else "times"
+      own <- steps[[name]]
+      steps[[name]] <- function(x, y) {
+        plain <- !is.object(x) && !is.object(y)
+        if (plain && (is.double(x) || is.double(y))) {
+          exact_division(x, y)[[part]]
+        } else {
+          own(x, y)
+        }
+      }
+    })
+  }
   # The engine has one missing number, where R tells NaN from NA. And R compares
   # an hms as text, with as many decimals as the longest in each vector has.
   steps$`%in%` <- function(x, table) {
@@ -86,13 +129,16 @@ expect_like_r <- function(
       got[[name]][which(near)] <- want[[name]][which(near)]
     }
   }
-  if (identical(got, want)) {
+  # With the sign of a zero.
+  same <- function(x, y) identical(x, y, num.eq = FALSE)
+  if (same(got, want)) {
     return(testthat::succeed())
   }
-  for (name in names(want)) {
+  for (name in names(want)[!mapply(same, got, want)]) {
     label <- paste(deparse(exprs[[name]]), collapse = " ")
     label <- sprintf("%s (%s)", label, name)
     testthat::expect_identical(got[[name]], want[[name]], label = label)
+    testthat::fail(paste(label, "differs, if only in the sign of a zero"))
   }
 }
 

@@ -173,7 +173,9 @@ Fixed by the design. Add others when a stage establishes them.
   and as filters, and in base R. `edge_values()` has the values of each kind that
   the rules turn on, and `expect_pairs_like_r()` tries every pair of two kinds. A
   new function in `translators` goes in this grid and in `random_expr()`.
-  Compare 64-bit integers as text: to `identical()` many are one NaN.
+  Compare 64-bit integers as text: to `identical()` many are one NaN. For `%%`
+  and `%/%` of doubles the oracle is `exact_division()`: R's own differ between
+  x86_64 and arm64, so a green local run says nothing about CI there.
 - `tests/c/test_convert.c`: the conversion loops, at the limits of each type.
 - `tests/c/test_host.c`: the host side, and every place a patch changed. Both
   programs run one process per case (`cases.h`), because the fatal flag cannot

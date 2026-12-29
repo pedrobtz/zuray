@@ -231,10 +231,51 @@ test_that("arithmetic on numbers and logicals is R's", {
   # A quotient that rounding brings up to a whole number.
   tenths <- c(-7, -3, -1, 0.5, 1, 2, 3, 6.2, 7, 10)
   expect_pairs_like_r(c("%%", "%/%"), tenths, c(0.1, 0.2, -0.1, 0.8))
+  # So near to zero that adding `y` gives `y`, and a zero with a sign.
+  tiny <- c(-1e-20, 1e-20, -1e-300, 1e-300, -0, 0, -2^52, 2^52)
+  expect_pairs_like_r(c("%%", "%/%"), tiny, c(1, -1, 3, -3))
   # The last digit too, for the commonest power.
   withr::local_seed(4)
   df <- data.frame(x = stats::rnorm(1000), i = sample(-50000:50000, 1000))
   expect_like_r(list(quote(x^2), quote(i^2), quote(i^2L)), df)
+})
+
+test_that("the exact division that tests compare with is right", {
+  # Written by hand, from arithmetic on fractions.
+  x <- c(46341, 2147483647, -2147483647, 1e10, 1, -7, 7, -1e-20, 7.5, -7.5)
+  y <- c(0.1, 0.1, 0.1, 0.1, 0.1, 0.1, -0.1, 1, 2, 2)
+  got <- exact_division(x, y)
+  rest <- c(
+    3602879701803715 * 2^-55,
+    3602875406929103 * 2^-55,
+    2147483647 * 2^-54,
+    3602859701896397 * 2^-55,
+    3602879701896395 * 2^-55,
+    7 * 2^-54,
+    -7 * 2^-54,
+    c(0, 1.5, 0.5)
+  )
+  times <- c(463409, 21474836469, -21474836470, 99999999999, 9, -70, -70)
+  expect_identical(got$rest, rest)
+  expect_identical(got$times, c(times, -1, 3, -4))
+  expect_identical(
+    exact_division(c(1, NA, NaN), c(0, 1, 1))$rest,
+    rep(NA_real_, 3)
+  )
+  expect_identical(
+    exact_division(double(), 1),
+    list(rest = double(), times = double())
+  )
+  # Base R's own is as near as its rounding lets it be: a remainder just below
+  # `y` can become 0. Where nothing is rounded the two are the same.
+  withr::local_seed(5)
+  x <- stats::rnorm(5000, sd = 1000)
+  y <- stats::rnorm(5000)
+  off <- abs(exact_division(x, y)$rest - x %% y)
+  expect_true(all(pmin(off, abs(abs(y) - off)) <= 2^-51 * abs(x)))
+  x <- sample(-4000:4000, 5000, TRUE) / 8
+  y <- sample(c(-40:-1, 1:40), 5000, TRUE) / 8
+  expect_identical(exact_division(x, y), list(rest = x %% y, times = x %/% y))
 })
 
 test_that("arithmetic on 64-bit integers is zuint's", {

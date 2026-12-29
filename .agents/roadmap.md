@@ -423,6 +423,10 @@ select and sort use it with R's answers.
 - `setorderv(na.last = TRUE)` of data.table 1.18.4 puts the `NA` of a descending
   integer key first when it comes after a double. So the test gives data.table
   the place of `NA` as keys of their own.
+- `%%` and `%/%` of doubles are compared with an exact division in
+  `helper-oracle.R`, not with base R, whose answer depends on the machine's
+  `long double`: CI on x86_64 failed where arm64 passed. The division is itself
+  compared with fractions worked out by hand, and with base R within its rounding.
 - No verb calls `sum` before Stage 5. The rebound `sum` is tested on the check
   itself, and `<`, `nil?` and `select` through a query.
 

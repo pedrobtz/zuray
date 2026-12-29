@@ -640,12 +640,11 @@ translate_arithmetic <- function(name, args, scope) {
     }
   } else if (name == "%%") {
     value <- list("%", x$value, y$value)
+    if (double) {
+      value <- positive_zero(value)
+    }
   } else if (double) {
-    # The engine rounds the quotient down, which is one too high where rounding
-    # has brought it up to a whole number. The remainder is right, as R's is.
-    rest <- list("-", "x", list("%", "x", "y"))
-    body <- list("round", list("/", rest, "y"))
-    value <- list(list("fn", "[x y]", body), x$value, y$value)
+    value <- positive_zero(whole_quotient(x$value, y$value))
   } else {
     value <- list("div", x$value, y$value)
   }
@@ -658,6 +657,21 @@ translate_arithmetic <- function(name, args, scope) {
   }
   list(kind = kind, value = value, nullable = TRUE)
 }
+
+# The engine's `div` is one too high where rounding has brought the quotient up to
+# a whole number, as in 1 / 0.1. The quotient without the remainder is right there,
+# but one too high for a tiny `x` of the other sign, whose remainder rounds to `y`
+# and so is 0. Neither is ever too low, so the lower one is right.
+whole_quotient <- function(x, y) {
+  rest <- list("-", "x", list("%", "x", "y"))
+  by_rest <- list("round", list("/", rest, "y"))
+  lower <- list("fn", "[a b]", list("if", list("<", "a", "b"), "a", "b"))
+  body <- list(lower, by_rest, list("div", "x", "y"))
+  list(list("fn", "[x y]", body), x, y)
+}
+
+# A zero of R's `%%` and `%/%` has no sign, and one of the engine's can have.
+positive_zero <- function(value) list("+", value, "0.0")
 
 double_node <- function(value) {
   list(kind = "double", value = value, nullable = TRUE)

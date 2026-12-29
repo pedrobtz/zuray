@@ -446,10 +446,14 @@ rules differ:
   `NA`, found by a second computation in doubles. A whole double from R is an
   `int64` too. An `int64` with another double is refused: the engine compares and
   adds the two as doubles, which is wrong above 2^53. `x / 1` makes it a double.
-- **Doubles (2026-12-29).** `x %/% y` is computed from `x %% y`: the engine's
-  `div` gives `1 %/% 0.1` as 10, and R 9. `1^NA` and `NA^0` are 1. The engine has
-  no infinite number, so what R makes `Inf` is `NA`, and the documentation says
-  so. So it does of `^`, whose last digit can differ.
+- **Doubles (2026-12-29).** `x %/% y` is the lower of the engine's `div` and a
+  quotient made from `x %% y`: `div` gives `1 %/% 0.1` as 10, and R 9, and the
+  other gives `-1e-20 %/% 1` as 0, and R -1. `x %% y` is the engine's, which is
+  exact. R's goes through `long double`: it is the same on arm64, but has other
+  last digits on x86_64, and without that type `1 %% 0.1` is 0. So the tests
+  compare with an exact division, not with R. `1^NA` and `NA^0` are 1. The
+  engine has no infinite number, so what R makes `Inf` is `NA`, and the
+  documentation says so. So it does of `^`, whose last digit can differ.
 - **Sorting.** `NA` sorts last, through a helper column. Strings sort by
   byte, not by locale, and the documentation says so. A factor sorts by its
   levels, and -0 with 0, which the engine puts before it (2026-12-29).
