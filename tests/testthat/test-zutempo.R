@@ -517,6 +517,88 @@ test_that("without zutempo its times pass, with a warning, and `times` does not"
   expect_identical(result$ran, 0.5)
 })
 
+test_that("without zutempo a duration is refused in a tibble, by name (#23)", {
+  skip_if_not_installed("callr")
+  skip_if_not_installed("tibble")
+  fields <- c("years", "months", "weeks", "days", "hours", "minutes", "seconds")
+  fields <- c(fields, "milliseconds", "microseconds", "nanoseconds")
+  # Ten rows, as many as a duration has fields: the lengths then agree.
+  span <- setNames(rep(list(c(NA, numeric(9))), 10), fields)
+  span$hours <- c(NA, as.numeric(1:9))
+  none <- structure(lapply(span, `[`, 0), class = "zutempo_duration")
+  span <- structure(span, class = "zutempo_duration")
+  others <- list(
+    at = structure(
+      complex(real = c(NA, 1:9), imaginary = c(NA, 1:9)),
+      class = "zutempo_instant"
+    ),
+    day = structure(c(NA, 1:9), class = "zutempo_plain_date"),
+    time = structure(c(NA, 1:9) * 1e6, class = "zutempo_plain_time")
+  )
+  frame <- function(..., rows = 1:10) {
+    structure(list(...), class = "data.frame", row.names = rows)
+  }
+  spans <- list(
+    frame(at = others$at, span = span),
+    frame(span = I(span)),
+    frame(span = none, rows = integer())
+  )
+  result <- in_process(
+    function(others, spans) {
+      loadNamespace("tibble")
+      # No package can be loaded from here on, wherever the library is.
+      assign(".lib.loc", tempfile(), environment(.libPaths))
+      seen <- function(expr) {
+        warned <- NULL
+        value <- withCallingHandlers(
+          tryCatch(expr, error = identity),
+          warning = function(w) {
+            warned <<- c(warned, class(w)[1])
+            invokeRestart("muffleWarning")
+          }
+        )
+        list(value = value, warned = warned)
+      }
+      tibble <- function(df, ...) seen(tibble::as_tibble(ray_table(df), ...))
+      list(
+        there = requireNamespace("zutempo", quietly = TRUE),
+        others = tibble(others),
+        rows = seen(tibble::as_tibble(ray_table(others))[2:3, ]),
+        spans = lapply(spans, tibble),
+        exact = tibble(spans[[1]], times = "zutempo"),
+        eval = seen(tibble::as_tibble(ray_eval("x", x = spans[[1]]["span"]))),
+        frame = seen(as.data.frame(ray_table(spans[[1]])))
+      )
+    },
+    list(do.call(frame, others), spans)
+  )
+  expect_false(result$there)
+  for (e in result$spans) {
+    expect_s3_class(e$value, c("zuray_value_error", "zuray_error"))
+    expect_identical(e$value$column, "span")
+    expect_null(e$value$row)
+    expect_match(conditionMessage(e$value), "`span`.*zutempo package")
+    # The error says it all.
+    expect_null(e$warned)
+  }
+  # zutempo's other types are plain vectors, and tibble takes those.
+  tbl <- tibble::new_tibble(others, nrow = 10L)
+  expect_identical(result$others$value, tbl)
+  expect_identical(result$others$warned, "zuray_zutempo_warning")
+  rows <- lapply(others, function(x) {
+    structure(unclass(x)[2:3], class = class(x))
+  })
+  expect_identical(result$rows$value, tibble::new_tibble(rows, nrow = 2L))
+  # ray_eval() gives base R's types unless `times` asks for others.
+  hours <- as.difftime(c(NA, 1:9) * 3600, units = "secs")
+  expect_identical(result$eval$value, tibble::tibble(span = hours))
+  expect_null(result$eval$warned)
+  # `times` without zutempo is an error of its own, and a data frame is given.
+  expect_s3_class(result$exact$value, "zuray_argument_error")
+  expect_identical(result$frame$value, spans[[1]])
+  expect_identical(result$frame$warned, "zuray_zutempo_warning")
+})
+
 test_that("a zutempo from before 0.1.0 counts as none", {
   skip_on_cran() # it installs a package, in a library of its own
   skip_if_not_installed("callr")

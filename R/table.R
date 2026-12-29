@@ -62,6 +62,9 @@
 #'   as a `duration`. An `instant` has no time zone.
 #' * A `duration` keeps its length and not its fields. The engine stores one
 #'   number, so `PT90M` comes back as `PT1H30M`, and `P1D` as `PT24H`.
+#' * Where zutempo is not installed, zutempo's columns come back with a
+#'   `zuray_zutempo_warning`. A tibble cannot hold a `duration` there, so
+#'   `as_tibble()` stops with a `zuray_value_error`.
 #' * The engine has times of day before midnight and after 24 hours, and dates
 #'   outside the years -271,821 to 275,760. Read as zutempo's, they are a
 #'   `zuray_value_error`.
@@ -181,7 +184,27 @@ as.data.frame.zuray_table <- function(
 #' @rdname ray_table
 #' @exportS3Method tibble::as_tibble
 as_tibble.zuray_table <- function(x, ..., times = NULL) {
+  if (is.null(times)) {
+    check_tibble(x, sys.call())
+  }
   tibble::as_tibble(as.data.frame(x, times = times), ...)
+}
+
+# A duration is a list of ten vectors. Without zutempo's methods tibble does not
+# take it, or inside I() takes the ten for rows.
+check_tibble <- function(x, call) {
+  info <- table_info(x, call)
+  for (i in seq_along(info$names)) {
+    class <- info$template$columns[[i]]$attributes$class
+    if (zutempo_class[["TIMESPAN"]] %in% class && !has_zutempo()) {
+      name <- info$names[i]
+      problem <- paste(
+        "is a duration, which a tibble cannot hold without the zutempo package,",
+        "version 0.1.0 or later; install it, or use `as.data.frame()`"
+      )
+      refuse(subject(sprintf("column `%s`", name), name, "", call), problem)
+    }
+  }
 }
 
 #' @export

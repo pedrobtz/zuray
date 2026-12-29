@@ -531,6 +531,9 @@ Decided in Stage 3b (2026-12-29):
   with zutempo's columns comes back also where zutempo is not installed: the same
   values and classes, with a `zuray_zutempo_warning`. `test-zutempo.R` fails if
   the storage changes, and `times = "zutempo"` asks for 0.1.0, the first release.
+- **`as_tibble()` refuses a `duration` where zutempo is not installed**, with a
+  `zuray_value_error`: vctrs takes no classed list without methods, and a tibble
+  made to hold one cannot be printed or subset (#23, 2026-12-29).
 - **What is read is checked.** A second that is not whole, nanoseconds outside 0
   to 999,999,999, a duration with two signs or with fields that differ in length,
   or a value outside its class's own range is a `zuray_value_error`. `lossy`
