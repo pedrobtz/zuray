@@ -29,6 +29,25 @@
   integers out of range. A function that has no translation is an error
   that names it.
 
+- [`ray_group()`](https://pedrobtz.github.io/zuray/reference/ray_group.md)
+  aggregates groups of rows with
+  [`sum()`](https://rdrr.io/r/base/sum.html),
+  [`mean()`](https://rdrr.io/r/base/mean.html),
+  [`median()`](https://rdrr.io/r/stats/median.html),
+  [`sd()`](https://rdrr.io/r/stats/sd.html),
+  [`var()`](https://rdrr.io/r/stats/cor.html),
+  [`min()`](https://rdrr.io/r/base/Extremes.html),
+  [`max()`](https://rdrr.io/r/base/Extremes.html), `first()`, `last()`
+  and `n()`. As in R, `NA` makes an aggregate `NA` unless it has
+  `na.rm = TRUE`. The sum of an integer is 64-bit.
+
+- [`ray_join()`](https://pedrobtz.github.io/zuray/reference/ray_join.md)
+  joins two tables, inner or left, by columns of the same name. `NA`
+  matches `NA`. Keys of types that cannot match are an error.
+
+- [`ray_pivot()`](https://pedrobtz.github.io/zuray/reference/ray_pivot.md)
+  makes a wide table, with a column for each value of another one.
+
 - The dates and times of the zutempo package go in and come back to the
   nanosecond. `times = "zutempo"` in
   [`ray_eval()`](https://pedrobtz.github.io/zuray/reference/ray_eval.md),

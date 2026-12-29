@@ -3,7 +3,7 @@
 zuray runs the Rayforce columnar engine inside R. It is for time-stamped
 tables: matching each trade to the latest quote, and querying tables on
 disk without loading them. This page shows the interface on a few
-trades. Groups, joins and the store are not built yet: code without
+trades. The as-of join and the store are not built yet: code without
 output shows what is planned.
 
 ``` r
@@ -90,12 +90,37 @@ ray_filter(rt, Qty >= 75) |>
 #> 3    BBB 2026-01-05 09:30:08 1507.5
 ```
 
-`ray_group()` will do the same for groups.
+[`ray_group()`](https://pedrobtz.github.io/zuray/reference/ray_group.md)
+gives one row for each group, in no particular order.
+[`ray_pivot()`](https://pedrobtz.github.io/zuray/reference/ray_pivot.md)
+puts the groups side by side.
 
 ``` r
 
 ray_group(rt, .by = "Symbol", qty = sum(Qty), price = mean(Price)) |>
+  ray_arrange(Symbol) |>
   ray_collect()
+#>   Symbol qty price
+#> 1    AAA 300 10.15
+#> 2    BBB 125 20.20
+```
+
+[`ray_join()`](https://pedrobtz.github.io/zuray/reference/ray_join.md)
+adds the columns of another table. A left join keeps the trades that
+have no match.
+
+``` r
+
+names <- ray_table(data.frame(Symbol = "AAA", Name = "Triple A"))
+
+ray_join(rt, names, on = "Symbol", how = "left") |>
+  ray_arrange(Time) |>
+  ray_collect()
+#>   Symbol                Time Price Qty     Name
+#> 1    AAA 2026-01-05 09:30:01  10.1 100 Triple A
+#> 2    BBB 2026-01-05 09:30:02  20.3  50     <NA>
+#> 3    AAA 2026-01-05 09:30:05  10.2 200 Triple A
+#> 4    BBB 2026-01-05 09:30:08  20.1  75     <NA>
 ```
 
 ## Verbs are lazy R expressions
