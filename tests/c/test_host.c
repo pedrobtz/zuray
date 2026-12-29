@@ -15,6 +15,7 @@
 #include "shim.h"
 
 #include <pthread.h>
+#include <signal.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -168,6 +169,45 @@ static void text_println(void)
     CHECK(took(0, "one 2\n", 6));
     ray_runtime_destroy(rt);
 }
+
+/* ---- threads ------------------------------------------------------------ */
+
+#if !defined(_WIN32)
+static atomic_int blocked, open_to_all, faults_blocked;
+
+static void read_mask(void *ctx, uint32_t worker, int64_t lo, int64_t hi)
+{
+    (void)ctx; (void)worker; (void)lo; (void)hi;
+    atomic_int *there = pthread_equal(pthread_self(), main_thread) ? &blocked : &open_to_all;
+    sigset_t mask;
+    pthread_sigmask(SIG_BLOCK, NULL, &mask);
+    const int signals[] = {SIGINT, SIGTERM, SIGHUP, SIGUSR1, SIGUSR2, SIGCHLD, SIGALRM, SIGPROF};
+    int n = 0;
+    for (size_t i = 0; i < sizeof signals / sizeof *signals; i++) n += sigismember(&mask, signals[i]);
+    if (sigismember(&mask, SIGSEGV) || sigismember(&mask, SIGBUS) || sigismember(&mask, SIGFPE))
+        atomic_store(&faults_blocked, 1);
+    atomic_fetch_add(n == 8 ? &blocked : &open_to_all, 1);
+    /* As in write_from_task(), so that both threads come here. */
+    for (int i = 0; i < 10000 && atomic_load(there) == 0; i++) {
+        struct timespec ms = {0, 1000000};
+        nanosleep(&ms, NULL);
+    }
+}
+
+/* A handler of the host's, R's say, never runs on one of the engine's threads. */
+static void threads_take_no_signals(void)
+{
+    ray_runtime_t *rt = start();
+    main_thread = pthread_self();
+    ray_pool_dispatch_n(ray_pool_get(), read_mask, NULL, 2);
+    /* The worker has them all blocked, and the main thread none. */
+    CHECK(atomic_load(&blocked) == 1 && atomic_load(&open_to_all) == 1);
+    CHECK(!atomic_load(&faults_blocked));
+    ray_runtime_destroy(rt);
+}
+#else
+static void threads_take_no_signals(void) {} /* there are none to take */
+#endif
 
 /* ---- fatal errors ------------------------------------------------------- */
 
@@ -661,7 +701,7 @@ static void version(void)
 
 static const test_case cases[] = {
     CASE(text_order), CASE(text_lengths), CASE(text_real_file), CASE(text_worker),
-    CASE(text_println), CASE(fatal_hook), CASE(fatal_register_sym_vec),
+    CASE(text_println), CASE(threads_take_no_signals), CASE(fatal_hook), CASE(fatal_register_sym_vec),
     CASE(fatal_register_list), CASE(fatal_register_dict), CASE(fatal_register_bind),
     CASE(fatal_register_bind_flat), CASE(fatal_register_ilike), CASE(fatal_register_fn),
     CASE(fatal_start_no_memory), CASE(fatal_heap_merge),

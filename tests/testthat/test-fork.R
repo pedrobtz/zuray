@@ -3,6 +3,8 @@ test_that("a forked child is refused, and the parent goes on", {
   h <- eval_handle("(til 5)")
   rt <- ray_table(data.frame(x = c("a", "b"), i = 1:2))
   q <- ray_filter(rt, x == "b")
+  dir <- local_store()
+  ray_write_splayed(rt, dir)
   entries <- list(
     eval = function() ray_eval("(+ 1 2)"),
     table = function() ray_table(data.frame(x = 1)),
@@ -21,6 +23,8 @@ test_that("a forked child is refused, and the parent goes on", {
     pivot = function() ray_pivot(rt, "x", "x", "x", "n"),
     explain = function() ray_explain(rt),
     collect = function() ray_collect(q),
+    open = function() ray_open(dir),
+    write_splayed = function() ray_write_splayed(rt, dir, overwrite = TRUE),
     format = function() format(h),
     print = function() print(h),
     release = function() handle_release(h)

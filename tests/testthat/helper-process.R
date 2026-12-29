@@ -91,6 +91,24 @@ interrupt_query <- function(tables, query, rows = NULL) {
   send_ctrl_c(process)
 }
 
+# Wait for `done()`, for as long as `process` runs, but not for ever.
+wait_until <- function(process, done, seconds = 60) {
+  until <- Sys.time() + seconds
+  while (!done()) {
+    if (!process$is_alive() || Sys.time() > until) {
+      stop("the other process did not come so far")
+    }
+    Sys.sleep(0.02)
+  }
+}
+
+wait_ready <- function(process) {
+  wait_until(process, function() {
+    process$poll_io(100)
+    "ready" %in% process$read_output_lines()
+  })
+}
+
 # Send Ctrl-C to a process from in_process() soon after it has printed "ready".
 # Its function returns a list with `stopped`, the time it had control again.
 send_ctrl_c <- function(process) {

@@ -4,6 +4,7 @@
  *
  * - The engine's stdout and stderr go to a queue (zuray_text_take()).
  * - A fatal error sets a flag and stops the query (zuray_fatal_message()).
+ * - The engine's threads take no signals (zuray_pthread_create()).
  * - The version upstream's build would pass with -D.
  */
 #ifndef ZURAY_HOST_H
@@ -24,6 +25,9 @@
 #endif
 #endif
 
+#if !defined(_WIN32)
+#include <pthread.h>
+#endif
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -39,6 +43,10 @@
 
 /* `exit` and `quit` are errors (tools/patches/0005-no-exit.patch). */
 #define RAY_NO_EXIT 1
+
+/* No index of a store is read or written
+ * (tools/patches/0012-no-stored-index.patch). */
+#define RAY_NO_STORED_INDEX 1
 
 /* `.sys.exec` and `.sys.cmd` run no shell command
  * (tools/patches/0007-no-shell.patch). tests/c/Makefile defines ZURAY_SHELL,
@@ -60,6 +68,17 @@ void zuray_fatal(const char *what);
  * engine's answers are not to be trusted after one. Check it after every call
  * into the engine, starting it included. */
 const char *zuray_fatal_message(void);
+
+/* ---- threads ------------------------------------------------------------ */
+
+/* pthread_create() for the engine: the pool's threads, and one that writes files
+ * back on Linux. The new thread takes no signals: a handler of R's, for SIGUSR1
+ * say, would run R on it. */
+#if !defined(_WIN32)
+int zuray_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*fn)(void *),
+                         void *arg);
+#define pthread_create zuray_pthread_create
+#endif
 
 /* ---- text --------------------------------------------------------------- */
 

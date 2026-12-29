@@ -28,6 +28,8 @@ stopped.
 that R or zutempo's type cannot hold, on the way out. The condition's \code{column} names the
 column and its \code{row} the first row with such a value; \code{row} is \code{NULL} when
 the whole column is refused.
+\item \code{zuray_store_error}: files on disk that hold no table, or a damaged one, or
+that cannot be written. See \code{\link[=ray_open]{ray_open()}} and \code{\link[=ray_write_splayed]{ray_write_splayed()}}.
 }
 
 A query stopped with Ctrl-C is not an error. It raises an R interrupt, a

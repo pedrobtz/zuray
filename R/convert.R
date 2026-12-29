@@ -319,6 +319,7 @@ copy_out <- function(
       names(x) <- attributes$names
       return(x)
     }
+    attributes$levels <- levels_with(x, attributes, subject)
     x <- match(x, attributes$levels)
   } else if (type %in% c("TIME", "TIMESPAN") && attributes$units != "secs") {
     x <- x / seconds_per[[attributes$units]]
@@ -329,6 +330,17 @@ copy_out <- function(
   storage.mode(x) <- template$storage
   attributes(x) <- attributes
   if (factors && is.character(x) && !is.object(x)) factor(x) else x
+}
+
+# The levels of a factor with those that its text needs besides. A partition of a
+# stored table can have text from after the levels were written, and that is not NA.
+levels_with <- function(text, attributes, subject) {
+  row <- which(!is.na(text) & !text %in% attributes$levels)
+  if (length(row) && "ordered" %in% attributes$class) {
+    problem <- "has the text \"%s\" in row %.0f, which is not one of its levels"
+    refuse(subject, sprintf(problem, text[row[1]], row[1]), row[1])
+  }
+  c(attributes$levels, unique(text[row]))
 }
 
 # The class of a column that did not come from R.
