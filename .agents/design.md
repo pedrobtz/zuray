@@ -232,6 +232,15 @@ Decided in Stage 2 (2026-12-29):
 - **1 to 256 threads**, the caller's included. The engine sizes its counters
   for 256 (`RAY_QS_MAX_WORKERS`). R CMD check gets two.
 
+Decided in Stage 3 (2026-12-29):
+
+- **A copy alternates between the two sides.** Reading or making an R string
+  can allocate and jump, so text goes in steps of 65,536 rows: R's part, then
+  the engine's. Between steps a handle owns the engine's vector. The loops are
+  in `src/zuray_convert.c`, which has no R in it.
+- **A copy hears Ctrl-C** every 65,536 rows, as a query does, and out of memory
+  on either side is an error. Both leave nothing behind.
+
 ### 4.4 What CRAN's compiled-code checks flag
 
 With the patches below, `R CMD check --as-cran` was clean on Linux, macOS
@@ -328,14 +337,30 @@ translates: arithmetic, comparison, `&`, `|`, `!`, `is.na`, `%in%`,
 `median`. Anything else is an error that names the function, not a
 silent fallback to R.
 
-`ray_eval()` returns a scalar as an R vector of length one, with the types of
-§6, and anything else as an engine handle until Stage 3 (2026-12-29).
+`ray_eval()` returns a scalar or a vector as an R vector, with the types of §6,
+and a table as a data frame. A dict, a list or a function, for which R has no
+one form, is an engine handle (2026-12-29).
+
+Values in `ray_eval(src, ...)` (2026-12-29):
+
+- **A name belongs to the text alone.** The text runs as a function whose
+  parameters are the names. So a value cannot outlive the call or change a
+  variable, and a function that the text calls does not see it. Plain local
+  variables were set aside, because the functions the text calls did see them.
+- **A name is refused** if Rayfall cannot read it as one, if it is a function or
+  a word of Rayfall's, or if a table in the call has a column of that name.
+  Inside a query a parameter hides a column, unlike a global, so
+  `where: (> price 5)` would test the value and not the column.
+- **A vector of length one is a single value**, as in Rayfall text, and in `I()`
+  a vector. Rayfall treats the two differently: `(type x)` is `f64` or `F64`.
+- **At most 64 values**, the engine's limit for one call.
 
 Each error has the class `zuray_error` and one of `zuray_engine_error` (with
 the engine's `code`), `zuray_fatal_error`, `zuray_fork_error`,
-`zuray_busy_error`, `zuray_handle_error` and `zuray_argument_error`
-(2026-12-29: the portfolio's `<package>_<kind>_error`, one for each thing a
-caller would do differently).
+`zuray_busy_error`, `zuray_handle_error`, `zuray_argument_error` and
+`zuray_value_error` (with `column` and `row`: a value that one side cannot
+hold). These are the portfolio's `<package>_<kind>_error`, one for each thing
+a caller would do differently (2026-12-29).
 
 ### 5.1 Translation
 
@@ -395,10 +420,15 @@ rules differ:
   `NaN` both become null and both come back as `NA`. `Inf` and `-Inf` are
   an error by default: they survive a copy, but arithmetic, `sum`, `mean`
   and `max` turn them into null.
-- **`bit64::integer64` to `RAY_I64`.** `NULL_I64` is `INT64_MIN`, which
-  is `bit64`'s `NA`. A 64-bit result loads `bit64`, because without its
-  methods R prints a wrong number; where it is not installed there is a
-  warning (2026-12-29).
+- **zuint's `int64` to `RAY_I64`.** `NULL_I64` is `INT64_MIN`, which is
+  zuint's `NA`. Every 64-bit integer that comes back has the class
+  `c("zu_int64", "integer64")`, set in C whatever is installed (D18). The
+  result loads `zuint`, because without its methods R prints a wrong number;
+  where it is not installed there is a warning. A plain `integer64`, from
+  `bit64`, goes in too and comes back as zuint's: the same values, another
+  class. zuint's `uint64`, `int128`, `uint128` and `decimal128` have no engine
+  type and are refused; R stores them as double or complex, so they are told
+  by their class before their storage is looked at (2026-12-29).
 - **`character` to `RAY_SYM`.** Null is `NA_character_`. The engine cannot
   tell it from `""`, so `""` is an error by default. Merging the two
   silently would create false join matches. `SYM` is the default because
@@ -418,6 +448,40 @@ rules differ:
 
 `ray_table(df, lossy = "null")` accepts `""` and `Inf` and turns them into
 `NA`. The default, `lossy = "error"`, names the column and suggests it.
+
+What the list leaves open, decided in Stage 3 (2026-12-29):
+
+- **Every column is checked before the first is copied**, so a refused table
+  leaves nothing in the engine, not even symbols, which would stay.
+- **Times are read to the nearest nanosecond.** This is the one change that is
+  not an error. A double is hardly ever a whole number of nanoseconds, so
+  refusing would refuse nearly every `difftime`. Where a whole number of
+  microseconds is the same double, that is stored: the double nearest to
+  12:34:56.123456 is 1 ns off, and would not match that time from a file. A
+  `POSIXct` more than about 100 days from 1970 comes back identical. A
+  `difftime` in another unit than seconds can change in its last digit.
+- **`hms` is read to the nanosecond, and must then be a whole number of
+  milliseconds.** So `hms(0.1 + 0.2)` passes and `hms(0.0005)` does not. Nor
+  does `as_hms()` of a `POSIXct`, which is some 1e-7 s off; round it first.
+- **Out of range is an error**: a `POSIXct` or `difftime` past `int64`
+  nanoseconds, a `Date` past `int32` days, an `hms` past `int32` milliseconds.
+  A negative `hms` and one past a day pass. An infinite date or time is treated
+  as an infinite double, `lossy` included.
+- **`lossy = "null"` is not for `NA` in a logical column**, which has a way in
+  without loss.
+- **All else is a `zuray_value_error`**: lists, complex, raw, matrices,
+  `POSIXlt`, a class that is not listed, a factor or `difftime` that is not
+  valid, and text not valid in its encoding. A subclass of a listed class, such
+  as data.table's `IDate`, is that class.
+- **The object `ray_table()` returns keeps what the engine does not**: classes,
+  storage, `tzone`, levels, units and row names. A level that is `NA` comes back
+  as text `NA`. Attributes of the data frame, such as a tibble's groups, are
+  dropped.
+- **Types that only the engine makes.** `U8` and `I16` are integers in R, `F32`
+  is a double and `GUID` is text. A `TIMESTAMP` from a query is in UTC and a
+  `TIMESPAN` in seconds. Text that is not UTF-8 is marked as bytes. Text with a
+  NUL byte, a list column, and more rows than a data frame can have are a
+  `zuray_value_error`.
 
 Columns are copied going in. `ray_vec_from_raw()` allocates and copies,
 and the epoch shift and NaN mapping need a pass over the data in any
@@ -489,7 +553,8 @@ past patches that upstream could accept.
   package, because `data.table` and `duckdb` cover most uses; making
   Rayforce zugodb's engine, which needs a SQL front end.
 - **D2.** Data frames go in and out by copy. `zuray` defines no R table
-  class of its own.
+  class of its own. `ray_table()` returns an engine handle, of class
+  `zuray_table` for its methods (2026-12-29).
 - **D3 (maintainer, 2026-12-29).** Vendor tagged releases, not `dev`.
   Start with v3.6.0 and the spike's patches. An update is a pull request
   that runs upstream's suite and the oracles.
@@ -531,6 +596,13 @@ past patches that upstream could accept.
 - **D17 (maintainer, 2026-12-29).** Vendor into `src/vendor/rayforce/` with
   `src/vendor/PROVENANCE`, as the shared native-code rules ask. The shared
   vendor and mutation workflows look there by default.
+- **D18 (maintainer, 2026-12-29).** 64-bit results are zuint's `int64`, not
+  `bit64`'s `integer64` (§6). Its arithmetic is exact once the result is in R,
+  and it still inherits `integer64` for packages that know only that. `zuint`
+  is in `Suggests`, so nothing depends on it, and the class does not either. It
+  is not on CRAN yet: `Remotes` finds it for CI, and
+  `Additional_repositories` names <https://pedrobtz.r-universe.dev>, where
+  users get it.
 
 ## 11. Acceptance criteria for v0.1.0
 

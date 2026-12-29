@@ -15,7 +15,7 @@ Its branches are throwaway; Stage 1 rebuilds the work properly.
 | 0 | [Package identity](#stage-0--package-identity) | quick | [#2](https://github.com/pedrobtz/zuray/issues/2) | [#15](https://github.com/pedrobtz/zuray/pull/15) | 2026-12-29 |
 | 1 | [Vendored engine](#stage-1--vendored-engine) | full | [#3](https://github.com/pedrobtz/zuray/issues/3) | [#16](https://github.com/pedrobtz/zuray/pull/16) | 2026-12-29 |
 | 2 | [Runtime and interrupts](#stage-2--runtime-and-interrupts) | full | [#4](https://github.com/pedrobtz/zuray/issues/4) | [#18](https://github.com/pedrobtz/zuray/pull/18) | 2026-12-29 |
-| 3 | [Tables and types](#stage-3--tables-and-types) | full | [#5](https://github.com/pedrobtz/zuray/issues/5) | | |
+| 3 | [Tables and types](#stage-3--tables-and-types) | full | [#5](https://github.com/pedrobtz/zuray/issues/5) | | 2026-12-29 |
 | 4 | [Row verbs](#stage-4--row-verbs) | quick | [#6](https://github.com/pedrobtz/zuray/issues/6) | | |
 | 5 | [Groups, joins and pivot](#stage-5--groups-joins-and-pivot) | quick | [#7](https://github.com/pedrobtz/zuray/issues/7) | | |
 | 6 | [As-of and window joins](#stage-6--as-of-and-window-joins) | quick | [#8](https://github.com/pedrobtz/zuray/issues/8) | | |
@@ -286,7 +286,26 @@ with an error that names the column.
   a refusal test.
 - ASan, Valgrind, rchk and the step-100 gctorture run are green.
 
-**Design.** [§6](design.md#6-types); D2, D11, D12, D16.
+**Design.** [§6](design.md#6-types); D2, D11, D12, D16, D18.
+
+**Deviation (2026-12-29).**
+
+- 64-bit results are zuint's `int64` and no longer `bit64`'s `integer64` (D18).
+  `zuint` is in `Suggests`, with a `Remotes` entry that Stage 10 settles.
+- The design left open what a name in `ray_eval(src, ...)` may be and how long
+  it lasts, and what happens to several values and types. §5 and §6 now say.
+
+**For Stage 4.** `eval_handle(text, values)` in `R/eval.R` runs a query and
+returns a handle, without a copy to R. `table_info()` in `R/table.R` gives a
+table's names and engine types. A query's result has no R side: the time zone,
+factor levels and units of its columns are lost unless the verb carries them
+over from the table's template. `copy_out()` takes a template.
+
+**For Stage 5.** The engine makes a list column when a group has several
+values. That is a `zuray_value_error`.
+
+**For Stage 7.** A partitioned column (`PARTED`) is a `zuray_value_error` until
+then.
 
 ## Stage 4 — Row verbs
 
@@ -357,7 +376,8 @@ select and sort use it with R's answers.
   1e-9, in `test-group.R`.
 - `first()` and `last()` on columns with `NA`: `data.table`, in
   `test-group.R`.
-- Integer sums past 2^31: `bit64` in `data.table`, in `test-group.R`.
+- Integer sums past 2^31: `bit64` in `data.table`, in `test-group.R`; the
+  engine's come back as zuint's `int64`, so compare the values.
 - Joins: `merge()` in `data.table`, with duplicate, missing and `NA` keys,
   after sorting both sides, in `test-join.R`.
 - The same non-key column in both tables: a classed error, in `test-join.R`.
@@ -540,6 +560,8 @@ read.
   environments.
 - The README, and the Get started vignette with its code running.
 - The Linux installed size, explained or reduced.
+- `Remotes: pedrobtz/zuint` is removed, and zuint is on CRAN or declared
+  through `Additional_repositories`.
 - Links and spelling clean.
 
 **Tests.**

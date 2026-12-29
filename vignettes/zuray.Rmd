@@ -9,19 +9,18 @@ vignette: >
 ---
 
 ```{r, include = FALSE}
-# Not evaluated: written from .agents/design.md before the API exists.
-# Remove `eval = FALSE` from each chunk, and check the output, once the
-# functions are in. It is on each chunk, not in opts_chunk, because R CMD check
+# The chunks with `eval = FALSE` were written from .agents/design.md before
+# their functions exist. Remove it, and check the output, once they are in. It is on each chunk, not in opts_chunk, because R CMD check
 # may run the extracted code, which does not see opts_chunk.
 knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
 ```
 
 zuray runs the Rayforce columnar engine inside R. It is for time-stamped
 tables: matching each trade to the latest quote, and querying tables on disk
-without loading them. This page shows the planned interface on a few trades;
-the functions are not built yet.
+without loading them. This page shows the interface on a few trades. The verbs
+and the store are not built yet: code without output shows what is planned.
 
-```{r setup, eval = FALSE}
+```{r setup}
 library(zuray)
 
 start <- as.POSIXct("2026-01-05 09:30:00", tz = "UTC")
@@ -41,12 +40,33 @@ quotes <- data.frame(
 
 ## Put a table in the engine
 
-`ray_table()` copies a data frame into the engine once. Queries then run
-there, and `ray_collect()` brings the result back as R vectors.
+`ray_table()` copies a data frame into the engine once. `as.data.frame()`
+brings it back as it was.
+
+```{r}
+rt <- ray_table(trades)
+rt
+
+identical(as.data.frame(rt), trades)
+```
+
+A value that the engine cannot hold is an error that names the column.
+
+```{r, error = TRUE}
+ray_table(data.frame(Filled = c(TRUE, NA)))
+```
+
+`ray_eval()` runs source in Rayfall, the engine's own language. The names given
+after it are values from R.
+
+```{r}
+ray_eval("(select {High: (max Price) from: t by: Symbol})", t = rt)
+```
+
+The verbs write that source for you. `ray_collect()` runs it and returns a data
+frame.
 
 ```{r, eval = FALSE}
-rt <- ray_table(trades)
-
 ray_group(rt, by = "Symbol", qty = sum(Qty), price = mean(Price)) |>
   ray_collect()
 ```
@@ -54,8 +74,7 @@ ray_group(rt, by = "Symbol", qty = sum(Qty), price = mean(Price)) |>
 ## Verbs are lazy R expressions
 
 A verb only adds a step to a query, so the engine can optimise the whole
-query before it runs. `ray_explain()` shows the query in Rayfall, the engine's
-own language.
+query before it runs. `ray_explain()` shows the query in Rayfall.
 
 ```{r, eval = FALSE}
 large <- ray_filter(rt, Qty >= 75L) |>
