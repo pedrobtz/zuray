@@ -1,0 +1,317 @@
+test_that("a column that verbs pass on comes back as from its table", {
+  types <- column_types()
+  # Row names, and names of elements, go.
+  types$named <- unname(types$named)
+  exact <- if (has_zutempo()) list(NULL, "zutempo") else list(NULL)
+  for (times in exact) {
+    if (!is.null(times)) {
+      # The others are no time of day.
+      types$hms <- types$hms[c(1:4, 7)]
+    }
+    for (name in names(types)) {
+      df <- one_column(types[[name]])
+      df$row <- seq_len(.row_names_info(df, 2L))
+      rt <- ray_table(df)
+      q <- ray_filter(rt, row != 2L) |>
+        ray_select(y = x, row, x) |>
+        ray_filter(row > 0L) |>
+        ray_arrange(desc(row))
+      rows <- rev(setdiff(df$row, 2L))
+      # Text that was no factor gets the levels that the result has.
+      for (factors in c(FALSE, if (is.factor(types[[name]])) TRUE)) {
+        back <- function(x) {
+          as.data.frame(x, stringsAsFactors = factors, times = times)
+        }
+        whole <- back(rt)
+        got <- back(q)
+        expect_identical(got$x, whole$x[rows], label = name)
+        expect_identical(got$y, whole$x[rows], label = name)
+        none <- back(ray_filter(rt, FALSE))
+        expect_identical(none$x, whole$x[0], label = name)
+      }
+      expect_identical(
+        ray_collect(q, times = times),
+        as.data.frame(q, times = times),
+        label = name
+      )
+    }
+  }
+})
+
+test_that("a computed column does not take the class of one it replaces", {
+  df <- data.frame(day = as.Date("2026-01-05") + 0:1, x = 1:2)
+  df$at <- as.POSIXct(c(0, 60), tz = "Europe/Lisbon")
+  noon <- as.POSIXct("2026-01-05 12:00", tz = "Asia/Tokyo")
+  q <- ray_select(ray_table(df), day = x + 1L, at = day, x = at, noon = noon)
+  want <- data.frame(day = 2:3, at = df$day, x = df$at, noon = rep(noon, 2))
+  expect_identical(ray_collect(q), want)
+  # Nor when the engine gives another type than the query expects.
+  q$columns[[2]]$type <- "TIMESTAMP"
+  expect_identical(ray_collect(q)$at, df$day)
+  q$columns[[1]]$type <- "B8"
+  q$columns[[1]]$template <- list(attributes = NULL, storage = "logical")
+  expect_identical(ray_collect(q)$day, 2:3)
+})
+
+test_that("a value from R becomes a column of its type, also without rows", {
+  types <- column_types()
+  for (rows in c(0, 3)) {
+    rt <- ray_table(data.frame(x = seq_len(rows)))
+    for (name in setdiff(names(types), "named")) {
+      x <- types[[name]]
+      last <- if (is.list(x)) length(x$hours) else length(x)
+      for (value in list(x[1], x[last])) {
+        got <- as.data.frame(
+          ray_select(rt, value = value),
+          stringsAsFactors = is.factor(x)
+        )
+        expect_identical(got$value, value[rep(1, rows)], label = name)
+      }
+    }
+  }
+  rt <- ray_table(data.frame(x = 1:2))
+  got <- ray_collect(ray_select(
+    rt,
+    a = NA,
+    b = TRUE,
+    c = "a\"b",
+    d = 1 / 3,
+    e = -2L
+  ))
+  want <- data.frame(a = NA, b = TRUE, c = "a\"b", d = 1 / 3, e = -2L)[
+    c(1, 1),
+  ]
+  rownames(want) <- NULL
+  expect_identical(got, want)
+})
+
+test_that("filters, selections and sorts add up in the order they are given", {
+  df <- data.frame(x = 1:10, y = 10:1, s = rep(c("a", "b"), 5))
+  rt <- ray_table(df)
+  step <- ray_filter(rt, x > 2L)
+  both <- ray_filter(step, y > 2L)
+  expect_identical(ray_collect(both)$x, 3:8)
+  # Adding to a query leaves it as it was.
+  expect_identical(ray_collect(step)$x, 3:10)
+  # A filter after a selection sees what that made, and only that.
+  half <- ray_select(both, s, z = x * 2L)
+  expect_identical(ray_collect(ray_filter(half, z > 12L))$z, c(14L, 16L))
+  expect_error(ray_filter(half, x > 1L), class = "zuray_argument_error")
+  again <- ray_select(half, z = z + 1L)
+  expect_identical(ray_collect(again), data.frame(z = 3:8 * 2L + 1L))
+  # NA in a condition drops the row, in one filter and over two.
+  some <- ray_table(data.frame(x = c(1L, NA, 3L), y = c(NA, 2L, 3L)))
+  expect_identical(ray_collect(ray_filter(some, x > 0L & y > 0L))$x, 3L)
+  twice <- ray_filter(ray_filter(some, x > 0L), y > 0L)
+  expect_identical(ray_collect(twice)$x, 3L)
+  # A condition that no column decides.
+  expect_identical(nrow(ray_collect(ray_filter(rt, TRUE))), 10L)
+  expect_identical(nrow(ray_collect(ray_filter(rt, FALSE))), 0L)
+  expect_identical(nrow(ray_collect(ray_filter(rt, NA))), 0L)
+})
+
+test_that("a query can have many steps, and 63 values beside its table", {
+  rt <- ray_table(data.frame(x = c(3, 1, 2)))
+  q <- rt
+  for (i in 1:40) {
+    q <- ray_arrange(ray_select(ray_filter(q, x > 0), x = x + 1), x)
+  }
+  expect_identical(ray_collect(q)$x, c(41, 42, 43))
+  # No third can be written in Rayfall, so each is a value.
+  thirds <- function(n) {
+    exprs <- lapply(seq_len(n), function(i) call("<", quote(x), i + 1 / 3))
+    names(exprs) <- sprintf("e%d", seq_len(n))
+    ray_collect(do.call(ray_select, c(list(rt), exprs)))
+  }
+  got <- thirds(63)
+  expect_identical(got$e1, c(FALSE, TRUE, FALSE))
+  expect_identical(got$e63, rep(TRUE, 3))
+  expect_error(thirds(64), class = "zuray_engine_error")
+})
+
+test_that("a table without rows or without columns goes through the verbs", {
+  empty <- ray_table(data.frame(x = integer(), s = character()))
+  q <- ray_filter(empty, x > 1L & s == "a") |>
+    ray_select(s, y = x + 1L, z = x / 2, l = x > 1L) |>
+    ray_arrange(desc(y), s)
+  want <- data.frame(
+    s = character(),
+    y = integer(),
+    z = double(),
+    l = logical()
+  )
+  expect_identical(ray_collect(q), want)
+  # A filter that keeps nothing, and what the engine computes row by row then.
+  rt <- ray_table(data.frame(x = 1:2, s = c("a", NA)))
+  one <- "a"
+  q <- ray_select(ray_filter(rt, x > 9L), s, k = one, n = is.na(s))
+  want <- data.frame(s = character(), k = character(), n = logical())
+  expect_identical(ray_collect(q), want)
+  q <- ray_arrange(ray_filter(q, n | s == k), n, desc(s))
+  expect_identical(ray_collect(q), want)
+  none <- ray_table(data.frame())
+  expect_identical(ray_collect(none), data.frame())
+  expect_identical(ray_collect(ray_filter(none, FALSE)), data.frame())
+})
+
+test_that("ray_select() refuses what gives no column, or two of one name", {
+  rt <- ray_table(data.frame(x = 1:2, s = c("a", "b")))
+  expect_snapshot(error = TRUE, {
+    ray_select(rt)
+    ray_select(rt, z)
+    ray_select(rt, x + 1L)
+    ray_select(rt, 1L)
+    ray_select(rt, x, x)
+    ray_select(rt, s = x, s)
+    ray_select(rt, x, )
+    ray_select(rt, y = s + 1)
+    ray_filter(rt)
+    ray_filter(rt, )
+  })
+  wrong <- function(expr) expect_error(expr, class = "zuray_argument_error")
+  wrong(ray_select(rt))
+  wrong(ray_select(rt, z))
+  wrong(ray_select(rt, x + 1L))
+  wrong(ray_select(rt, x, x))
+  wrong(ray_select(rt, s = x, s))
+  wrong(ray_select(rt, x, ))
+  wrong(ray_filter(rt))
+  expect_error(ray_select(rt, y = NULL), class = "zuray_value_error")
+})
+
+test_that("ray_collect() checks `times` before the query runs", {
+  q <- ray_filter(ray_table(data.frame(x = 1)), x > 0)
+  q$from <- "no_such_table"
+  for (times in list("base", NA, c("zutempo", "zutempo"), 1, character())) {
+    expect_error(ray_collect(q, times = times), class = "zuray_argument_error")
+    expect_error(
+      as.data.frame(q, times = times),
+      class = "zuray_argument_error"
+    )
+  }
+  expect_error(ray_collect(q), class = "zuray_engine_error")
+})
+
+test_that("a query is run again, also when its table is gone from R", {
+  withr::local_seed(1)
+  x <- sample(1e5)
+  rt <- ray_table(data.frame(x = x))
+  q <- ray_filter(rt, x > 5000L)
+  want <- x[x > 5000L]
+  expect_identical(ray_collect(q)$x, want)
+  rm(rt)
+  gc()
+  expect_identical(ray_collect(q)$x, want)
+  # A query that is added to, after it has run.
+  expect_identical(ray_collect(ray_arrange(q, x))$x, sort(want))
+  # Running it leaves nothing behind in the engine.
+  gc()
+  before <- used_bytes()
+  for (i in 1:20) {
+    ray_collect(q)
+  }
+  expect_lte(used_bytes(), before)
+})
+
+test_that("a query stopped half-way gives nothing and can be run again", {
+  withr::local_seed(2)
+  rt <- ray_table(data.frame(x = stats::runif(3e5)))
+  # As many sorts as it takes half a second for, whatever the machine.
+  q <- ray_arrange(rt, x)
+  for (i in 1:60) {
+    q <- ray_arrange(q, x %% (i / 100), desc(x))
+    took <- system.time(want <- ray_collect(q))[["elapsed"]]
+    if (took > 0.5) {
+      break
+    }
+  }
+  limited <- function() {
+    setTimeLimit(elapsed = 0.1, transient = TRUE)
+    on.exit(setTimeLimit())
+    ray_collect(q)
+  }
+  capture.output(kind <- raised(limited()), type = "message")
+  expect_identical(kind, "zuray_interrupt")
+  expect_identical(ray_collect(q), want)
+})
+
+test_that("a query from a file or of an unloaded engine is refused", {
+  q <- ray_filter(ray_table(data.frame(x = 1:3)), x > 1L)
+  path <- withr::local_tempfile()
+  saveRDS(q, path)
+  stale <- readRDS(path)
+  expect_error(ray_collect(stale), class = "zuray_handle_error")
+  expect_error(ray_collect(ray_select(stale, x)), class = "zuray_handle_error")
+  # Its text needs no engine.
+  expect_identical(ray_explain(stale), ray_explain(q))
+  skip_if_not_installed("callr")
+  kind <- in_process(function() {
+    q <- ray_filter(ray_table(data.frame(x = 1:3)), x > 1L)
+    collect <- ray_collect
+    unloadNamespace("zuray")
+    tryCatch(collect(q), error = function(e) class(e)[1])
+  })
+  expect_identical(kind, "zuray_handle_error")
+})
+
+test_that("as.data.frame() and as_tibble() run a query", {
+  df <- data.frame(s = c("a", "b", "a"), x = c(1, 2, 3))
+  q <- ray_filter(ray_table(df), x > 1)
+  got <- as.data.frame(q, row.names = c("p", "q"), stringsAsFactors = TRUE)
+  want <- data.frame(
+    s = factor(c("b", "a")),
+    x = c(2, 3),
+    row.names = c("p", "q")
+  )
+  expect_identical(got, want)
+  skip_if_not_installed("tibble")
+  tbl <- tibble::as_tibble(q)
+  expect_identical(tbl, tibble::tibble(s = c("b", "a"), x = c(2, 3)))
+  skip_without_zutempo()
+  at <- zutempo::instant("2024-02-29T12:34:56.123456789Z")
+  q <- ray_select(ray_table(one_column(at)), x)
+  expect_identical(tibble::as_tibble(q)$x, at)
+  day <- data.frame(day = as.Date("2024-02-29"))
+  tbl <- tibble::as_tibble(ray_select(ray_table(day), day), times = "zutempo")
+  expect_identical(tbl$day, zutempo::plain_date("2024-02-29"))
+})
+
+test_that("without zutempo a query's duration is refused in a tibble (#23)", {
+  skip_if_not_installed("callr")
+  skip_if_not_installed("tibble")
+  fields <- c("years", "months", "weeks", "days", "hours", "minutes", "seconds")
+  fields <- c(fields, "milliseconds", "microseconds", "nanoseconds")
+  span <- setNames(rep(list(numeric(10)), 10), fields)
+  span$hours <- as.numeric(1:10)
+  span <- structure(span, class = "zutempo_duration")
+  result <- in_process(
+    function(df) {
+      loadNamespace("tibble")
+      # No package can be loaded from here on, wherever the library is.
+      assign(".lib.loc", tempfile(), environment(.libPaths))
+      tibble_of <- function(q) {
+        tryCatch(suppressWarnings(tibble::as_tibble(q)), error = identity)
+      }
+      rt <- ray_table(df)
+      list(
+        there = requireNamespace("zutempo", quietly = TRUE),
+        passed = tibble_of(ray_select(rt, renamed = span)),
+        filtered = tibble_of(ray_filter(rt, x > 1L)),
+        without = tibble_of(ray_select(rt, x)),
+        frame = suppressWarnings(ray_collect(rt))
+      )
+    },
+    list(structure(
+      list(x = 1:10, span = span),
+      class = "data.frame",
+      row.names = 1:10
+    ))
+  )
+  expect_false(result$there)
+  expect_s3_class(result$passed, "zuray_value_error")
+  expect_identical(result$passed$column, "renamed")
+  expect_s3_class(result$filtered, "zuray_value_error")
+  expect_identical(result$filtered$column, "span")
+  expect_identical(result$without, tibble::tibble(x = 1:10))
+  expect_identical(result$frame$span, span)
+})

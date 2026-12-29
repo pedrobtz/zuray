@@ -1,0 +1,78 @@
+test_that("columns with any name give what plain names give", {
+  odd <- c(
+    c("by", "where", "sum", "Sepal.Length", "from", "select", "asc", "desc"),
+    c("c1", "c2", "t", "v", "v1", "v_1", "k1", "x", "y", "if", "TRUE", "NA"),
+    c(
+      "a b",
+      " ",
+      "h\u00e9",
+      "'sym",
+      "\"",
+      "\\",
+      "(",
+      "nil?",
+      ";",
+      "a\nb",
+      "1i"
+    ),
+    c("names", "I32", "count", "`", "set", "fn", "}")
+  )
+  bound <- as.Date("2026-01-06")
+  run <- function(p, q, r) {
+    df <- data.frame(c(3L, NA, 1L, 2L), c("a", "b", NA, "a"), 4:1 / 2)
+    df[[4]] <- bound + 0:3
+    names(df) <- c(p, q, r, "day")
+    p <- as.name(p)
+    q <- as.name(q)
+    r <- as.name(r)
+    rt <- ray_table(df)
+    kept <- eval(bquote(ray_filter(rt, .(p) > 1L | .(q) == "b" | day == bound)))
+    new <- eval(bquote(ray_select(kept, .(q), .(p), .(r), up = .(p) + .(r))))
+    sorted <- eval(bquote(ray_arrange(new, desc(.(q)), .(p) - .(r))))
+    list(
+      ray_collect(sorted),
+      ray_collect(kept),
+      ray_collect(ray_select(rt, day))
+    )
+  }
+  want <- lapply(run("p", "q", "r"), function(x) unname(as.list(x)))
+  for (i in seq_along(odd)) {
+    # Each name in each place, beside two others.
+    names <- odd[(c(i, i + 1, i + 5) - 1) %% length(odd) + 1]
+    got <- run(names[1], names[2], names[3])
+    expect_named(got[[1]], c(names[c(2, 1, 3)], "up"))
+    expect_named(got[[2]], c(names, "day"))
+    label <- paste(encodeString(names, quote = "'"), collapse = ", ")
+    expect_identical(
+      lapply(got, function(x) unname(as.list(x))),
+      want,
+      label = label
+    )
+  }
+})
+
+test_that("a new column can take a name that is in use", {
+  rt <- ray_table(data.frame(x = 1:3, y = c("a", "b", "c")))
+  got <- ray_collect(ray_select(rt, x = y, y = x, by = x * 2L))
+  expect_identical(
+    got,
+    data.frame(x = c("a", "b", "c"), y = 1:3, by = 2:4 * 2L - 2L)
+  )
+  # An expression sees the columns of the table, not the new ones.
+  got <- ray_collect(ray_select(rt, x = x + 1L, z = x))
+  expect_identical(got, data.frame(x = 2:4, z = 1:3))
+  # The next verb sees what this one made.
+  got <- ray_collect(ray_filter(ray_select(rt, x = x + 1L), x > 3L))
+  expect_identical(got, data.frame(x = 4L))
+})
+
+test_that("a name in another encoding is the same name", {
+  latin1 <- "h\xe9"
+  Encoding(latin1) <- "latin1"
+  df <- data.frame(1:2)
+  names(df) <- latin1
+  for (name in c(latin1, "h\u00e9")) {
+    q <- do.call(ray_select, list(ray_table(df), as.name(name)))
+    expect_named(ray_collect(q), "h\u00e9")
+  }
+})

@@ -185,19 +185,20 @@ as.data.frame.zuray_table <- function(
 #' @exportS3Method tibble::as_tibble
 as_tibble.zuray_table <- function(x, ..., times = NULL) {
   if (is.null(times)) {
-    check_tibble(x, sys.call())
+    call <- sys.call()
+    info <- table_info(x, call)
+    check_tibble(info$names, info$template$columns, call)
   }
   tibble::as_tibble(as.data.frame(x, times = times), ...)
 }
 
 # A duration is a list of ten vectors. Without zutempo's methods tibble does not
-# take it, or inside I() takes the ten for rows.
-check_tibble <- function(x, call) {
-  info <- table_info(x, call)
-  for (i in seq_along(info$names)) {
-    class <- info$template$columns[[i]]$attributes$class
+# take it, or inside I() takes the ten for rows. `templates` are the columns'.
+check_tibble <- function(names, templates, call) {
+  for (i in seq_along(names)) {
+    class <- templates[[i]]$attributes$class
     if (zutempo_class[["TIMESPAN"]] %in% class && !has_zutempo()) {
-      name <- info$names[i]
+      name <- names[i]
       problem <- paste(
         "is a duration, which a tibble cannot hold without the zutempo package,",
         "version 0.1.0 or later; install it, or use `as.data.frame()`"
@@ -228,9 +229,24 @@ table_info <- function(x, call = NULL) {
   info
 }
 
-# The data frame of a table's handle. `times` is check_times()'s answer.
-frame_out <- function(x, call, factors = FALSE, times = FALSE) {
+# The data frame of a table's handle. `times` is check_times()'s answer. A query's
+# result has no template of its own, so `columns` are the query's: see new_query().
+frame_out <- function(x, call, factors = FALSE, times = FALSE, columns = NULL) {
   info <- table_info(x, call)
+  empty <- logical(length(info$types))
+  if (!is.null(columns)) {
+    # Where the engine computes row by row, no rows give a list.
+    empty <- info$rows == 0 & info$types == "LIST"
+    info$types[empty] <- vapply(columns[empty], `[[`, "", "type")
+    info$names <- column_names(columns)
+    # What R knew of one type says nothing of another.
+    templates <- Map(
+      function(column, type) if (column$type == type) column$template,
+      columns,
+      info$types
+    )
+    info$template <- list(columns = templates)
+  }
   if (info$rows > .Machine$integer.max) {
     message <- "a data frame cannot have the %.0f rows of the table"
     zuray_abort(sprintf(message, info$rows), "value", call, column = NULL)
@@ -244,7 +260,13 @@ frame_out <- function(x, call, factors = FALSE, times = FALSE) {
   columns <- lapply(seq_along(info$names), function(i) {
     name <- info$names[i]
     subject <- subject(sprintf("column `%s`", name), name, "", call)
-    copy_out(x, i, info$types[i], subject, templates[[i]], factors, exact[i])
+    type <- info$types[i]
+    at <- i
+    if (empty[i]) {
+      x <- eval_handle(sprintf("(as '%s [])", type), call = call)
+      at <- 0L # a vector, not a column
+    }
+    copy_out(x, at, type, subject, templates[[i]], factors, exact[i])
   })
   load_methods(info$types, exact, call)
   names(columns) <- info$names
