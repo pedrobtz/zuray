@@ -15,6 +15,7 @@ Description: Embeds the 'Rayforce' columnar analytics engine
     into R first. Joins include as-of and window joins, for example to match
     each trade with the latest quote at or before its time.
 License: MIT + file LICENSE
+Copyright: file inst/COPYRIGHTS
 URL: https://pedrobtz.github.io/zuray/, https://github.com/pedrobtz/zuray
 BugReports: https://github.com/pedrobtz/zuray/issues
 Encoding: UTF-8

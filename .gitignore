@@ -49,3 +49,6 @@ po/*~
 
 # Claude Code local settings
 .claude/settings.local.json
+
+# C test builds (tests/c/Makefile)
+/tests/c/build/
