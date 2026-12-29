@@ -14,7 +14,7 @@ Its branches are throwaway; Stage 1 rebuilds the work properly.
 | --- | --- | --- | --- | --- | --- |
 | 0 | [Package identity](#stage-0--package-identity) | quick | [#2](https://github.com/pedrobtz/zuray/issues/2) | [#15](https://github.com/pedrobtz/zuray/pull/15) | 2026-12-29 |
 | 1 | [Vendored engine](#stage-1--vendored-engine) | full | [#3](https://github.com/pedrobtz/zuray/issues/3) | [#16](https://github.com/pedrobtz/zuray/pull/16) | 2026-12-29 |
-| 2 | [Runtime and interrupts](#stage-2--runtime-and-interrupts) | full | [#4](https://github.com/pedrobtz/zuray/issues/4) | | |
+| 2 | [Runtime and interrupts](#stage-2--runtime-and-interrupts) | full | [#4](https://github.com/pedrobtz/zuray/issues/4) | [#18](https://github.com/pedrobtz/zuray/pull/18) | 2026-12-29 |
 | 3 | [Tables and types](#stage-3--tables-and-types) | full | [#5](https://github.com/pedrobtz/zuray/issues/5) | | |
 | 4 | [Row verbs](#stage-4--row-verbs) | quick | [#6](https://github.com/pedrobtz/zuray/issues/6) | | |
 | 5 | [Groups, joins and pivot](#stage-5--groups-joins-and-pivot) | quick | [#7](https://github.com/pedrobtz/zuray/issues/7) | | |
@@ -213,6 +213,25 @@ and survives errors and forks.
 
 **Design.** [§4.3](design.md#43-runtime-and-global-state),
 [§4.5](design.md#45-interrupts); D13, D14, D15.
+
+**Deviation (2026-12-29).**
+
+- `threadcheck` runs the whole suite under an R that ends when another thread
+  calls its memory manager. It sees only what the suite makes the engine's
+  threads do.
+- `.sys.cmd` hands unknown commands to the shell, so it is disabled with
+  `.sys.exec` (patch 0007). Upstream's own tests need the shell, so the C test
+  build keeps it.
+- When memory runs out while the engine fills its table of functions, the
+  error is fatal: the session goes on, but the engine needs a new one (patch
+  0008).
+
+**For Stage 3.** `scalar()` in `src/zuray.c` leaves dates, times and the
+narrower number types as handles.
+
+**For Stage 7.** The engine starts one more thread on Linux, to write files
+back, when a store is first written. That happens during a query, where
+signals are not blocked, so it could run a signal handler of R's.
 
 ## Stage 3 — Tables and types
 

@@ -206,14 +206,31 @@ and the documentation says that a long session with many distinct
 strings will hold their memory.
 
 A forked child (`parallel::mclapply()`) inherits the engine's memory but
-not its worker threads. The package records the process that created the
-runtime. In any other process every entry point is an error, and
-finalisers do nothing (D14).
+not its worker threads. The package records the process that loaded it. In
+any other process every entry point is an error, and finalisers do nothing
+(D14). Recording the process that created the runtime would let a child
+start an engine when its parent had none, so the answer would depend on what
+the parent did before (2026-12-29).
 
 R values that wrap a `ray_t*` are external pointers whose finalisers
 call `ray_release()`. The engine allocates from its own buddy heap
 through `mmap`, not through R, so R's garbage collector cannot see that
 memory. `ray_runtime_info()` reports it as well.
+
+Decided in Stage 2 (2026-12-29):
+
+- **The engine is entered in one place**, `call_engine()` in `src/zuray.c`,
+  which returns a failure as a value. R code raises it, so no jump crosses
+  the engine's frames.
+- **Finalisers wait while a query runs.** R may collect inside the progress
+  callback, where the engine must not be called. A handle given up there is
+  put on a list, and released when the query has ended.
+- **The library stays loaded while there are handles**, since their
+  finalisers are in it. `.onUnload()` stops the engine all the same.
+- **Workers take no signals.** One could otherwise run a signal handler of
+  R's.
+- **1 to 256 threads**, the caller's included. The engine sizes its counters
+  for 256 (`RAY_QS_MAX_WORKERS`). R CMD check gets two.
 
 ### 4.4 What CRAN's compiled-code checks flag
 
@@ -239,17 +256,20 @@ and Windows (§9).
   not vendored.
 - **`getenv()`** in `core/pool.c` is allowed. The thread count is set from
   R (§2, item 6).
-- **`system()` and `popen()`** are not flagged. `ray_eval()` disables
-  `.sys.exec`, the builtin that uses them (D15).
+- **`system()` and `popen()`** are not flagged. The package compiles the
+  engine with `RAY_NO_SHELL`, which makes `.sys.exec` an error, and
+  `.sys.cmd` too when the command is not one of the engine's own: it hands
+  those to the shell (D15, 2026-12-29).
 
 Workers are `pthread` threads (`CreateThread` on Windows) that never
 call R. All R API calls stay on the main thread.
 
 ### 4.5 Interrupts
 
-While a query runs, two things listen for Ctrl-C. A `SIGINT` handler,
-installed only for that call and not on Windows, calls
-`ray_request_interrupt()`. The progress callback runs
+While a query runs, two things listen for Ctrl-C. A handler, installed only
+for that call, calls `ray_request_interrupt()`: for `SIGINT`, and on Windows
+a console handler (2026-12-29: the callback is as slow there as elsewhere).
+The progress callback runs
 `R_CheckUserInterrupt()` inside `R_ToplevelExec()` and requests an
 interrupt if it fires. The callback alone is not enough, because it can go
 seconds without being called.
@@ -258,9 +278,17 @@ A result is discarded whenever an interrupt was requested during the call,
 even if the engine returned a table. A cancelled window join once returned
 a normal-looking table with almost every row wrong.
 
-In the spike's CI runs, queries on 5 million rows stopped within 0.3 s. A
-40-million-row sort took up to 1.45 s. Ctrl-C on Windows has not been
-tested.
+A group-by, a sort and an as-of join on 5 million rows stop within 0.3 s:
+on Linux in at most 0.24 s, on Windows 0.10 s and on macOS 0.10 s. The
+spike's 40-million-row sort took up to 1.45 s.
+
+An interrupt is not an error. R code gets a condition of the classes
+`zuray_interrupt` and `interrupt`, and then the top level, as from R's own
+Ctrl-C (2026-12-29).
+
+A process whose parent ignores Ctrl-C ignores it too: a background job on
+Unix, and any process of a CI job on Windows. R leaves that as it is, and so
+does a query (2026-12-29). The tests undo it in the process they interrupt.
 
 ## 5. Public R API (proposed)
 
@@ -297,6 +325,15 @@ translates: arithmetic, comparison, `&`, `|`, `!`, `is.na`, `%in%`,
 `sum`, `mean`, `min`, `max`, `n()`, `first`, `last`, `sd`, `var` and
 `median`. Anything else is an error that names the function, not a
 silent fallback to R.
+
+`ray_eval()` returns a scalar as an R vector of length one, with the types of
+§6, and anything else as an engine handle until Stage 3 (2026-12-29).
+
+Each error has the class `zuray_error` and one of `zuray_engine_error` (with
+the engine's `code`), `zuray_fatal_error`, `zuray_fork_error`,
+`zuray_busy_error`, `zuray_handle_error` and `zuray_argument_error`
+(2026-12-29: the portfolio's `<package>_<kind>_error`, one for each thing a
+caller would do differently).
 
 ### 5.1 Translation
 
@@ -357,7 +394,9 @@ rules differ:
   an error by default: they survive a copy, but arithmetic, `sum`, `mean`
   and `max` turn them into null.
 - **`bit64::integer64` to `RAY_I64`.** `NULL_I64` is `INT64_MIN`, which
-  is `bit64`'s `NA`.
+  is `bit64`'s `NA`. A 64-bit result loads `bit64`, because without its
+  methods R prints a wrong number; where it is not installed there is a
+  warning (2026-12-29).
 - **`character` to `RAY_SYM`.** Null is `NA_character_`. The engine cannot
   tell it from `""`, so `""` is an error by default. Merging the two
   silently would create false join matches. `SYM` is the default because
