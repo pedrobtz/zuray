@@ -11,6 +11,12 @@
   Results come back as vectors and data frames, with 64-bit integers as
   zuint's `int64`.
 
+* `ray_filter()`, `ray_select()` and `ray_arrange()` build a query from R
+  expressions, such as `ray_filter(rt, price > 10 & !is.na(qty))`.
+  `ray_collect()` runs it and `ray_explain()` shows it in Rayfall. The answers
+  are R's, also for `NA` and for integers out of range. A function that has no
+  translation is an error that names it.
+
 * The dates and times of the zutempo package go in and come back to the
   nanosecond. `times = "zutempo"` in `ray_eval()`, `as.data.frame()` and
   `as_tibble()` reads any result's times as them.

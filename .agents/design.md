@@ -323,7 +323,7 @@ ray_asof_join(x, y, on, by_time)
 ray_window_join(x, y, on, by_time, window, ...)
 ray_pivot(rt, rows, cols, value, fun)
 ray_explain(q)                     # the Rayfall query the verbs became
-ray_collect(q)
+ray_collect(q, times = NULL)       # and as.data.frame(q), as_tibble(q)
 
 # On disk
 ray_write_splayed(rt, dir, partition_by = NULL)
@@ -336,6 +336,33 @@ translates: arithmetic, comparison, `&`, `|`, `!`, `is.na`, `%in%`,
 `sum`, `mean`, `min`, `max`, `n()`, `first`, `last`, `sd`, `var` and
 `median`. Anything else is an error that names the function, not a
 silent fallback to R.
+
+Decided in Stage 4, for the row verbs (2026-12-29):
+
+- **A name is a column, or else a variable of the caller**, as in R's own data
+  masking. It is read when the verb is called, so that a query does not change
+  afterwards. A function does not count: a misspelled column is often one's name.
+- **A value from R is one value**, except after `%in%`. Recycling a vector along
+  the rows would depend on their order.
+- **What needs no column is computed by R**, from the functions that translate
+  and `c()` and `:`, which only write down values. Any other call is refused even
+  then, or which functions work would depend on where the columns are.
+- **Aggregates are refused by name** in the row verbs: they have one value for
+  many rows.
+- **`ray_select()`** keeps a plain column under its name, and any other
+  expression needs one. All see the columns of `rt`, not each other, for that is
+  what the engine does. No column at all, or two of one name, is an error.
+- **`ray_arrange()`** takes `desc()` for high to low, dplyr's word. It is not a
+  function of zuray's. `NA` is last either way, as in dplyr and data.table.
+- **`ray_filter()`** takes one condition, which must be a logical. `NA` drops the
+  row.
+- **Row names, and names of elements, are dropped** in a query's result: a filter
+  or a sort would have to carry them along. All else that R keeps of a column
+  stays while a verb passes it on (§6).
+- **A verb takes a table or a query**, not a data frame: that would copy it into
+  the engine at each call.
+- **`as_tibble()` has a method for a query** and makes the check that it makes for
+  a table (#23). Without one, tibble would take the data frame unchecked.
 
 `ray_eval()` returns a scalar or a vector as an R vector, with the types of §6,
 and a table as a data frame. A dict, a list or a function, for which R has no
@@ -376,10 +403,24 @@ Names need care, because Rayfall resolves them loosely:
 - Columns are checked in R. Rayfall reads a missing column as a global.
 - Columns are renamed to `c1`..`cn` for the query and restored on collect.
   Names such as `Sepal.Length`, `by` and `where` otherwise fail or change
-  the query.
+  the query. A new column takes the next number, so no two share a name.
 - A user can rebind a builtin through `ray_eval()`. After
-  `(set sum count)`, `sum` silently counted. The builtins a query uses are
-  compared with a startup snapshot before it runs.
+  `(set sum count)`, `sum` silently counted. Before a query runs, every function
+  that it calls must still be the engine's own.
+
+Decided in Stage 4 (2026-12-29):
+
+- **A query is kept as a tree and becomes text when it runs**, through
+  `ray_eval()`'s way in. The text that `ray_explain()` shows is what runs.
+- **A value goes into the text as a literal** if Rayfall reads the same one from
+  it: a whole number, a double of at most 15 digits between 1e-7 and 1e15, text.
+  Any other is a parameter `v1`..`vn`, as is every date and time. A query with
+  more than 63 of those beside its table is an error, by `ray_eval()`'s limit.
+- **`ray_explain()` returns text that runs.** Comments above it say what `c1` and
+  `v1` stand for, the values as R code that is exact to the last bit.
+- **Filters are merged, other steps nest.** Two filters in a row are one `where`,
+  and a selection goes in the same `select`. After that a verb reads the result
+  of the one before. A chain of some 150 nested steps is an error of the engine's.
 
 ### 5.2 Matching R
 
@@ -390,6 +431,9 @@ rules differ:
   itself, so `x < 5` is true for `NA`. The translation adds null guards. A
   computed logical column is held as an integer with nulls and converted
   on collect.
+- **Logic (2026-12-29).** A logical is translated to two conditions, where it is
+  `TRUE` and where it is `FALSE`; it is `NA` where neither holds. So `&`, `|` and
+  `!` need no guards of their own, and a filter uses the first alone.
 - **`%in%`.** `NA` never goes into the set. It is tested separately.
 - **Aggregates.** The engine skips nulls. `na.rm = FALSE`, the default,
   also counts them and returns `NA` if there are any. `first` and `last`
@@ -398,8 +442,22 @@ rules differ:
 - **Integers.** The engine wraps on overflow. Integer `+`, `-` and `*` run
   in 64 bits and become `NA` outside R's range. `sum()` of an integer
   column is 64-bit.
+- **64-bit integers (2026-12-29).** They follow zuint. Its result out of range is
+  `NA`, found by a second computation in doubles. A whole double from R is an
+  `int64` too. An `int64` with another double is refused: the engine compares and
+  adds the two as doubles, which is wrong above 2^53. `x / 1` makes it a double.
+- **Doubles (2026-12-29).** `x %/% y` is computed from `x %% y`: the engine's
+  `div` gives `1 %/% 0.1` as 10, and R 9. `1^NA` and `NA^0` are 1. The engine has
+  no infinite number, so what R makes `Inf` is `NA`, and the documentation says
+  so. So it does of `^`, whose last digit can differ.
 - **Sorting.** `NA` sorts last, through a helper column. Strings sort by
-  byte, not by locale, and the documentation says so.
+  byte, not by locale, and the documentation says so. A factor sorts by its
+  levels, and -0 with 0, which the engine puts before it (2026-12-29).
+- **Types that do not mix (2026-12-29).** A comparison takes two numbers or two
+  values of one type. R compares a date with text or a number by turning one into
+  the other, which is seldom meant. A factor is compared as text and has no `<`.
+  Arithmetic on dates and times is refused for now: R picks the units of a
+  difference from the data.
 - **Joins.** A non-key column in both tables is an error; the engine would
   overwrite one with the other. `NA` keys match each other in inner and
   left joins, as in R, and never in as-of joins. Row order is unspecified

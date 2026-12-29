@@ -17,7 +17,7 @@ Its branches are throwaway; Stage 1 rebuilds the work properly.
 | 2 | [Runtime and interrupts](#stage-2--runtime-and-interrupts) | full | [#4](https://github.com/pedrobtz/zuray/issues/4) | [#18](https://github.com/pedrobtz/zuray/pull/18) | 2026-12-29 |
 | 3 | [Tables and types](#stage-3--tables-and-types) | full | [#5](https://github.com/pedrobtz/zuray/issues/5) | [#19](https://github.com/pedrobtz/zuray/pull/19) | 2026-12-29 |
 | 3b | [Exact times with zutempo](#stage-3b--exact-times-with-zutempo) | full | [#20](https://github.com/pedrobtz/zuray/issues/20) | [#22](https://github.com/pedrobtz/zuray/pull/22) | 2026-12-29 |
-| 4 | [Row verbs](#stage-4--row-verbs) | quick | [#6](https://github.com/pedrobtz/zuray/issues/6) | | |
+| 4 | [Row verbs](#stage-4--row-verbs) | quick | [#6](https://github.com/pedrobtz/zuray/issues/6) | | 2026-12-29 |
 | 5 | [Groups, joins and pivot](#stage-5--groups-joins-and-pivot) | quick | [#7](https://github.com/pedrobtz/zuray/issues/7) | | |
 | 6 | [As-of and window joins](#stage-6--as-of-and-window-joins) | quick | [#8](https://github.com/pedrobtz/zuray/issues/8) | | |
 | 7 | [On-disk store](#stage-7--on-disk-store) | full | [#9](https://github.com/pedrobtz/zuray/issues/9) | | |
@@ -357,6 +357,9 @@ later stages keep their numbers.
 - Every line above holds, and runs in at least one CI leg with zutempo 0.1.0.
 - ASan, Valgrind, rchk and the step-100 gctorture run are green.
 
+**Deviation** (2026-12-29). CI ran zutempo's `main`, 0.1.0.9000, which `Remotes`
+installs, and not 0.1.0. The suite ran with 0.1.0 itself only on macOS, by hand.
+
 **Design.** [§6.1](design.md#61-exact-times-with-zutempo); D19.
 
 **For Stage 4.** `ray_collect(q, times = NULL)` calls `check_times()` first, so
@@ -414,6 +417,31 @@ select and sort use it with R's answers.
 
 **Design.** [§5](design.md#5-public-r-api-proposed),
 [§5.1](design.md#51-translation), [§5.2](design.md#52-matching-r); D7, D9, D10.
+
+**Deviations** (2026-12-29).
+
+- `setorderv(na.last = TRUE)` of data.table 1.18.4 puts the `NA` of a descending
+  integer key first when it comes after a double. So the test gives data.table
+  the place of `NA` as keys of their own.
+- No verb calls `sum` before Stage 5. The rebound `sum` is tested on the check
+  itself, and `<`, `nil?` and `select` through a query.
+
+**For Stage 5.** `translate(expr, scope)` in `R/translate.R` returns a node:
+`kind`, `value` (a Rayfall tree, or `yes` and `no` for a logical), `nullable`.
+Aggregates are entries in `translators`, and leave `aggregates`, the list of
+names to refuse; the row verbs still have to refuse them, so `new_scope()` needs
+to say which verb asks. `three_valued()` is a logical as a number. A query's
+`from` is any tree that gives a table, and each of its `columns` has an `id`, a
+`type` and a `template`: `ray_group()` puts its result there and calls `nested()`.
+Put a rebound `sum` through a query.
+
+**For Stages 5 and 6.** A join reads two queries. Give the second one's columns
+new ids, because both begin at `c1`; `rayfall_text()` names the tables `t`, `t2`.
+A key that is a factor, or an `int64` against a double, needs the care of
+`compare()`.
+
+**For Stage 7.** `as_query()` takes what has the class `zuray_table` and an answer
+from `table_info()`. A mapped table needs no more, if its columns have R types.
 
 ## Stage 5 — Groups, joins and pivot
 

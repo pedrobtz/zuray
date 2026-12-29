@@ -45,6 +45,10 @@ not an oracle.
 | Values copied between R and the engine | round trip by `identical()`, and against two opposite errors the engine's printed form of known dates, times, numbers and text | `test-types.R`, `test-values.R`; without R `tests/c/test_convert.c` |
 | Values that one side cannot hold | the row they were put in, and the engine's memory and symbols as before | `test-refuse.R`, `test-zutempo.R`; `in_first_bad`, `zt_first_bad` and `zt_invalid` in `tests/c/test_convert.c` |
 | zutempo's storage, read and made by zuray | zutempo's own constructors, accessors and `temporal_round()`; the engine's printed form of known times; 100,000 random nanoseconds against `epoch_nanoseconds()` | `test-zutempo.R`; without R `zt_known`, `zt_out` and `zt_there_and_back` in `tests/c/test_convert.c` |
+| R expressions translated to Rayfall by the verbs | base R, and zuint for 64 bits, on the same data: every pair of values that a rule turns on, 200 random nested expressions, 300,000 rows | `test-translate.R`, `helper-oracle.R` |
+| Sorting by `ray_arrange()` | `data.table::setorderv()`, with ties and up to four keys of any type | `test-arrange.R` |
+| Column names in a query | the same query on plain names | `test-names.R` |
+| The Rayfall that `ray_explain()` shows | `ray_collect()`'s rows, from the text run by `ray_eval()` with the values in its comments | `test-explain.R` |
 | 64-bit integers handed to zuint | known digits, printed by zuint | `test-eval.R`, `test-types.R` |
 | Splayed and partitioned store, written | unpatched upstream Rayforce reads it | gap #9 |
 | Splayed and partitioned store, opened | round trip through a new R process, and upstream's own files | gap #9 |
@@ -64,7 +68,7 @@ cannot apply.
 | Engine runtime | `test-runtime.R`: threads set before the start, unload and start again; `test-handles.R`: entered during a query; `test-eval.R`: every call after a fatal error; `test-memory.R`: a start that fails, then succeeds | `test-fork.R`: every entry point in a child, with and without an engine in the parent | `test-eval.R`: printing jumps out; `test-interrupt.R`: the interrupt handler is R's again after a result, an error and an interrupt | one per process, in static memory; the process that loaded the package owns it (`test-fork.R`) |
 | Engine handle | `test-handles.R`: released twice, used after release, collected during a query, used after unload and with a second engine, read from a file | `test-fork.R`: used, released and collected in a child, then right in the parent | `test-eval.R`: a value is freed when printing jumps; `test-interrupt.R`: a discarded result is freed at once | R's external pointer; the count of the runtime it came from refuses it in a later one (`test-handles.R`) |
 | Engine table | an engine handle, so `test-handles.R`; `test-values.R`: used in a query, then copied out | `test-fork.R`: made and copied out in a child, then right in the parent | `test-refuse.R`: refused; `test-interrupt.R`: Ctrl-C during a copy in and out; `test-memory.R`: no memory on either side | R's external pointer, which also holds what the engine does not keep; the columns' own handles are released when the table has them |
-| Lazy query | gap #6 | gap #6 | gap #6 | gap #6 |
+| Lazy query | `test-query.R`: run twice, added to after it has run, run after its table is gone from R, read from a file, used after unload | `test-fork.R`: built and run in a child, then right in the parent | `test-query.R`: stopped while it sorts, then run again; twenty runs leave nothing in the engine | an R list; the engine handle in it owns the table, and its rules are that row's |
 | Opened store | gap #9 | gap #9 | gap #9 | gap #9 |
 <!-- markdownlint-enable MD013 -->
 
@@ -83,6 +87,10 @@ cannot apply.
 | `plain_date`, -271821-04-19 to +275760-09-13 | days | the same two, one day either side; read from the engine, `zt_out` too |
 | `plain_time`, 00:00 to 23:59:59.999 | milliseconds | `zt_limits` one nanosecond either side; read from the engine, `zt_out` and `test-zutempo.R`, one millisecond either side |
 | Values in `ray_eval(src, ...)`, 64 | values | `test-values.R`: 64 and 65 |
+| Values of a query, 64 with its table | values | `test-query.R`: 63 and 64 beside the table |
+| Integer `+`, `-` and `*` in a verb, ± (2^31 - 1) | integers | `test-translate.R`: the last one inside and the first outside, both ends |
+| `int64` `+`, `-` and `*` in a verb, ± (2^63 - 1) | integers | `test-translate.R`: the same, and 3037000499 and 3037000500 squared |
+| A double written as text, 15 digits from 1e-7 to 1e15 | numbers | `test-translate.R`: 80,000 random ones from 1e-8 to 1e16, read back by the engine |
 | Rows of a data frame, 2^31 - 1 | rows | `test-refuse.R`: 2^31, with the number faked; no test makes 2^31 - 1 |
 <!-- markdownlint-enable MD013 -->
 
