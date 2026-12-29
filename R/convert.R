@@ -382,8 +382,9 @@ need_zutempo <- function(call = NULL) {
   }
 }
 
-# Version 0.1.0 is the first whose storage zuray knows.
+# Version 0.1.0 is the first whose storage zuray knows. requireNamespace() can
+# check that itself, but before R 4.6 not for a package that is loaded already.
 has_zutempo <- function() {
-  version <- list(op = ">=", version = "0.1.0")
-  requireNamespace("zutempo", quietly = TRUE, versionCheck = version)
+  requireNamespace("zutempo", quietly = TRUE) &&
+    package_version(getNamespaceVersion("zutempo")) >= "0.1.0"
 }
