@@ -47,6 +47,9 @@ not an oracle.
 | zutempo's storage, read and made by zuray | zutempo's own constructors, accessors and `temporal_round()`; the engine's printed form of known times; 100,000 random nanoseconds against `epoch_nanoseconds()` | `test-zutempo.R`; without R `zt_known`, `zt_out` and `zt_there_and_back` in `tests/c/test_convert.c` |
 | R expressions translated to Rayfall by the verbs | base R, zuint for 64 bits, and an exact division for `%%` and `%/%` of doubles, on the same data: every pair of values that a rule turns on, 200 random nested expressions, 300,000 rows | `test-translate.R`, `helper-oracle.R` |
 | Sorting by `ray_arrange()` | `data.table::setorderv()`, with ties and up to four keys of any type | `test-arrange.R` |
+| Aggregates of groups by `ray_group()` | data.table's on the same groups, with bit64 for the sums of integers: groups that are all `NA`, in part `NA` and of one row, `NA` as a key, no rows, 150,000 rows; base R for expressions of aggregates | `test-group.R`, `helper-oracle.R` |
+| Joins by `ray_join()` | data.table's `merge()`: duplicate, missing and `NA` keys of every type and of two types, no rows, 100,000 rows | `test-join.R` |
+| Pivots by `ray_pivot()` | data.table's `dcast()`, with missing cells; for the names known text, also in a session with another locale, time zone and options | `test-pivot.R` |
 | Column names in a query | the same query on plain names | `test-names.R` |
 | The Rayfall that `ray_explain()` shows | `ray_collect()`'s rows, from the text run by `ray_eval()` with the values in its comments | `test-explain.R` |
 | 64-bit integers handed to zuint | known digits, printed by zuint | `test-eval.R`, `test-types.R` |
@@ -90,6 +93,9 @@ cannot apply.
 | Values of a query, 64 with its table | values | `test-query.R`: 63 and 64 beside the table |
 | Integer `+`, `-` and `*` in a verb, ± (2^31 - 1) | integers | `test-translate.R`: the last one inside and the first outside, both ends |
 | `int64` `+`, `-` and `*` in a verb, ± (2^63 - 1) | integers | `test-translate.R`: the same, and 3037000499 and 3037000500 squared |
+| `sum()` of integers in `ray_group()`, ± (2^63 - 1) | integers | `test-group.R`: the last one inside and the first outside, both ends, and once and twice around |
+| `n()` and `sum()` of a logical, 2^31 - 1 | rows | `test-group.R`: the Rayfall for it at 2^31 - 2 to 2^31, for no test makes so many rows |
+| Numbers as names in `ray_pivot()`, 15 digits | digits | `test-pivot.R`: two that differ in the 16th, which get 17 |
 | A double written as text, 15 digits from 1e-7 to 1e15 | numbers | `test-translate.R`: 80,000 random ones from 1e-8 to 1e16, read back by the engine |
 | Rows of a data frame, 2^31 - 1 | rows | `test-refuse.R`: 2^31, with the number faked; no test makes 2^31 - 1 |
 <!-- markdownlint-enable MD013 -->

@@ -32,13 +32,15 @@ is settled, as is D1 (build the package); the others are proposals.
 
 ## Current state
 
-Stages 0 to 4 of [.agents/roadmap.md](.agents/roadmap.md) are done: Rayforce
+Stages 0 to 5 of [.agents/roadmap.md](.agents/roadmap.md) are done: Rayforce
 is vendored, R runs Rayfall text in it, data frames go in and come back, with
-zutempo's times to the nanosecond, and the row verbs build queries.
+zutempo's times to the nanosecond, and the verbs build queries on rows, groups
+and two tables.
 Exported: `ray_table()`, `ray_eval()`, `ray_filter()`, `ray_select()`,
-`ray_arrange()`, `ray_collect()`, `ray_explain()`, `ray_runtime_info()`,
-`ray_set_threads()`. A table and a query have `as.data.frame()` and
-`as_tibble()` methods. There are no groups or joins yet.
+`ray_arrange()`, `ray_group()`, `ray_join()`, `ray_pivot()`, `ray_collect()`,
+`ray_explain()`, `ray_runtime_info()`, `ray_set_threads()`. A table and a query
+have `as.data.frame()` and `as_tibble()` methods. There are no as-of or window
+joins and no store on disk yet.
 
 ## Versions and dependents
 
@@ -92,11 +94,18 @@ and run `kill` and `rm`. `tests/c/rfl-suite.sh` refuses outside CI.
 - `R/convert.R`: what each R class is to the engine (`column_plan()`), the
   refusals, and the classes put back on (`copy_out()`). `R/table.R` does it for
   a data frame.
-- `R/verbs.R`: the verbs. Each returns a new query, a list, and calls nothing but
-  the translator.
+- `R/verbs.R`: the row verbs. Each returns a new query, a list, and calls nothing
+  but the translator.
+- `R/group.R`: `ray_group()`. An aggregate becomes the engine's own in an inner
+  `select` and a guard on it in an outer one (`aggregate_node()`).
+- `R/join.R`: `ray_join()`. `join_sides()` prepares two queries for any of the
+  engine's joins: new ids for `y`, keys of one type.
+- `R/pivot.R`: `ray_pivot()`. It runs a query for the names of the columns; no
+  other verb runs one.
 - `R/translate.R`: `translate()` makes a Rayfall tree of an R expression. The
   table `translators` at its end is the set of functions; a logical has two
-  trees, where it is `TRUE` and where it is `FALSE` (§5.2).
+  trees, where it is `TRUE` and where it is `FALSE` (§5.2). `aggregates` has the
+  kinds that each aggregate takes; a scope with `groups` allows them.
 - `R/query.R`: the query, its text (`rayfall_text()`), and what runs it,
   `run_query()`, through `eval_handle()` and `frame_out()`.
 - `R/conditions.R`: C returns a failure as a value, and `engine_value()`
@@ -155,6 +164,12 @@ Fixed by the design. Add others when a stage establishes them.
   engine. It counts only while the column has the type it had (§6).
 - **Values are told apart by their bits** (`rayfall_text()`): the bits of many
   64-bit integers are to R one NaN, and those of 0 and `NA` are 0 and -0.
+- **In a `select` an expression reads the columns made before it.** So never use a
+  column's id again for another one, and put helper columns first (§5).
+- **The engine's aggregates skip nulls**, `first` and `last` too, but not `false`.
+  A sum of 64-bit integers wraps round in silence (§5.2).
+- **An engine function passed as an argument** is a `rayfall_function()` in the
+  tree, or the check for rebound ones does not see it.
 - **The engine sorts -0 before 0**, so a double is sorted as `x + 0.0`.
 - **An untranslatable function in a verb is an error that names it**, never a
   silent fallback to R (§5, D7).
@@ -178,6 +193,8 @@ Fixed by the design. Add others when a stage establishes them.
   Compare 64-bit integers as text: to `identical()` many are one NaN. For `%%`
   and `%/%` of doubles the oracle is `exact_division()`: R's own differ between
   x86_64 and arm64, so a green local run says nothing about CI there.
+  `expect_groups_like_dt()` and `expect_joins_like_dt()` compare with data.table,
+  which works only when called from outside a package's namespace (`by_groups()`).
 - `tests/c/test_convert.c`: the conversion loops, at the limits of each type.
 - `tests/c/test_host.c`: the host side, and every place a patch changed. Both
   programs run one process per case (`cases.h`), because the fatal flag cannot

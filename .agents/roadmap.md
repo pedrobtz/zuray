@@ -18,7 +18,7 @@ Its branches are throwaway; Stage 1 rebuilds the work properly.
 | 3 | [Tables and types](#stage-3--tables-and-types) | full | [#5](https://github.com/pedrobtz/zuray/issues/5) | [#19](https://github.com/pedrobtz/zuray/pull/19) | 2026-12-29 |
 | 3b | [Exact times with zutempo](#stage-3b--exact-times-with-zutempo) | full | [#20](https://github.com/pedrobtz/zuray/issues/20) | [#22](https://github.com/pedrobtz/zuray/pull/22) | 2026-12-29 |
 | 4 | [Row verbs](#stage-4--row-verbs) | quick | [#6](https://github.com/pedrobtz/zuray/issues/6) | [#25](https://github.com/pedrobtz/zuray/pull/25) | 2026-12-29 |
-| 5 | [Groups, joins and pivot](#stage-5--groups-joins-and-pivot) | quick | [#7](https://github.com/pedrobtz/zuray/issues/7) | | |
+| 5 | [Groups, joins and pivot](#stage-5--groups-joins-and-pivot) | quick | [#7](https://github.com/pedrobtz/zuray/issues/7) | | 2026-12-29 |
 | 6 | [As-of and window joins](#stage-6--as-of-and-window-joins) | quick | [#8](https://github.com/pedrobtz/zuray/issues/8) | | |
 | 7 | [On-disk store](#stage-7--on-disk-store) | full | [#9](https://github.com/pedrobtz/zuray/issues/9) | | |
 | 8 | [Assurance](#stage-8--assurance) | quick | [#10](https://github.com/pedrobtz/zuray/issues/10) | | |
@@ -486,6 +486,29 @@ from `table_info()`. A mapped table needs no more, if its columns have R types.
 
 **Design.** [§5](design.md#5-public-r-api-proposed),
 [§5.2](design.md#52-matching-r); D10.
+
+**Deviations** (2026-12-29).
+
+- `first()` and `last()` need no row numbers
+  ([§5.2](design.md#52-matching-r)).
+- Where data.table gives `Inf` or `NaN`, and bit64 its largest integer, for no
+  values, the tests expect `NA` ([§5.2](design.md#52-matching-r)).
+
+**For Stage 6.** `join_sides(x, y, on, gaps, call)` in `R/join.R` gives two queries
+as trees with the same names for the keys, no other name in both, the ids and the
+types of the result: put `asof-join` or `window-join` before them. `gaps = TRUE`
+makes the logicals of `y` able to be `NA`. `match_types()` makes keys one type or
+refuses them, and takes a time as any other key. It makes text `STR` if one side
+is, which the as-of and window joins do not accept. An `NA` key matches an `NA` in
+inner and left joins only. `aggregate_node()` in `R/group.R` gives an aggregate as
+the engine's calls and a guard on them, which a window join can use if it takes
+several calls. Two rules of the engine's that cost time: in a `select` an
+expression reads the columns made before it; and over no rows `(as 'STR k)` is a
+list if `k` was made before it, so put helper columns first.
+
+**For Stage 7.** `ray_pivot()` reads the values of `cols` twice, when it is called
+and when it runs. A table that changes on disk in between would have its columns
+misnamed.
 
 ## Stage 6 — As-of and window joins
 
