@@ -18,4 +18,9 @@ void zt_domain_inflight(struct ray_sym_domain_s *dom, int by);
  * zt_fails counts the failures. */
 extern const char *zt_fail_name;
 extern int zt_fail_at, zt_fail_times, zt_fails;
+
+/* join_shim.c and query_shim.c. zt_looks counts how often those two engine
+ * files have looked for a cancel, and at the `zt_cancel_at`-th there is one
+ * (0: never). They look once in 1,024 rows, not in 65,536. */
+extern _Atomic int zt_looks, zt_cancel_at;
 #endif
