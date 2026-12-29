@@ -154,21 +154,31 @@ grouped <- function(q, keys, exprs, env, call) {
 group_scope <- function(columns, keys, env, call) {
   scope <- new_scope(keys, env, call)
   scope$rows <- new_scope(columns, env, call)
+  scope$place <- "group"
   scope$groups <- new.env(parent = emptyenv())
   scope$groups$values <- list()
   scope
 }
 
-# The name of an aggregate in the inner select. One that is there is used again.
+# The name of an aggregate in the inner select.
 aggregated <- function(tree, scope) {
-  values <- scope$groups$values
-  for (id in names(values)) {
-    if (identical(values[[id]], tree, num.eq = FALSE, single.NA = FALSE)) {
+  if (!is.null(scope$groups$inputs)) {
+    tree <- window_aggregate(tree, scope)
+  }
+  named_once(tree, "values", "a", scope)
+}
+
+# The name of a tree among those in `field`. One that is there is used again.
+named_once <- function(tree, field, prefix, scope) {
+  trees <- scope$groups[[field]]
+  for (id in names(trees)) {
+    if (identical(trees[[id]], tree, num.eq = FALSE, single.NA = FALSE)) {
       return(id)
     }
   }
-  id <- sprintf("a%d", length(values) + 1L)
-  scope$groups$values[[id]] <- tree
+  id <- sprintf("%s%d", prefix, length(trees) + 1L)
+  trees[[id]] <- tree
+  scope$groups[[field]] <- trees
   id
 }
 
@@ -209,7 +219,11 @@ translate_aggregate <- function(name, expr, scope) {
     refuse_expr(sprintf(message, called(name), shown(x$expr)), scope)
   }
   check_aggregate(name, x, scope)
-  node <- aggregate_node(name, x, na_rm, scope)
+  node <- if (is.null(scope$groups$inputs)) {
+    aggregate_node(name, x, na_rm, scope)
+  } else {
+    window_node(name, x, na_rm, scope)
+  }
   node$expr <- expr
   node
 }
@@ -239,12 +253,7 @@ aggregate_node <- function(name, x, na_rm, scope) {
   if (name %in% c("first", "last")) {
     return(end_node(name, x, na_rm, add))
   }
-  # Whether no value was missing. The engine passes over those.
-  known <- if (na_rm || !x$nullable) {
-    "true"
-  } else {
-    list("==", add("sum", missing_tree(x)), "0")
-  }
+  known <- if (na_rm) "true" else none_missing(x, add)
   node <- list(kind = x$kind, nullable = TRUE)
   if (name == "sum") {
     if (x$kind == "logical") {
@@ -280,10 +289,20 @@ aggregate_node <- function(name, x, na_rm, scope) {
       }
     }
   }
-  node <- like_column(node, x)
-  node$value <- value
-  if (!identical(known, "true")) {
-    node$value <- list("if", known, value, null_literal(node))
+  only_if(known, value, like_column(node, x))
+}
+
+# Whether no value was missing. The engine passes over those.
+none_missing <- function(x, add) {
+  if (x$nullable) list("==", add("sum", missing_tree(x)), "0") else "true"
+}
+
+# `node` with `value`, or NA where not all are `known`.
+only_if <- function(known, value, node) {
+  node$value <- if (identical(known, "true")) {
+    value
+  } else {
+    list("if", known, value, null_literal(node))
   }
   node
 }
