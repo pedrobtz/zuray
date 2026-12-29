@@ -16,6 +16,19 @@
   `ray_eval("(sum x)", x = c(1.5, 2))`. Results come back as vectors and
   data frames, with 64-bit integers as zuint’s `int64`.
 
+- [`ray_filter()`](https://pedrobtz.github.io/zuray/reference/ray_filter.md),
+  [`ray_select()`](https://pedrobtz.github.io/zuray/reference/ray_filter.md)
+  and
+  [`ray_arrange()`](https://pedrobtz.github.io/zuray/reference/ray_filter.md)
+  build a query from R expressions, such as
+  `ray_filter(rt, price > 10 & !is.na(qty))`.
+  [`ray_collect()`](https://pedrobtz.github.io/zuray/reference/ray_collect.md)
+  runs it and
+  [`ray_explain()`](https://pedrobtz.github.io/zuray/reference/ray_collect.md)
+  shows it in Rayfall. The answers are R’s, also for `NA` and for
+  integers out of range. A function that has no translation is an error
+  that names it.
+
 - The dates and times of the zutempo package go in and come back to the
   nanosecond. `times = "zutempo"` in
   [`ray_eval()`](https://pedrobtz.github.io/zuray/reference/ray_eval.md),

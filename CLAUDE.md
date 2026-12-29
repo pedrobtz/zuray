@@ -34,18 +34,23 @@ the package); the others are proposals.
 
 ## Current state
 
-Stages 0 to 3b of
+Stages 0 to 4 of
 [.agents/roadmap.md](https://pedrobtz.github.io/zuray/.agents/roadmap.md)
-are done: Rayforce is vendored, R runs Rayfall text in it, and data
-frames go in and come back, with zutempo’s times to the nanosecond.
-Exported:
-[`ray_table()`](https://pedrobtz.github.io/zuray/reference/ray_table.md)
-with [`as.data.frame()`](https://rdrr.io/r/base/as.data.frame.html) and
-`as_tibble()` methods,
+are done: Rayforce is vendored, R runs Rayfall text in it, data frames
+go in and come back, with zutempo’s times to the nanosecond, and the row
+verbs build queries. Exported:
+[`ray_table()`](https://pedrobtz.github.io/zuray/reference/ray_table.md),
 [`ray_eval()`](https://pedrobtz.github.io/zuray/reference/ray_eval.md),
+[`ray_filter()`](https://pedrobtz.github.io/zuray/reference/ray_filter.md),
+[`ray_select()`](https://pedrobtz.github.io/zuray/reference/ray_filter.md),
+[`ray_arrange()`](https://pedrobtz.github.io/zuray/reference/ray_filter.md),
+[`ray_collect()`](https://pedrobtz.github.io/zuray/reference/ray_collect.md),
+[`ray_explain()`](https://pedrobtz.github.io/zuray/reference/ray_collect.md),
 [`ray_runtime_info()`](https://pedrobtz.github.io/zuray/reference/ray_runtime_info.md),
 [`ray_set_threads()`](https://pedrobtz.github.io/zuray/reference/ray_runtime_info.md).
-There are no verbs yet.
+A table and a query have
+[`as.data.frame()`](https://rdrr.io/r/base/as.data.frame.html) and
+`as_tibble()` methods. There are no groups or joins yet.
 
 ## Versions and dependents
 
@@ -101,6 +106,14 @@ CI.
 - `R/convert.R`: what each R class is to the engine (`column_plan()`),
   the refusals, and the classes put back on (`copy_out()`). `R/table.R`
   does it for a data frame.
+- `R/verbs.R`: the verbs. Each returns a new query, a list, and calls
+  nothing but the translator.
+- `R/translate.R`: `translate()` makes a Rayfall tree of an R
+  expression. The table `translators` at its end is the set of
+  functions; a logical has two trees, where it is `TRUE` and where it is
+  `FALSE` (§5.2).
+- `R/query.R`: the query, its text (`rayfall_text()`), and what runs it,
+  `run_query()`, through `eval_handle()` and `frame_out()`.
 - `R/conditions.R`: C returns a failure as a value, and `engine_value()`
   raises it. The error classes are in `?zuray-conditions`.
 - `R/eval.R`, `R/runtime.R`, `R/checks.R`: the exported functions, the
@@ -156,8 +169,17 @@ Fixed by the design. Add others when a stage establishes them.
   zutempo’s (§6.1).
 - **A name in `ray_eval(src, ...)` is a parameter of the text**, not a
   variable: the functions the text calls must not see it (§5).
+- **In a verb that takes named columns in `...`, every argument before
+  `...` starts with a dot.** R matches a column’s name partially against
+  the others (§5).
 - **Verbs give R’s answers, not the engine’s**, on `NA` and integer
   overflow. Dropping a null guard changes results silently (§5.2).
+- **A query carries each column’s template**, for its result has none in
+  the engine. It counts only while the column has the type it had (§6).
+- **Values are told apart by their bits** (`rayfall_text()`): the bits
+  of many 64-bit integers are to R one NaN, and those of 0 and `NA` are
+  0 and -0.
+- **The engine sorts -0 before 0**, so a double is sorted as `x + 0.0`.
 - **An untranslatable function in a verb is an error that names it**,
   never a silent fallback to R (§5, D7).
 
@@ -174,6 +196,16 @@ Fixed by the design. Add others when a stage establishes them.
   begins with `skip_without_zutempo()`. `engine_text()` is what the
   engine prints, the oracle against two opposite errors. `refused()`
   also checks that nothing stayed in the engine.
+- `helper-oracle.R`: `expect_like_r()` runs expressions in the engine,
+  as columns and as filters, and in base R. `edge_values()` has the
+  values of each kind that the rules turn on, and
+  `expect_pairs_like_r()` tries every pair of two kinds. A new function
+  in `translators` goes in this grid and in `random_expr()`. Compare
+  64-bit integers as text: to
+  [`identical()`](https://rdrr.io/r/base/identical.html) many are one
+  NaN. For `%%` and `%/%` of doubles the oracle is `exact_division()`:
+  R’s own differ between x86_64 and arm64, so a green local run says
+  nothing about CI there.
 - `tests/c/test_convert.c`: the conversion loops, at the limits of each
   type.
 - `tests/c/test_host.c`: the host side, and every place a patch changed.
@@ -184,7 +216,7 @@ Fixed by the design. Add others when a stage establishes them.
   them all on this build and on upstream’s own; `tests/c/rfl-known.txt`
   lists, with reasons, the files that pass only there and the line where
   each stops, and must stay exact.
-- Planned oracles: `data.table` and base R (§8).
+- Oracles: base R, and `data.table` for sorting, groups and joins (§8).
 
 ## Continuous integration
 
@@ -196,8 +228,8 @@ Fixed by the design. Add others when a stage establishes them.
   `native: true` and `tools/ci-run-tests.R` as `native-run`.
 - `native-checks.yaml` calls the shared sanitizers, valgrind, lto, rchk,
   analyzers, threadcheck and cran-special, and `gctorture.yaml` the
-  shared gctorture (step 100 daily). The analyzers skip the engine,
-  which they do not finish.
+  shared gctorture (step 100 daily, 1500 on a pull request). The
+  analyzers skip the engine, which they do not finish.
 - `platforms.yaml` calls the shared one, which runs
   `tools/ci/platform.sh` on each system: the C tests and the symbol
   check, and under the full profile sanitizers, valgrind and, on macOS

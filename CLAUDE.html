@@ -50,7 +50,7 @@
 </div>
 <div class="section level2">
 <h2 id="current-state">Current state<a class="anchor" aria-label="anchor" href="#current-state"></a></h2>
-<p>Stages 0 to 3b of <a href=".agents/roadmap.html">.agents/roadmap.md</a> are done: Rayforce is vendored, R runs Rayfall text in it, and data frames go in and come back, with zutempo’s times to the nanosecond. Exported: <code><a href="reference/ray_table.html">ray_table()</a></code> with <code><a href="https://rdrr.io/r/base/as.data.frame.html" class="external-link">as.data.frame()</a></code> and <code>as_tibble()</code> methods, <code><a href="reference/ray_eval.html">ray_eval()</a></code>, <code><a href="reference/ray_runtime_info.html">ray_runtime_info()</a></code>, <code><a href="reference/ray_runtime_info.html">ray_set_threads()</a></code>. There are no verbs yet.</p>
+<p>Stages 0 to 4 of <a href=".agents/roadmap.html">.agents/roadmap.md</a> are done: Rayforce is vendored, R runs Rayfall text in it, data frames go in and come back, with zutempo’s times to the nanosecond, and the row verbs build queries. Exported: <code><a href="reference/ray_table.html">ray_table()</a></code>, <code><a href="reference/ray_eval.html">ray_eval()</a></code>, <code><a href="reference/ray_filter.html">ray_filter()</a></code>, <code><a href="reference/ray_filter.html">ray_select()</a></code>, <code><a href="reference/ray_filter.html">ray_arrange()</a></code>, <code><a href="reference/ray_collect.html">ray_collect()</a></code>, <code><a href="reference/ray_collect.html">ray_explain()</a></code>, <code><a href="reference/ray_runtime_info.html">ray_runtime_info()</a></code>, <code><a href="reference/ray_runtime_info.html">ray_set_threads()</a></code>. A table and a query have <code><a href="https://rdrr.io/r/base/as.data.frame.html" class="external-link">as.data.frame()</a></code> and <code>as_tibble()</code> methods. There are no groups or joins yet.</p>
 </div>
 <div class="section level2">
 <h2 id="versions-and-dependents">Versions and dependents<a class="anchor" aria-label="anchor" href="#versions-and-dependents"></a></h2>
@@ -85,6 +85,12 @@
 <code>src/zuray_convert.c</code>: the conversion loops, R’s storage to the engine’s and back. No R, so that <code>tests/c</code> can build it. It says which value does not fit and why; <code>R/convert.R</code> makes the error.</li>
 <li>
 <code>R/convert.R</code>: what each R class is to the engine (<code>column_plan()</code>), the refusals, and the classes put back on (<code>copy_out()</code>). <code>R/table.R</code> does it for a data frame.</li>
+<li>
+<code>R/verbs.R</code>: the verbs. Each returns a new query, a list, and calls nothing but the translator.</li>
+<li>
+<code>R/translate.R</code>: <code>translate()</code> makes a Rayfall tree of an R expression. The table <code>translators</code> at its end is the set of functions; a logical has two trees, where it is <code>TRUE</code> and where it is <code>FALSE</code> (§5.2).</li>
+<li>
+<code>R/query.R</code>: the query, its text (<code>rayfall_text()</code>), and what runs it, <code>run_query()</code>, through <code>eval_handle()</code> and <code>frame_out()</code>.</li>
 <li>
 <code>R/conditions.R</code>: C returns a failure as a value, and <code>engine_value()</code> raises it. The error classes are in <code>?zuray-conditions</code>.</li>
 <li>
@@ -124,7 +130,15 @@
 <li>
 <strong>A name in <code>ray_eval(src, ...)</code> is a parameter of the text</strong>, not a variable: the functions the text calls must not see it (§5).</li>
 <li>
+<strong>In a verb that takes named columns in <code>...</code>, every argument before <code>...</code> starts with a dot.</strong> R matches a column’s name partially against the others (§5).</li>
+<li>
 <strong>Verbs give R’s answers, not the engine’s</strong>, on <code>NA</code> and integer overflow. Dropping a null guard changes results silently (§5.2).</li>
+<li>
+<strong>A query carries each column’s template</strong>, for its result has none in the engine. It counts only while the column has the type it had (§6).</li>
+<li>
+<strong>Values are told apart by their bits</strong> (<code>rayfall_text()</code>): the bits of many 64-bit integers are to R one NaN, and those of 0 and <code>NA</code> are 0 and -0.</li>
+<li>
+<strong>The engine sorts -0 before 0</strong>, so a double is sorted as <code>x + 0.0</code>.</li>
 <li>
 <strong>An untranslatable function in a verb is an error that names it</strong>, never a silent fallback to R (§5, D7).</li>
 </ul></div>
@@ -135,12 +149,14 @@
 <li>
 <code>helper-table.R</code>: <code>column_types()</code> has a column of every type, for loops over them all; add a new type there. A test that needs zutempo begins with <code>skip_without_zutempo()</code>. <code>engine_text()</code> is what the engine prints, the oracle against two opposite errors. <code>refused()</code> also checks that nothing stayed in the engine.</li>
 <li>
+<code>helper-oracle.R</code>: <code>expect_like_r()</code> runs expressions in the engine, as columns and as filters, and in base R. <code>edge_values()</code> has the values of each kind that the rules turn on, and <code>expect_pairs_like_r()</code> tries every pair of two kinds. A new function in <code>translators</code> goes in this grid and in <code>random_expr()</code>. Compare 64-bit integers as text: to <code><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical()</a></code> many are one NaN. For <code>%%</code> and <code>%/%</code> of doubles the oracle is <code>exact_division()</code>: R’s own differ between x86_64 and arm64, so a green local run says nothing about CI there.</li>
+<li>
 <code>tests/c/test_convert.c</code>: the conversion loops, at the limits of each type.</li>
 <li>
 <code>tests/c/test_host.c</code>: the host side, and every place a patch changed. Both programs run one process per case (<code>cases.h</code>), because the fatal flag cannot be cleared. <code>domain_shim.c</code> and <code>eval_shim.c</code> include an engine file and make chosen calls in it fail.</li>
 <li>
 <code>tests/c/rfl.c</code>: runs one of upstream’s 1,417 <code>.rfl</code> files. CI runs them all on this build and on upstream’s own; <code>tests/c/rfl-known.txt</code> lists, with reasons, the files that pass only there and the line where each stops, and must stay exact.</li>
-<li>Planned oracles: <code>data.table</code> and base R (§8).</li>
+<li>Oracles: base R, and <code>data.table</code> for sorting, groups and joins (§8).</li>
 </ul></div>
 <div class="section level2">
 <h2 id="continuous-integration">Continuous integration<a class="anchor" aria-label="anchor" href="#continuous-integration"></a></h2>
@@ -149,7 +165,7 @@
 <li>
 <code>coverage.yaml</code> calls the shared one, pinned to a commit, with <code>native: true</code> and <code>tools/ci-run-tests.R</code> as <code>native-run</code>.</li>
 <li>
-<code>native-checks.yaml</code> calls the shared sanitizers, valgrind, lto, rchk, analyzers, threadcheck and cran-special, and <code>gctorture.yaml</code> the shared gctorture (step 100 daily). The analyzers skip the engine, which they do not finish.</li>
+<code>native-checks.yaml</code> calls the shared sanitizers, valgrind, lto, rchk, analyzers, threadcheck and cran-special, and <code>gctorture.yaml</code> the shared gctorture (step 100 daily, 1500 on a pull request). The analyzers skip the engine, which they do not finish.</li>
 <li>
 <code>platforms.yaml</code> calls the shared one, which runs <code>tools/ci/platform.sh</code> on each system: the C tests and the symbol check, and under the full profile sanitizers, valgrind and, on macOS and Windows, upstream’s tests.</li>
 <li>

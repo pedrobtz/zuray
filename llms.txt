@@ -27,8 +27,17 @@ library(zuray)
 
 ## All functions
 
+- [`ray_collect()`](https://pedrobtz.github.io/zuray/reference/ray_collect.md)
+  [`ray_explain()`](https://pedrobtz.github.io/zuray/reference/ray_collect.md)
+  [`as.data.frame(`*`<zuray_query>`*`)`](https://pedrobtz.github.io/zuray/reference/ray_collect.md)
+  [`as_tibble(`*`<zuray_query>`*`)`](https://pedrobtz.github.io/zuray/reference/ray_collect.md)
+  : Run a query, or see it
 - [`ray_eval()`](https://pedrobtz.github.io/zuray/reference/ray_eval.md)
   : Run Rayfall source
+- [`ray_filter()`](https://pedrobtz.github.io/zuray/reference/ray_filter.md)
+  [`ray_select()`](https://pedrobtz.github.io/zuray/reference/ray_filter.md)
+  [`ray_arrange()`](https://pedrobtz.github.io/zuray/reference/ray_filter.md)
+  : Choose rows, columns and their order
 - [`ray_runtime_info()`](https://pedrobtz.github.io/zuray/reference/ray_runtime_info.md)
   [`ray_set_threads()`](https://pedrobtz.github.io/zuray/reference/ray_runtime_info.md)
   : The engine: its version, threads and memory

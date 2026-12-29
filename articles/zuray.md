@@ -3,8 +3,8 @@
 zuray runs the Rayforce columnar engine inside R. It is for time-stamped
 tables: matching each trade to the latest quote, and querying tables on
 disk without loading them. This page shows the interface on a few
-trades. The verbs and the store are not built yet: code without output
-shows what is planned.
+trades. Groups, joins and the store are not built yet: code without
+output shows what is planned.
 
 ``` r
 
@@ -74,27 +74,70 @@ ray_eval("(select {High: (max Price) from: t by: Symbol})", t = rt)
 #> 2    BBB 20.3
 ```
 
-The verbs write that source for you. `ray_collect()` runs it and returns
-a data frame.
+The verbs write that source for you.
+[`ray_collect()`](https://pedrobtz.github.io/zuray/reference/ray_collect.md)
+runs it and returns a data frame.
 
 ``` r
 
-ray_group(rt, by = "Symbol", qty = sum(Qty), price = mean(Price)) |>
+ray_filter(rt, Qty >= 75) |>
+  ray_select(Symbol, Time, Value = Price * Qty) |>
+  ray_arrange(Symbol, desc(Value)) |>
+  ray_collect()
+#>   Symbol                Time  Value
+#> 1    AAA 2026-01-05 09:30:05 2040.0
+#> 2    AAA 2026-01-05 09:30:01 1010.0
+#> 3    BBB 2026-01-05 09:30:08 1507.5
+```
+
+`ray_group()` will do the same for groups.
+
+``` r
+
+ray_group(rt, .by = "Symbol", qty = sum(Qty), price = mean(Price)) |>
   ray_collect()
 ```
 
 ## Verbs are lazy R expressions
 
 A verb only adds a step to a query, so the engine can optimise the whole
-query before it runs. `ray_explain()` shows the query in Rayfall.
+query before it runs. A name that is no column is a variable of yours.
+[`ray_explain()`](https://pedrobtz.github.io/zuray/reference/ray_collect.md)
+shows the query in Rayfall.
 
 ``` r
 
-large <- ray_filter(rt, Qty >= 75L) |>
-  ray_group(by = "Symbol", qty = sum(Qty))
+opening <- start + 5
 
-ray_explain(large)
-ray_collect(large)
+early <- ray_filter(rt, Time < opening & Symbol %in% c("AAA", "CCC"))
+ray_explain(early)
+#> ; t: c1 Symbol, c2 Time, c3 Price, c4 Qty
+#> ; result: c1 Symbol, c2 Time, c3 Price, c4 Qty
+#> ; v1 = structure(1767605405, tzone = "UTC", class = c("POSIXct", "POSIXt"))
+#> ; v2 = I(c("AAA", "CCC"))
+#> (select {from: (xcol t [c1 c2 c3 c4])
+#>          where: (and (and (not (nil? c2)) (< c2 v1)) (in c1 v2))})
+ray_collect(early)
+#>   Symbol                Time Price Qty
+#> 1    AAA 2026-01-05 09:30:01  10.1 100
+```
+
+The answers are those that R gives. `NA` is never less than 5, and an
+integer too large for R is `NA`. To the engine, `NA` is less than
+everything, so the query says what to do with it.
+
+``` r
+
+small <- ray_table(data.frame(x = c(1L, NA, 2147483647L)))
+
+ray_filter(small, x < 5L) |> ray_collect()
+#>   x
+#> 1 1
+ray_select(small, x, next_x = x + 1L) |> ray_collect()
+#>            x next_x
+#> 1          1      2
+#> 2         NA     NA
+#> 3 2147483647     NA
 ```
 
 Only a fixed set of functions is translated. Any other is an error that
@@ -104,6 +147,8 @@ names the function, so a query never falls back to R unnoticed.
 
 ray_filter(rt, startsWith(Symbol, "A")) |>
   ray_collect()
+#> Error in `ray_filter()`:
+#> ! `startsWith()` has no translation to Rayfall; if it needs no column, compute it before the query and use its name
 ```
 
 ## Join on the latest earlier time
@@ -129,7 +174,7 @@ dir <- file.path(tempdir(), "trades")
 ray_write_splayed(rt, dir)
 
 ray_open(dir) |>
-  ray_group(by = "Symbol", qty = sum(Qty)) |>
+  ray_group(.by = "Symbol", qty = sum(Qty)) |>
   ray_collect()
 ```
 
