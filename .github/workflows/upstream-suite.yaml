@@ -1,0 +1,58 @@
+# Upstream's 1,417 .rfl query tests, on the package's build of the engine and on
+# upstream's own build of the same tag. A file that passes only on upstream's
+# must be in tests/c/rfl-known.txt. Full profile only.
+on:
+  # No `push:`: a pull request already checks its merge with main, and the
+  # schedule checks main (r-actions README, "Pushes to main").
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  schedule:
+    - cron: "35 22 * * 0"
+  workflow_dispatch:
+
+name: upstream-suite
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    if: >-
+      github.event_name != 'pull_request'
+      || contains(github.event.pull_request.labels.*.name, 'full-ci')
+      || !(contains(github.event.pull_request.labels.*.name, 'ci:docs')
+        || contains(github.event.pull_request.labels.*.name, 'ci:minimal')
+        || contains(github.event.pull_request.labels.*.name, 'skip-ci:upstream-suite'))
+    uses: pedrobtz/r-actions/.github/workflows/changes.yml@v1
+    with:
+      name: upstream-suite
+      profile: auto
+
+  suite:
+    name: patched against unpatched
+    needs: changes
+    if: >-
+      ${{ !cancelled() && needs.changes.result != 'skipped'
+      && needs.changes.outputs.docs-only != 'true'
+      && needs.changes.outputs.profile == 'full' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+        with:
+          use-public-rspm: true
+      - name: Build both and compare
+        run: tools/ci/upstream-suite.sh linux
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: upstream-suite
+          path: tests/c/build/suite/*.txt

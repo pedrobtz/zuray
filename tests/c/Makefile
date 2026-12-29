@@ -18,7 +18,8 @@ ifeq ($(FLAVOUR),sanitize)
 CFLAGS := -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined \
   -fno-sanitize-recover=undefined
 else
-CFLAGS := -O2 -g
+# As R compiles a package.
+CFLAGS := -O2 -g -DNDEBUG
 endif
 
 ifeq ($(OS),Windows_NT)

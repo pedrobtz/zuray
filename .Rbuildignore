@@ -16,4 +16,5 @@
 ^docs$
 ^pkgdown$
 ^tools$
+^\.covrignore$
 ^tests/c$

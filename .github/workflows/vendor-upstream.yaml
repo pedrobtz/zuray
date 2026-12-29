@@ -1,0 +1,18 @@
+# Opens an issue when upstream releases a version newer than the vendored one.
+# Updating is by hand: tools/vendor.sh <version>.
+on:
+  schedule:
+    - cron: "45 21 * * 0"
+  workflow_dispatch:
+
+name: vendor-upstream
+
+jobs:
+  upstream:
+    uses: pedrobtz/r-actions/.github/workflows/vendor-upstream.yml@v1
+    permissions:
+      contents: read
+      issues: write
+    with:
+      upstream-repo: RayforceDB/rayforce
+      current-version: awk '/^  Version:/ {print $NF; exit}' src/vendor/PROVENANCE

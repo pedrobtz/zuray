@@ -39,3 +39,6 @@ jobs:
          {"os": "windows-latest", "r": "devel"},
          {"os": "ubuntu-latest", "r": "release"},
          {"os": "ubuntu-latest", "r": "oldrel-1"}]
+      # The vendored engine is 122 C files.
+      env: |
+        MAKEFLAGS=-j4
