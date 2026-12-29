@@ -19,7 +19,7 @@ Its branches are throwaway; Stage 1 rebuilds the work properly.
 | 3b | [Exact times with zutempo](#stage-3b--exact-times-with-zutempo) | full | [#20](https://github.com/pedrobtz/zuray/issues/20) | [#22](https://github.com/pedrobtz/zuray/pull/22) | 2026-12-29 |
 | 4 | [Row verbs](#stage-4--row-verbs) | quick | [#6](https://github.com/pedrobtz/zuray/issues/6) | [#25](https://github.com/pedrobtz/zuray/pull/25) | 2026-12-29 |
 | 5 | [Groups, joins and pivot](#stage-5--groups-joins-and-pivot) | quick | [#7](https://github.com/pedrobtz/zuray/issues/7) | [#26](https://github.com/pedrobtz/zuray/pull/26) | 2026-12-29 |
-| 6 | [As-of and window joins](#stage-6--as-of-and-window-joins) | quick | [#8](https://github.com/pedrobtz/zuray/issues/8) | | |
+| 6 | [As-of and window joins](#stage-6--as-of-and-window-joins) | quick | [#8](https://github.com/pedrobtz/zuray/issues/8) | [#29](https://github.com/pedrobtz/zuray/pull/29) | 2026-12-29 |
 | 7 | [On-disk store](#stage-7--on-disk-store) | full | [#9](https://github.com/pedrobtz/zuray/issues/9) | | |
 | 8 | [Assurance](#stage-8--assurance) | quick | [#10](https://github.com/pedrobtz/zuray/issues/10) | | |
 | 9 | [Full CI](#stage-9--full-ci) | full | [#11](https://github.com/pedrobtz/zuray/issues/11) | | |
@@ -548,6 +548,22 @@ and missing times.
   proves it.
 
 **Design.** [§5.2](design.md#52-matching-r); D1, D13.
+
+**Deviations** (2026-12-29).
+
+- No issue was opened upstream for the engine's faults: that waits for the
+  maintainer. They are in
+  [#28](https://github.com/pedrobtz/zuray/issues/28).
+- Ctrl-C does not stop an as-of join, nor the sort in a window join
+  ([§4.5](design.md#45-interrupts)). The result is dropped, but late: after up to 7.3 s
+  for 10 million rows in no order. The documentation says so. The acceptance
+  criterion of one second (design §11) does not hold for these.
+
+**For Stage 7.** Neither join has been tried on a table from a store, mapped or
+partitioned. A window join reads `y` more than once, by the name `y` in its text. Two
+rules for new queries: `every_row()` in `R/window.R` keeps the type of a constant where
+there are no rows; and a column made from another new one in the same `select` loses its
+type there, so make it in a `select` around that one, as `with_later()` does.
 
 ## Stage 7 — On-disk store
 

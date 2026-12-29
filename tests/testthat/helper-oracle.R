@@ -342,6 +342,43 @@ in_groups <- function(values) {
   data.frame(key = key, twos = rep_len(c(2L, NA, 1L), length(key)), columns)
 }
 
+# An aggregate of the column `name`, whose values are `held`, as data.table is to
+# compute it: from 64-bit integers where the engine's is, and NA where bit64 has
+# none.
+dt_aggregate <- function(fun, name, held, na_rm) {
+  x <- as.name(name)
+  if (fun == "sum" && is.integer(held)) {
+    x <- bquote(bit64::as.integer64(.(x)))
+  } else if (!fun %in% c("sum", "min", "max", "first", "last")) {
+    if (!is.double(held) || bit64::is.integer64(held)) {
+      x <- call("as.double", x)
+    }
+  }
+  if (fun == "first") {
+    if (na_rm) bquote(.(x)[!is.na(.(x))][1L]) else bquote(.(x)[1L])
+  } else if (fun == "last") {
+    if (na_rm) {
+      bquote(rev(.(x)[!is.na(.(x))])[1L])
+    } else {
+      bquote(.(x)[max(.N, 1L)])
+    }
+  } else if (fun %in% c("min", "max")) {
+    # Of no values R gives an infinite number, and bit64 its largest or least integer.
+    if (is.logical(held)) {
+      x <- call("as.integer", x)
+    }
+    bquote(
+      if (all(is.na(.(x)))) {
+        .(x)[NA_integer_][1L]
+      } else {
+        .(call(fun, x, na.rm = na_rm))
+      }
+    )
+  } else {
+    call(fun, x, na.rm = na_rm)
+  }
+}
+
 # Each aggregate of the columns in `kinds`, with `na.rm` false and true, in one
 # query, against data.table on the same groups. `kinds` has the kind of each column.
 # Only sums, means and deviations have a tolerance (relative, `1e-9`): R's own differ
@@ -383,37 +420,8 @@ expect_groups_like_dt <- function(df, by, kinds, strings = NULL) {
     testthat::expect_identical(got$rows[at], sizes$rows)
   }
   want <- lapply(seq_len(nrow(plan)), function(i) {
-    fun <- plan$fun[i]
-    x <- as.name(plan$name[i])
     held <- dt[[plan$name[i]]]
-    na_rm <- plan$na_rm[i]
-    if (fun == "sum" && is.integer(held)) {
-      x <- bquote(bit64::as.integer64(.(x)))
-    } else if (!fun %in% c("sum", "min", "max", "first", "last")) {
-      if (!is.double(held) || bit64::is.integer64(held)) {
-        x <- call("as.double", x)
-      }
-    }
-    expr <- if (fun == "first") {
-      if (na_rm) bquote(.(x)[!is.na(.(x))][1L]) else bquote(.(x)[1L])
-    } else if (fun == "last") {
-      if (na_rm) {
-        bquote(rev(.(x)[!is.na(.(x))])[1L])
-      } else {
-        bquote(.(x)[max(.N, 1L)])
-      }
-    } else if (fun %in% c("min", "max") && bit64::is.integer64(held)) {
-      # bit64 has the largest or least integer in place of an infinite number.
-      bquote(
-        if (all(is.na(.(x)))) {
-          .(x)[NA_integer_][1L]
-        } else {
-          .(call(fun, x, na.rm = na_rm))
-        }
-      )
-    } else {
-      call(fun, x, na.rm = na_rm)
-    }
+    expr <- dt_aggregate(plan$fun[i], plan$name[i], held, plan$na_rm[i])
     if (nrow(df) == 0 && is.null(by)) {
       # data.table gives no row for no rows, and R's functions give one value.
       .N <- 0L
@@ -504,4 +512,152 @@ expect_joins_like_dt <- function(a, b, on, strings = list(NULL, NULL)) {
     row.names(rows) <- NULL
     testthat::expect_identical(got, rows, label = paste(how, "join by", label))
   }
+}
+
+# A time as data.table can order it and add to it exactly: whole nanoseconds for
+# zutempo's instants, and 64-bit integers as bit64's.
+time_number <- function(x) {
+  if (inherits(x, "zutempo_instant")) {
+    x <- as.character(zutempo::epoch_nanoseconds(x))
+    return(bit64::as.integer64(x))
+  }
+  if (inherits(x, "integer64")) {
+    return(bit64::as.integer64(as.character(x)))
+  }
+  if (inherits(x, "difftime")) {
+    units(x) <- "secs"
+  }
+  as.numeric(unclass(x))
+}
+
+# The keys of a table for data.table, and whether each row has all of them: one
+# with an NA matches nothing here, and to data.table NA is a value like another.
+ordered_keys <- function(df, on, by_time) {
+  keys <- lapply(unname(df[on]), key_text)
+  names(keys) <- sprintf("k%d", seq_along(on))
+  keys <- data.table::as.data.table(c(
+    keys,
+    list(at = time_number(df[[by_time]]), row = seq_len(nrow(df)))
+  ))
+  # To anything but bit64 the NA of a 64-bit integer is -0.
+  missing <- lapply(as.list(keys), function(x) {
+    if (bit64::is.integer64(x)) bit64::is.na.integer64(x) else is.na(x)
+  })
+  keys$known <- !Reduce(`|`, missing)
+  keys
+}
+
+# An as-of join of two data frames without columns called `r` and `s`, against the
+# rolling join of data.table.
+expect_asof_like_dt <- function(a, b, on, by_time) {
+  x <- ordered_keys(a, on, by_time)
+  y <- ordered_keys(b, on, by_time)
+  y <- y[y$known, ]
+  env <- list2env(
+    list(
+      x = x,
+      y = y,
+      on = c(setdiff(names(x), c("at", "row", "known")), "at")
+    ),
+    parent = globalenv()
+  )
+  rows <- quote(y[x, on = on, roll = TRUE, mult = "last", which = TRUE])
+  rows <- y$row[eval(rows, env)]
+  rows[!x$known] <- NA
+
+  a$r <- seq_len(nrow(a))
+  b$s <- seq_len(nrow(b))
+  x <- engine_table(a)
+  y <- engine_table(b)
+  got <- ray_collect(ray_asof_join(x, y, on, by_time))
+  want <- cbind(
+    ray_collect(ray_filter(x, r > 0L)),
+    ray_collect(ray_filter(y, s > 0L))[rows, setdiff(names(b), c(on, by_time))]
+  )
+  row.names(want) <- NULL
+  label <- vapply(c(a[c(on, by_time)]), function(x) class(x)[1], "")
+  label <- paste("as-of join by", paste(label, collapse = " "))
+  testthat::expect_identical(got, want, label = label)
+}
+
+# Every aggregate of the columns in `kinds` over a window, against the non-equi join
+# of data.table, one group for each row of `a`. `window` is what the verb gets, and
+# `ends` the same in the units of time_number().
+expect_window_like_dt <- function(
+  a,
+  b,
+  on,
+  by_time,
+  window,
+  ends,
+  kinds,
+  strings = NULL
+) {
+  x <- ordered_keys(a, on, by_time)
+  y <- ordered_keys(b, on, by_time)
+  held <- lapply(b[names(kinds)], function(x) {
+    if (inherits(x, "zu_int64")) bit64::as.integer64(as.character(x)) else x
+  })
+  y <- cbind(y, data.table::as.data.table(held))
+  # In the order of the time, and rows of one time in their own.
+  y <- y[y$known, ][order(y$at[y$known]), ]
+  x$from <- x$at + ends[1]
+  x$to <- x$at + ends[2]
+
+  plan <- expand.grid(
+    name = names(kinds),
+    fun = setdiff(kind_aggregates("number"), "median"),
+    na_rm = c(FALSE, TRUE),
+    stringsAsFactors = FALSE
+  )
+  takes <- lapply(kinds, kind_aggregates)
+  plan <- plan[mapply(function(x, f) f %in% takes[[x]], plan$name, plan$fun), ]
+  exprs <- lapply(seq_len(nrow(plan)), function(i) {
+    call(plan$fun[i], as.name(plan$name[i]), na.rm = plan$na_rm[i])
+  })
+  names(exprs) <- sprintf("e%d", seq_along(exprs))
+  theirs <- lapply(seq_len(nrow(plan)), function(i) {
+    name <- plan$name[i]
+    dt_aggregate(plan$fun[i], name, held[[name]], plan$na_rm[i])
+  })
+  names(theirs) <- names(exprs)
+
+  keys <- setdiff(names(x), c("at", "row", "known", "from", "to"))
+  env <- list2env(
+    list(x = x[x$known, ], y = y, on = c(keys, "at>=from", "at<=to")),
+    parent = globalenv()
+  )
+  j <- as.call(c(quote(list), theirs, list(rows = quote(.N))))
+  found <- bquote(y[x, .(j), on = on, by = .EACHI, allow.cartesian = TRUE])
+  found <- suppressWarnings(eval(found, env))
+  # What data.table gives for a row without a match is not what R gives for no
+  # values.
+  none <- c(as.list(y[0, ]), .N = 0L)
+  none <- suppressWarnings(lapply(theirs, eval, none))
+
+  rt <- engine_table(b, strings)
+  got <- do.call(
+    ray_window_join,
+    c(list(engine_table(a), rt, on, by_time, window), exprs, rows = quote(n()))
+  )
+  got <- ray_collect(got)
+  testthat::expect_identical(got[names(a)], ray_collect(engine_table(a)))
+  rows <- integer(nrow(a))
+  rows[x$known] <- found$rows
+  testthat::expect_identical(got$rows, rows)
+  for (i in seq_along(exprs)) {
+    want <- rep(plain_values(none[[i]]), nrow(a))
+    want[x$known] <- plain_values(found[[names(exprs)[i]]])
+    want[rows == 0] <- plain_values(none[[i]])
+    have <- plain_values(got[[names(exprs)[i]]])
+    if (plan$fun[i] %in% c("sum", "mean", "sd", "var") && is.double(want)) {
+      near <- abs(have - want) <= 1e-9 * abs(want)
+      have[which(near)] <- want[which(near)]
+    }
+    if (!identical(have, want)) {
+      label <- paste(deparse(exprs[[i]]), "in a window")
+      testthat::expect_identical(have, want, label = label)
+    }
+  }
+  testthat::succeed()
 }

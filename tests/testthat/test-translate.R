@@ -586,14 +586,25 @@ test_that("a rebound function of the engine is an error that names it", {
   rebound <- function(name) {
     in_process(
       function(name) {
-        rt <- ray_table(data.frame(g = c("a", "a", "b"), x = c(1, NA, 3)))
+        df <- data.frame(g = c("a", "a", "b"), x = c(1, NA, 3), i = 1:3)
+        rt <- ray_table(df)
         # `sum` is called for whether there was an NA, and `first` is only named.
         queries <- list(
           `<` = ray_filter(rt, x < 2 & !is.na(x)),
           sum = ray_group(rt, NULL, x = mean(x)),
           `inner-join` = ray_join(rt, ray_select(rt, g), "g"),
-          first = ray_pivot(rt, "x", "g", "x", max)
+          first = ray_pivot(rt, "x", "g", "x", max),
+          `asof-join` = ray_asof_join(rt, ray_select(rt, i), NULL, "i"),
+          `window-join1` = ray_window_join(
+            rt,
+            rt,
+            NULL,
+            "i",
+            c(0, 0),
+            m = sd(x)
+          )
         )
+        queries$window <- queries[["window-join1"]]
         queries$select <- queries[["<"]]
         queries[["nil?"]] <- queries[["<"]]
         q <- queries[[name]]
@@ -610,7 +621,10 @@ test_that("a rebound function of the engine is an error that names it", {
     `nil?` = 1,
     sum = 1,
     `inner-join` = 5,
-    first = 3
+    first = 3,
+    `asof-join` = 3,
+    `window-join1` = 3,
+    window = 3
   )
   for (name in names(rows)) {
     got <- rebound(name)

@@ -42,8 +42,9 @@ aggregates <- list(
 )
 
 # What an expression can refer to: the columns of a query, then the variables of
-# `env`, the caller's. `taker` is what refuses an aggregate, in messages. The scope
-# of ray_group() has more: see group_scope() in R/group.R.
+# `env`, the caller's. `taker` is what refuses an aggregate, in messages. The scopes
+# of ray_group() and ray_window_join() have more: see group_scope() in R/group.R and
+# window_scope() in R/window.R.
 new_scope <- function(columns, env, call, taker = "this verb") {
   names(columns) <- column_names(columns)
   list(columns = columns, env = env, call = call, taker = taker)
@@ -148,10 +149,14 @@ translate_name <- function(expr, scope) {
   }
   if (name %in% names(scope$rows$columns)) {
     message <- paste(
-      "`%s` has many values in a group; an aggregate, such as `first(%s)`,",
+      "`%s` has many values in a %s; an aggregate, such as `first(%s)`,",
       "gives one"
     )
-    refuse_expr(sprintf(message, name, name), scope)
+    refuse_expr(sprintf(message, name, scope$place, name), scope)
+  }
+  if (name %in% scope$outside) {
+    message <- "`%s` is a column of `.x`, and an aggregate takes those of `.y`"
+    refuse_expr(sprintf(message, name), scope)
   }
   found <- exists(name, envir = scope$env)
   value <- if (found) get(name, envir = scope$env)

@@ -136,3 +136,53 @@
                c1: c1
                c6: (if (and (nil? c6) (nil? n6)) 0 c6)})
 
+---
+
+    Code
+      ray_explain(ray_asof_join(small, ray_select(names, sym, qty = 1L), "sym", "qty"))
+    Output
+      ; t: c1 sym, c2 side, c3 qty, c4 price
+      ; t2: c1 sym, c2 name
+      ; result: c1 sym, c2 side, c3 qty, c4 price
+      (select {from: (asof-join [c1 k2] (select {from: (xcol t [c1 c2 c3 c4])
+                                                 k2: (as 'I64 c3)
+                                                 c1: c1
+                                                 c2: c2
+                                                 c3: c3
+                                                 c4: c4})
+                                (select {from: (xcol (select {from: (xcol t2 [c1 c2])
+                                                              c1: c1
+                                                              c3: (if true 1i 1i)}) [c1 c3])
+                                         k2: (as 'I64 c3)
+                                         c1: c1}))
+               c1: c1
+               c2: c2
+               c3: c3
+               c4: c4})
+    Code
+      ray_explain(near)
+    Output
+      ; t: c1 sym, c2 side, c3 qty, c4 price
+      ; result: c1 sym, c2 side, c3 qty, c4 price, c5 low
+      ((fn [x y] (select {from: (window-join1 [k1 k2] (list (at x 'lo) (at x 'hi)) x y {a1: (sum h1)
+                                                                                        a2: (min h2)})
+                          c1: c1
+                          c2: c2
+                          c3: c3
+                          c4: c4
+                          c5: (if (== a1 0) a2 0Nf)}))
+       (select {from: (xcol t [c1 c2 c3 c4])
+                k1: c1
+                k2: (as 'I64 c3)
+                lo: ((fn [t ok] (if ok (if (>= t (- -9223372036854775807 -1)) (+ t -1) -9223372036854775807) 9223372036854775807)) (as 'I64 c3) (and (not (nil? c1)) (not (nil? c3))))
+                hi: ((fn [t ok] (if ok t 0Nl)) (as 'I64 c3) (and (not (nil? c1)) (not (nil? c3))))
+                c1: c1
+                c2: c2
+                c3: c3
+                c4: c4})
+       (select {from: (xcol t [c1 c2 c3 c4])
+                k1: c1
+                k2: (as 'I64 c3)
+                h1: (nil? c4)
+                h2: c4}))
+

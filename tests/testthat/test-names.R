@@ -56,10 +56,14 @@ test_that("groups, joins and pivots take columns with any name", {
       one <- do.call(ray_select, c(list(rt), lapply(keys, as.name)))
       two <- do.call(ray_select, c(list(rt), lapply(c(keys, rest), as.name)))
       wide <- ray_pivot(rt, keys[1], keys[2], rest[1], "last")
+      window <- list(one, rt, keys[1], keys[2], c(-1, 1))
+      window <- do.call(ray_window_join, c(window, setNames(sums[1], "new")))
       got <- list(
         sorted(grouped),
         sorted(ray_join(one, two, keys)),
-        sorted(wide)
+        sorted(wide),
+        ray_collect(ray_asof_join(one, two, keys[1], keys[2])),
+        ray_collect(window)
       )
       expect_named(got[[1]], c(keys, rest))
       expect_named(got[[2]], c(keys, rest))
@@ -113,4 +117,32 @@ test_that("a new column can have a name that starts like an argument", {
   got <- ray_select(.rt = rt, .r = price, . = price * 2)
   want <- structure(data.frame(c(1, 2.5), c(2, 5)), names = c(".r", "."))
   expect_identical(ray_collect(got), want)
+
+  rt <- ray_table(data.frame(at = 1:2))
+  got <- ray_window_join(
+    rt,
+    rt,
+    NULL,
+    "at",
+    c(-1, 0),
+    x = n(),
+    on = n(),
+    by = n(),
+    window = n()
+  )
+  same <- ray_window_join(
+    .x = rt,
+    .y = rt,
+    .on = NULL,
+    .by_time = "at",
+    .window = c(-1, 0),
+    .w = n(),
+    . = n()
+  )
+  got <- ray_collect(got)
+  expect_named(got, c("at", "x", "on", "by", "window"))
+  expect_identical(got$window, 1:2)
+  same <- ray_collect(same)
+  expect_named(same, c("at", ".w", "."))
+  expect_identical(same$.w, 1:2)
 })

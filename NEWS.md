@@ -27,6 +27,12 @@
 
 * `ray_pivot()` makes a wide table, with a column for each value of another one.
 
+* `ray_asof_join()` puts beside each row the last row of another table at or before
+  its time, such as the quote in force at each trade. `NA` matches nothing.
+
+* `ray_window_join()` adds aggregates of the rows of another table in a window
+  around each row's time. Both ends of the window are included, to the nanosecond.
+
 * The dates and times of the zutempo package go in and come back to the
   nanosecond. `times = "zutempo"` in `ray_eval()`, `as.data.frame()` and
   `as_tibble()` reads any result's times as them.

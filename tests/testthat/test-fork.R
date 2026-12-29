@@ -1,7 +1,7 @@
 test_that("a forked child is refused, and the parent goes on", {
   skip_on_os("windows") # it has no fork()
   h <- eval_handle("(til 5)")
-  rt <- ray_table(data.frame(x = c("a", "b")))
+  rt <- ray_table(data.frame(x = c("a", "b"), i = 1:2))
   q <- ray_filter(rt, x == "b")
   entries <- list(
     eval = function() ray_eval("(+ 1 2)"),
@@ -14,6 +14,10 @@ test_that("a forked child is refused, and the parent goes on", {
     arrange = function() ray_arrange(rt, x),
     group = function() ray_group(rt, "x"),
     join = function() ray_join(rt, rt, "x"),
+    asof_join = function() ray_asof_join(rt, rt, NULL, "i"),
+    window_join = function() {
+      ray_window_join(rt, rt, NULL, "i", c(0, 0), n = n())
+    },
     pivot = function() ray_pivot(rt, "x", "x", "x", "n"),
     explain = function() ray_explain(rt),
     collect = function() ray_collect(q),
@@ -55,8 +59,8 @@ test_that("a forked child is refused, and the parent goes on", {
 
   # The parent's engine, threads and values are as they were.
   expect_identical(format(h), "[0 1 2 3 4]")
-  expect_identical(as.data.frame(rt), data.frame(x = c("a", "b")))
-  expect_identical(ray_collect(q), data.frame(x = "b"))
+  expect_identical(as.data.frame(rt), data.frame(x = c("a", "b"), i = 1:2))
+  expect_identical(ray_collect(q), data.frame(x = "b", i = 2L))
   expect_identical(ray_eval(slow_query(1)), int64(slow_answer))
 })
 

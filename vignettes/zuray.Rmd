@@ -18,8 +18,8 @@ knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
 
 zuray runs the Rayforce columnar engine inside R. It is for time-stamped
 tables: matching each trade to the latest quote, and querying tables on disk
-without loading them. This page shows the interface on a few trades. The as-of
-join and the store are not built yet: code without output shows what is planned.
+without loading them. This page shows the interface on a few trades. The store is
+not built yet: code without output shows what is planned.
 
 ```{r setup}
 library(zuray)
@@ -132,8 +132,21 @@ ray_filter(rt, startsWith(Symbol, "A")) |>
 An as-of join gives each trade the most recent quote for its symbol. It is a
 verb of its own because trade and quote times rarely match exactly.
 
-```{r, eval = FALSE}
+```{r}
 ray_asof_join(rt, ray_table(quotes), on = "Symbol", by_time = "Time") |>
+  ray_collect()
+```
+
+A window join aggregates all quotes near each trade. The window has two ends,
+relative to the time of the trade, and both are included.
+
+```{r}
+before <- as.difftime(c(-5, 0), units = "secs")
+
+ray_window_join(
+  rt, ray_table(quotes), "Symbol", "Time", before,
+  quotes = n(), best = max(Bid)
+) |>
   ray_collect()
 ```
 
