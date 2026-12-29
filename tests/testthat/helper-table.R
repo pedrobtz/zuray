@@ -121,3 +121,22 @@ expect_refused_rows <- function(good, bad, ...) {
     expect_identical(refused(x, ...)$row, row)
   }
 }
+
+# Keys and times with many ties, and NA in both.
+some_quotes <- function(n, times, ids = c("AAA", "BBB", "h\u00e9", NA)) {
+  some <- function(x) x[sample(length(x), n, replace = TRUE)]
+  data.frame(sym = some(ids), venue = some(c(1:2, NA)), at = some(times))
+}
+
+# What an as-of join gives NA for, of each type.
+quote_values <- function(n) {
+  some <- function(x) x[sample(length(x), n, replace = TRUE)]
+  data.frame(
+    bid = some(c(0.5, 1, NA)),
+    firm = some(c(TRUE, FALSE)),
+    word = some(c("x", "longer than twelve bytes", NA)),
+    day = some(as.Date("2026-01-05") + 0:3)
+  )
+}
+
+secs <- function(...) as.difftime(c(...), units = "secs")

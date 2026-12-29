@@ -63,7 +63,8 @@ ray_join <- function(x, y, on, how = c("inner", "left")) {
 #     no other name is in both.
 #   * columns, ids: those of a query on the joined table, for new_query().
 # `gaps` is whether a row of `x` can be without a match, so that `y` needs nulls.
-join_sides <- function(x, y, on, gaps, call) {
+# `type_of` gives the type to match two keys by, or refuses them.
+join_sides <- function(x, y, on, gaps, call, type_of = common_type) {
   x_keys <- columns_named(on, x$columns, "on", call, " in `x`")
   columns_named(on, y$columns, "on", call, " in `y`")
   names <- column_names(x_keys)
@@ -102,7 +103,7 @@ join_sides <- function(x, y, on, gaps, call) {
   keys <- column_ids(x_keys)
   for (i in seq_along(keys)) {
     y_key <- y$columns[[match(names[i], column_names(y$columns))]]
-    pair <- match_types(x_keys[[i]], y_key, call)
+    pair <- as_type(x_keys[[i]], y_key, type_of(x_keys[[i]], y_key, call))
     if (!is.null(pair)) {
       # Columns of one type to match by, beside the key of `x`. They come first: of
       # a column made before it in a `select`, the engine's `as` gives a list where
@@ -152,8 +153,9 @@ with_values <- function(from, columns, values) {
   list("select", rayfall_dict(c(list(from = from), values)))
 }
 
-# The keys `x` and `y`, two columns, as trees of one type. NULL when they are.
-match_types <- function(x, y, call) {
+# The type to match the keys `x` and `y` by, two columns. `args` are the names of
+# the verb's arguments, for messages.
+common_type <- function(x, y, call, args = c(on = "on", x = "x", y = "y")) {
   given <- list(column_kind(x), column_kind(y))
   known <- !vapply(given, is.null, NA)
   numeric <- all(known) && all(unlist(given) %in% numbers)
@@ -165,29 +167,48 @@ match_types <- function(x, y, call) {
         kinds[[kind]]
       }
     }
-    message <- "`on`: `%s` is %s in `x` and %s in `y`, which do not match"
-    text <- sprintf(message, x$name, type(x, given[[1]]), type(y, given[[2]]))
+    message <- "`%s`: `%s` is %s in `%s` and %s in `%s`, which do not match"
+    text <- sprintf(
+      message,
+      args[["on"]],
+      x$name,
+      type(x, given[[1]]),
+      args[["x"]],
+      type(y, given[[2]]),
+      args[["y"]]
+    )
     zuray_abort(text, "argument", call)
   }
   types <- c(x$type, y$type)
   if (types[1] == types[2]) {
-    return(NULL)
+    return(types[1])
   }
   if (all(c("I64", "F64") %in% types)) {
     message <- paste(
-      "`on`: `%s` is an int64 in one table and a double in the other;",
+      "`%s`: `%s` is an int64 in one table and a double in the other;",
       "`ray_select()` makes a double of it with `%s / 1`"
     )
-    zuray_abort(sprintf(message, x$name, x$name), "argument", call)
+    zuray_abort(
+      sprintf(message, args[["on"]], x$name, x$name),
+      "argument",
+      call
+    )
   }
   # The wider of the two. Text that is not in symbols does not become one, for
   # those stay in the engine for good.
-  wider <- intersect(c("STR", "F64", "I64", "I32"), types)[1]
+  intersect(c("STR", "F64", "I64", "I32"), types)[1]
+}
+
+# Two columns as trees of one type. NULL when both have it.
+as_type <- function(x, y, type) {
+  if (x$type == type && y$type == type) {
+    return(NULL)
+  }
   lapply(list(x, y), function(column) {
-    if (column$type == wider) {
+    if (column$type == type) {
       column$id
     } else {
-      list("as", paste0("'", wider), column$id)
+      list("as", paste0("'", type), column$id)
     }
   })
 }
