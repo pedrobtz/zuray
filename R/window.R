@@ -357,7 +357,11 @@ window_node <- function(name, x, na_rm, scope) {
     # Of a duration the engine keeps one byte of eight.
     whole <- list(kind = "int64", nullable = x$nullable)
     whole$value <- list("as", "'I64", x$value)
-    node <- aggregate_node(name, whole, na_rm, scope)
+    node <- if (ends) {
+      window_end(name, whole, na_rm, add)
+    } else {
+      aggregate_node(name, whole, na_rm, scope)
+    }
     node$kind <- "duration"
     node$value <- list("as", "'TIMESPAN", node$value)
     return(like_column(node, x))
@@ -377,6 +381,11 @@ window_node <- function(name, x, na_rm, scope) {
   }
   if (name == "mean" && x$kind %in% c("int64", "duration", "datetime")) {
     return(wide_mean(x, na_rm, add))
+  }
+  if (name == "sum" && x$kind %in% c("int64", "duration")) {
+    value <- whole_sum(x, add, function(number) sum_in_parts(number, add))
+    node <- like_column(list(kind = x$kind, nullable = TRUE), x)
+    return(only_if(if (na_rm) "true" else none_missing(x, add), value, node))
   }
   aggregate_node(name, x, na_rm, scope)
 }
@@ -420,6 +429,16 @@ picked_text <- function(name, x, na_rm, scope) {
   place <- column(list("iasc", order))
   value <- of_y(text, of_y(order, of_text(place)))
   only_if(if (na_rm) "true" else none_missing(x, add), value, node)
+}
+
+# The sum of 64-bit integers, which wraps round when it is put together. In C a sum
+# of signed integers must not, and in a window the engine's is one. So this has the
+# upper and the lower 32 bits summed, which no table has rows enough to overflow.
+sum_in_parts <- function(number, add) {
+  size <- "4294967296"
+  upper <- add("sum", list("div", number, size))
+  lower <- add("sum", list("%", number, size))
+  list("+", list("*", upper, size), lower)
 }
 
 # The engine adds up integers and times in 64 bits, which wrap round.

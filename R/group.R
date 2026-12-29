@@ -358,13 +358,14 @@ as_count <- function(count) {
 }
 
 # The sum of 64-bit integers, or NA if they cannot hold it. The engine's wraps
-# round, and is then 2^64 or more from the same sum in doubles.
-whole_sum <- function(x, add) {
+# round, and is then 2^64 or more from the same sum in doubles. `summed` gives the
+# one that wraps round.
+whole_sum <- function(x, add, summed = function(number) add("sum", number)) {
   if (x$kind == "integer") {
     return(add("sum", x$value)) # no table has rows enough
   }
   number <- if (x$kind == "duration") list("as", "'I64", x$value) else x$value
-  total <- add("sum", number)
+  total <- summed(number)
   double <- add("sum", list("as", "'F64", number))
   near <- list("<", list("abs", list("-", total, double)), "9e18")
   value <- list("if", near, total, "0Nl")

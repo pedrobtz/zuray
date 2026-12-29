@@ -568,7 +568,9 @@ rules differ:
   - `min`, `max`, `first` and `last` of a `TIMESPAN` keep one byte of eight. They run
     on 64-bit integers.
   - `first` and `last` of a logical are not set where a window has no rows. They run
-    on integers.
+    on integers, and so does the flag that says whether the first value was one.
+  - `sum` of 64-bit integers is a signed sum in C, which must not overflow. In
+    `ray_group()` it wraps round. So the upper and the lower 32 bits are summed apart.
   - The mean of 64-bit integers and times adds in 64 bits and wraps round. It runs on
     doubles, and for a date-time on days and the rest of the day apart.
   - Text is refused. Its `first` and `last` are found by row number, and its `min` and
