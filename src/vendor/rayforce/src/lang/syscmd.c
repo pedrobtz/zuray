@@ -525,10 +525,10 @@ ray_t* ray_syscmd_dispatch(const char* str, size_t len,
 
     const ray_syscmd_t* e = ray_syscmd_lookup(str + name_start, name_len);
     if (!e) {
-#ifdef RAY_FUZZING
-        /* No shell escape under fuzzing. */
-        return ray_error("restricted", "shell disabled under fuzzing");
-#endif
+#if defined(RAY_FUZZING) || defined(RAY_NO_SHELL)
+        /* No shell escape under fuzzing, nor in a host that refuses it. */
+        return ray_error("restricted", "shell commands are disabled in this build");
+#else
         if (!allow_shell)
             return ray_error("domain", "unknown command");
         /* Shell fallback — pass the entire original string verbatim
@@ -555,6 +555,7 @@ ray_t* ray_syscmd_dispatch(const char* str, size_t len,
         /* the shell's exit code, as .sys.exec gives it, not the wait
          * status system() returns ("exit 3" was 768, #1740) */
         return ray_i64(ray_shell_exit_code(rc));
+#endif
     }
 
     if (!e->fn) return ray_error("nyi", "command has no handler");

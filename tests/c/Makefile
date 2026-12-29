@@ -8,6 +8,9 @@
 # Each flavour has its own objects, under tests/c/build/.
 include Makevars
 
+# Upstream's tests run shell commands, which the package's engine refuses.
+PKG_CPPFLAGS += -DZURAY_SHELL
+
 FLAVOUR ?= plain
 HERE := ../tests/c
 BUILD := $(HERE)/build/$(FLAVOUR)
