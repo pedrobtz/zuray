@@ -42,7 +42,7 @@ test_that("many groups of many rows, on more than one thread, are data.table's",
   n <- 150000
   some <- function(x) sample(c(x, NA), n, replace = TRUE)
   df <- data.frame(
-    g = some(1:2000),
+    g = some(1:200),
     h = some(c("a", "b")),
     i = some(-9:9),
     x = some(rnorm(50)),

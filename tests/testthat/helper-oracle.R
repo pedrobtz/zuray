@@ -177,6 +177,28 @@ edge_values <- function() {
   values
 }
 
+# Names that mean something to Rayfall, to R or to zuray's own queries.
+odd_names <- function() {
+  c(
+    c("by", "where", "sum", "Sepal.Length", "from", "select", "asc", "desc"),
+    c("c1", "c2", "t", "v", "v1", "v_1", "k1", "x", "y", "if", "TRUE", "NA"),
+    c(
+      "a b",
+      " ",
+      "h\u00e9",
+      "'sym",
+      "\"",
+      "\\",
+      "(",
+      "nil?",
+      ";",
+      "a\nb",
+      "1i"
+    ),
+    c("names", "I32", "count", "`", "set", "fn", "}")
+  )
+}
+
 # Every pair of the values of `x` and `y`, as columns.
 all_pairs <- function(x, y) {
   at <- expand.grid(x = seq_along(x), y = seq_along(y))
