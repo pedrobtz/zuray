@@ -50,7 +50,7 @@
 </div>
 <div class="section level2">
 <h2 id="current-state">Current state<a class="anchor" aria-label="anchor" href="#current-state"></a></h2>
-<p>Stage 0 (package identity) of <a href=".agents/roadmap.html">.agents/roadmap.md</a> is done: real <code>DESCRIPTION</code> metadata, <code>.agents/assurance.md</code>, the CI callers and the shuffled test runner. There is no functionality yet, and Rayforce is not vendored; Stage 1 does that. The spike (design §9) answered go.</p>
+<p>Stages 0 and 1 of <a href=".agents/roadmap.html">.agents/roadmap.md</a> are done: Rayforce is vendored and compiles on every platform. No R function is exported yet. <code>zuray_smoke</code>, an internal entry point, starts the engine, runs one text and stops it; Stage 2 replaces it.</p>
 </div>
 <div class="section level2">
 <h2 id="versions-and-dependents">Versions and dependents<a class="anchor" aria-label="anchor" href="#versions-and-dependents"></a></h2>
@@ -58,18 +58,37 @@
 </div>
 <div class="section level2">
 <h2 id="commands">Commands<a class="anchor" aria-label="anchor" href="#commands"></a></h2>
-<p>The shared commands, and the suite as the coverage job runs it (shuffled, against the installed package; <code>ZURAY_TEST_SEED</code> replays an order):</p>
-<div class="sourceCode" id="cb1"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" tabindex="-1"></a><span class="ex">R</span> CMD INSTALL . <span class="kw">&amp;&amp;</span> <span class="ex">Rscript</span> tools/ci-run-tests.R</span></code></pre></div>
+<p>The shared commands, and the suite as the coverage job runs it (shuffled, against the installed package; <code>ZURAY_TEST_SEED</code> replays an order). The engine is 122 C files, so set <code>MAKEFLAGS=-j6</code>.</p>
+<div class="sourceCode" id="cb1"><pre class="sourceCode sh"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" tabindex="-1"></a><span class="ex">R</span> CMD INSTALL . <span class="kw">&amp;&amp;</span> <span class="ex">Rscript</span> tools/ci-run-tests.R</span>
+<span id="cb1-2"><a href="#cb1-2" tabindex="-1"></a><span class="ex">tools/vendor.sh</span> <span class="pp">[</span><span class="ss">version</span><span class="pp">]</span>       <span class="co"># rebuild src/vendor, after changing a patch too</span></span>
+<span id="cb1-3"><a href="#cb1-3" tabindex="-1"></a><span class="ex">tools/verify-vendor</span> <span class="pp">[--</span><span class="ss">canary</span><span class="pp">]</span>  <span class="co"># upstream plus exactly tools/patches/</span></span>
+<span id="cb1-4"><a href="#cb1-4" tabindex="-1"></a><span class="fu">make</span> <span class="at">-C</span> src <span class="at">-f</span> ../tests/c/Makefile check                   <span class="co"># C tests, no R</span></span>
+<span id="cb1-5"><a href="#cb1-5" tabindex="-1"></a><span class="fu">make</span> <span class="at">-C</span> src <span class="at">-f</span> ../tests/c/Makefile FLAVOUR=sanitize check  <span class="co"># ASan and UBSan</span></span>
+<span id="cb1-6"><a href="#cb1-6" tabindex="-1"></a><span class="ex">tools/ci/platform.sh</span> macos      <span class="co"># the C tests and the symbol check</span></span></code></pre></div>
+<p><strong>Never run upstream’s <code>.rfl</code> tests on your own machine.</strong> They start servers, and run <code>kill</code> and <code>rm</code>. <code>tests/c/rfl-suite.sh</code> refuses outside CI.</p>
 </div>
 <div class="section level2">
 <h2 id="architecture">Architecture<a class="anchor" aria-label="anchor" href="#architecture"></a></h2>
-<p>To be written as stages land; see <a href=".agents/design.html">.agents/design.md</a> §4. The scaffold set up a C layer (<code>src/zuray.c</code>, registered through <code>useDynLib(zuray, .registration = TRUE)</code>), with no entry points yet.</p>
+<p><a href=".agents/design.html">.agents/design.md</a> §4 has the reasons.</p>
+<ul><li>
+<code>src/vendor/rayforce/</code>: the engine. Never edit it; change a patch.</li>
+<li>
+<code>src/zuray_host.h</code>: put in front of every C file with <code>-include</code>. It sends the engine’s <code>stdout</code> and <code>stderr</code> to a queue, replaces <code>abort()</code>, and holds the version and platform macros.</li>
+<li>
+<code>src/zuray_host.c</code>: the queue (<code>zuray_text_take()</code>) and the fatal flag (<code>zuray_fatal_message()</code>). No R, so that <code>tests/c</code> can build it.</li>
+<li>
+<code>src/zuray_net.c</code>: answers for the networking and REPL functions that are not vendored.</li>
+<li>
+<code>src/zuray.c</code>: the only file that sees both R and the engine.</li>
+</ul><p>After every call into the engine, print the queue and check the fatal flag, in that order, with no engine call left on the stack.</p>
 </div>
 <div class="section level2">
 <h2 id="invariants-that-are-easy-to-break">Invariants that are easy to break<a class="anchor" aria-label="anchor" href="#invariants-that-are-easy-to-break"></a></h2>
-<p>Fixed by the design, before any code exists. Add others when a stage establishes them.</p>
+<p>Fixed by the design. Add others when a stage establishes them.</p>
 <ul><li>
-<strong>Only the main thread calls R.</strong> The engine’s workers are plain threads, and calling R from one corrupts the session. <code>Rf_error()</code> never replaces an <code>abort()</code>: some sites run on a worker or hold a lock (§4.4).</li>
+<strong>Only the main thread calls R.</strong> The engine’s workers are plain threads, and calling R from one corrupts the session. <code>Rf_error()</code> never replaces an <code>abort()</code>: some sites run on a worker or hold a lock. <code>Rprintf()</code> can jump too, so all of the engine’s text is queued (§4.4).</li>
+<li>
+<strong><code>RAY_FATAL()</code> returns</strong>, so the code after each use must be safe to run (<code>tools/patches/0003-fatal-hook.patch</code>, <code>tests/c/test_host.c</code>).</li>
 <li>
 <strong>An interrupted query never returns a value</strong>, even when the engine hands back a table: a cancelled window join returned wrong rows (§4.5).</li>
 <li>
@@ -87,14 +106,28 @@
 </ul></div>
 <div class="section level2">
 <h2 id="testing">Testing<a class="anchor" aria-label="anchor" href="#testing"></a></h2>
-<p>No behaviour tests yet: no conformance suite, helpers or measured runtime. The planned oracles are <code>data.table</code>, base R, upstream’s Rayfall tests and an unpatched upstream build (§8).</p>
-</div>
+<ul><li>
+<code>tests/testthat/</code>: the engine through R. Seconds.</li>
+<li>
+<code>tests/c/test_host.c</code>: the host side, and every place a patch changed. One process per case, because the fatal flag cannot be cleared. <code>domain_shim.c</code> and <code>eval_shim.c</code> include an engine file and make chosen calls in it fail.</li>
+<li>
+<code>tests/c/rfl.c</code>: runs one of upstream’s 1,417 <code>.rfl</code> files. CI runs them all on this build and on upstream’s own; <code>tests/c/rfl-known.txt</code> lists, with reasons, the files that pass only there and the line where each stops, and must stay exact.</li>
+<li>Planned oracles: <code>data.table</code> and base R (§8).</li>
+</ul></div>
 <div class="section level2">
 <h2 id="continuous-integration">Continuous integration<a class="anchor" aria-label="anchor" href="#continuous-integration"></a></h2>
 <ul><li>
-<code>R-CMD-check.yaml</code> calls the shared r-actions workflow. Its <code>runners</code> add Windows R-devel, which the full profile runs.</li>
+<code>R-CMD-check.yaml</code> calls the shared r-actions workflow. Its <code>runners</code> add Windows R-devel, which the full profile runs. <code>tools/ci-binaries.R</code> gets binaries of the dependencies on R-devel, here and for the sanitizers.</li>
 <li>
 <code>coverage.yaml</code> calls the shared one, pinned to a commit, with <code>native: true</code> and <code>tools/ci-run-tests.R</code> as <code>native-run</code>.</li>
+<li>
+<code>native-checks.yaml</code> calls the shared sanitizers, valgrind, lto, rchk, analyzers and cran-special, and <code>gctorture.yaml</code> the shared gctorture (step 100 daily). The analyzers skip the engine, which they do not finish.</li>
+<li>
+<code>platforms.yaml</code> calls the shared one, which runs <code>tools/ci/platform.sh</code> on each system: the C tests and the symbol check, and under the full profile sanitizers, valgrind and, on macOS and Windows, upstream’s tests.</li>
+<li>
+<code>vendor.yaml</code> and <code>vendor-upstream.yaml</code> call the shared ones.</li>
+<li>
+<code>upstream-suite.yaml</code> is the package’s own: upstream’s tests on the patched and the unpatched build, on Linux, under the full profile only.</li>
 <li>
 <code>assurance.yaml</code> calls the shared one with <code>ungated-jobs: fail</code>; it checks <code>.agents/assurance.md</code>.</li>
 <li>
@@ -104,8 +137,25 @@
 </ul></div>
 <div class="section level2">
 <h2 id="vendored-native-code">Vendored native code<a class="anchor" aria-label="anchor" href="#vendored-native-code"></a></h2>
-<p>Planned, not vendored yet: Rayforce v3.6.0 (commit <code>518d7d1</code>), MIT, Anton Kundenko, with no third-party code. Local patches: fill in when it is vendored; §4.2 and §4.4 list what needs one.</p>
-<p>The tree goes in <code>src/vendor/rayforce/</code>, and <code>src/vendor/PROVENANCE</code> records the tag, commit and patches (§4.1).</p>
+<p>Rayforce v3.6.0 (commit <code>518d7d1</code>), MIT, Anton Kundenko, with no third-party code, in <code>src/vendor/rayforce/</code>. <code>src/vendor/PROVENANCE</code> records it, and <code>tools/rayforce-exclude.txt</code> lists the files left out (§4.1). The patches, each with its reason at the top, are in <code>tools/patches/</code>:</p>
+<table class="table"><thead><tr><th>Patch</th>
+<th>What</th>
+</tr></thead><tbody><tr><td>0001</td>
+<td>compile on Windows</td>
+</tr><tr><td>0002</td>
+<td>rename a function that glibc also declares</td>
+</tr><tr><td>0003</td>
+<td>
+<code>RAY_FATAL()</code> in place of <code>abort()</code>
+</td>
+</tr><tr><td>0004</td>
+<td>leak an array that cannot be retired, instead of aborting</td>
+</tr><tr><td>0005</td>
+<td>
+<code>RAY_NO_EXIT</code>: <code>exit</code> and <code>quit</code> are errors</td>
+</tr><tr><td>0006</td>
+<td>mark GNU extensions, which <code>-pedantic</code> warns about</td>
+</tr></tbody></table><p>Never open an issue or pull request on Rayforce’s repository without the maintainer’s word.</p>
 </div>
 </div>
 
