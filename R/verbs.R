@@ -106,9 +106,13 @@ ray_select <- function(.rt, ...) {
   if (is_projected(q)) {
     q <- nested(q)
   }
-  scope <- new_scope(q$columns, env, call)
+  with_columns(q, exprs, new_scope(q$columns, env, call))
+}
+
+# `q` with the columns that a verb's expressions give, after those in `before`.
+with_columns <- function(q, exprs, scope, before = list()) {
   given <- names(exprs)
-  columns <- list()
+  columns <- before
   for (i in seq_along(exprs)) {
     node <- as_node(translate(exprs[[i]], scope), scope)
     name <- if (!is.null(given) && nzchar(given[i])) {
@@ -122,24 +126,24 @@ ray_select <- function(.rt, ...) {
     }
     column <- output(node)
     column$name <- name
-    # A column that is passed on keeps its name in the query.
+    # A column that is passed on keeps its name in the query. Each has its own, for
+    # in a `select` the engine reads a name as the column just made, if there is one.
     if (is.null(column$id) || column$id %in% column_ids(columns)) {
       q$ids <- q$ids + 1L
       column$id <- sprintf("c%d", q$ids)
     }
-    columns[[i]] <- column
+    columns <- c(columns, list(column))
   }
-  names <- check_names(column_names(columns), "", call)
-  q$columns <- Map(
-    function(column, name) {
-      column$name <- name
-      column
-    },
-    columns,
-    names,
-    USE.NAMES = FALSE
-  )
+  names <- check_names(column_names(columns), "", scope$call)
+  q$columns <- renamed(columns, names)
   q
+}
+
+renamed <- function(columns, names) {
+  for (i in seq_along(columns)) {
+    columns[[i]]$name <- names[i]
+  }
+  columns
 }
 
 # The expressions in `...`.
@@ -151,6 +155,18 @@ captured <- function(dots, call) {
   exprs
 }
 
+kind_types <- c(
+  logical = "B8",
+  integer = "I32",
+  double = "F64",
+  int64 = "I64",
+  text = "SYM",
+  date = "DATE",
+  datetime = "TIMESTAMP",
+  time = "TIME",
+  duration = "TIMESPAN"
+)
+
 # A node as a column of a query's result.
 output <- function(node) {
   if (!is.null(node$column)) {
@@ -160,17 +176,7 @@ output <- function(node) {
   }
   value <- node$value
   template <- row_free(node$template)
-  type <- c(
-    logical = "B8",
-    integer = "I32",
-    double = "F64",
-    int64 = "I64",
-    text = "SYM",
-    date = "DATE",
-    datetime = "TIMESTAMP",
-    time = "TIME",
-    duration = "TIMESPAN"
-  )[[node$kind]]
+  type <- kind_types[[node$kind]]
   if (node$kind == "logical") {
     value <- node$yes
     if (node$nullable) {
@@ -179,8 +185,10 @@ output <- function(node) {
       type <- "I32"
       template <- list(attributes = NULL, storage = "logical")
     }
-  } else if (node$kind == "text") {
-    # Only text from R comes here, and as the engine writes it that is a string.
+  } else if (isTRUE(node$string)) {
+    type <- "STR"
+  } else if (identical(node$string, NA)) {
+    # Text from R, which as the engine writes it is a string.
     value <- list("as", "'SYM", value)
   }
   if (isTRUE(node$fixed)) {
@@ -206,19 +214,7 @@ ray_arrange <- function(.rt, ...) {
     zuray_abort(sprintf(message, given), "argument", call)
   }
   scope <- new_scope(q$columns, env, call)
-  helpers <- list()
-  sorts <- list()
-  # `value` may be a column's name or need a helper column, for the engine sorts
-  # by columns alone.
-  sort_by <- function(value, order) {
-    if (!is.character(value)) {
-      name <- sprintf("k%d", length(helpers) + 1L)
-      helpers[[name]] <<- value
-      value <- name
-    }
-    sorts <<- c(sorts, structure(list(value), names = order))
-  }
-  for (expr in exprs) {
+  keys <- lapply(exprs, function(expr) {
     order <- "asc"
     if (
       is.call(expr) && identical(expr[[1]], quote(desc)) && length(expr) == 2
@@ -231,23 +227,42 @@ ray_arrange <- function(.rt, ...) {
       message <- "`%s` is the same for all rows; sort by a column"
       refuse_expr(sprintf(message, shown(expr)), scope)
     }
-    key <- sort_key(node)
+    c(sort_key(node), order = order)
+  })
+  sorted(q, keys)
+}
+
+# `q` sorted by `keys`, each a sort_key() with its `order`.
+sorted <- function(q, keys) {
+  helpers <- list()
+  sorts <- list()
+  # `value` may be a column's name or need a helper column, for the engine sorts
+  # by columns alone.
+  sort_by <- function(value, order) {
+    if (!is.character(value)) {
+      name <- sprintf("k%d", length(helpers) + 1L)
+      helpers[[name]] <<- value
+      value <- name
+    }
+    sorts <<- c(sorts, structure(list(value), names = order))
+  }
+  for (key in keys) {
     # To the engine null is below every value: first, unless from high to low.
-    if (key$nullable && order == "asc") {
+    if (key$nullable && key$order == "asc") {
       sort_by(list("nil?", key$value), "asc")
     }
-    sort_by(key$value, order)
+    sort_by(key$value, key$order)
   }
   ids <- column_ids(q$columns)
   clauses <- list(from = q$from)
   if (length(helpers)) {
     clauses <- c(clauses, structure(as.list(ids), names = ids), helpers)
   }
-  sorted <- list("select", rayfall_dict(c(clauses, sorts)))
+  tree <- list("select", rayfall_dict(c(clauses, sorts)))
   if (length(helpers)) {
-    sorted <- list("xcols", sorted, name_vector(ids))
+    tree <- list("xcols", tree, name_vector(ids))
   }
-  q$from <- sorted
+  q$from <- tree
   q
 }
 
@@ -258,11 +273,7 @@ sort_key <- function(node) {
     return(list(value = value, nullable = node$nullable))
   }
   if (!is.null(node$levels)) {
-    levels <- rayfall_value(node$levels, vector = TRUE)
-    if (isTRUE(node$string)) {
-      levels <- list("as", "'STR", levels)
-    }
-    return(list(value = list("find", levels, node$value), nullable = TRUE))
+    return(list(value = level_number(node), nullable = TRUE))
   }
   value <- node$value
   if (node$kind == "double") {
@@ -271,3 +282,11 @@ sort_key <- function(node) {
   }
   list(value = value, nullable = node$nullable)
 }
+
+# The levels of a factor in the engine, and the place in them of each value.
+level_vector <- function(node) {
+  levels <- rayfall_value(node$levels, vector = TRUE)
+  if (isTRUE(node$string)) list("as", "'STR", levels) else levels
+}
+
+level_number <- function(node) list("find", level_vector(node), node$value)

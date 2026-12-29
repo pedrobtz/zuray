@@ -1,0 +1,413 @@
+test_that("each aggregate is data.table's, over types, NA and sizes of groups", {
+  skip_if_not_installed("data.table")
+  skip_if_not_installed("bit64")
+  big <- .Machine$integer.max
+  start <- as.POSIXct("2026-01-05 09:30:00.123456", tz = "Europe/Lisbon")
+  values <- list(
+    i = c(3L, -1L, big, big, 0L, 7L),
+    ends = c(-big, 0L, big), # the mean of these is all rounding
+    x = c(0.1, 1 / 3, NaN, -0, 1e10, -2.5, 5e-324),
+    l = c(TRUE, FALSE, FALSE, TRUE),
+    s = c("b", "B", "h\u00e9", "longer than twelve bytes", "a"),
+    t = c("b", "longer than twelve bytes", "B", "longer than twelve bytez"),
+    f = factor(c("lo", "hi", "lo"), levels = c("lo", "mid", "hi")),
+    day = as.Date("2026-01-05") + c(3, 0, 1),
+    at = start + c(60.5, 0, 1e-6, 7),
+    mins = as.difftime(c(1.5, -90, 60, 0), units = "mins")
+  )
+  kinds <- c(
+    c(i = "number", x = "number", l = "number", s = "text", t = "text"),
+    c(ends = "whole", f = "label", day = "day", at = "moment", mins = "span")
+  )
+  if (requireNamespace("hms", quietly = TRUE)) {
+    values$tod <- hms::hms(c(3600.5, 0, 60))
+    kinds[["tod"]] <- "time"
+  }
+  if (requireNamespace("zuint", quietly = TRUE)) {
+    values$b <- zuint::int64(c("9007199254740993", "-5", "9007199254740992"))
+    kinds[["b"]] <- "number"
+  }
+  df <- in_groups(values)
+  expect_groups_like_dt(df, "key", kinds, strings = "t")
+  expect_groups_like_dt(df, c("twos", "key"), kinds, strings = c("key", "t"))
+  expect_groups_like_dt(df, NULL, kinds, strings = "t")
+  expect_groups_like_dt(df[0, ], "key", kinds, strings = "t")
+  expect_groups_like_dt(df[0, ], NULL, kinds, strings = "t")
+})
+
+test_that("many groups of many rows, on more than one thread, are data.table's", {
+  skip_if_not_installed("data.table")
+  skip_if_not_installed("bit64")
+  withr::local_seed(5)
+  n <- 150000
+  some <- function(x) sample(c(x, NA), n, replace = TRUE)
+  df <- data.frame(
+    g = some(1:2000),
+    h = some(c("a", "b")),
+    i = some(-9:9),
+    x = some(rnorm(50)),
+    s = some(c("p", "q", "longer than twelve bytes"))
+  )
+  kinds <- c(i = "number", x = "number", s = "text")
+  expect_groups_like_dt(df, "g", kinds)
+  expect_groups_like_dt(df, c("h", "g"), kinds, strings = "s")
+})
+
+test_that("an integer sum is 64-bit, and one too large for that is NA", {
+  skip_if_not_installed("zuint")
+  sum_of <- function(...) {
+    rt <- ray_table(one_column(zuint::int64(c(...))))
+    q <- ray_group(rt, NULL, a = sum(x), b = sum(x, na.rm = TRUE))
+    vapply(ray_collect(q), as.character, "")
+  }
+  most <- "9223372036854775807"
+  half <- "4611686018427387904"
+  expect_identical(sum_of(most, "0"), c(a = most, b = most))
+  expect_identical(sum_of("9223372036854775806", "1"), c(a = most, b = most))
+  expect_identical(sum_of(most, "1"), c(a = NA_character_, b = NA))
+  expect_identical(sum_of(half, half), c(a = NA_character_, b = NA))
+  low <- paste0("-", most)
+  expect_identical(sum_of(low, "0"), c(a = low, b = low))
+  # -2^63 is NA in the engine and in zuint.
+  expect_identical(sum_of(low, "-1"), c(a = NA_character_, b = NA))
+  expect_identical(sum_of(low, "-2"), c(a = NA_character_, b = NA))
+  # More than once around.
+  around <- rep(half, 4)
+  expect_identical(sum_of(around), c(a = NA_character_, b = NA))
+  expect_identical(sum_of(around, around), c(a = NA_character_, b = NA))
+  # Too large on the way, but not at the end.
+  expect_identical(sum_of(most, most, low, low), c(a = "0", b = "0"))
+  expect_identical(sum_of(half, NA), c(a = NA, b = half))
+  # As doubles these add up to 1000 less.
+  odd <- rep("9007199254740993", 1000)
+  total <- "9007199254740993000"
+  expect_identical(sum_of(odd), c(a = total, b = total))
+
+  days <- as.difftime(c(60000, 60000), units = "days")
+  q <- ray_group(ray_table(one_column(days)), NULL, s = sum(x), m = mean(x))
+  got <- ray_collect(q)
+  expect_identical(got$s, as.difftime(NA_real_, units = "days"))
+  expect_equal(got$m, as.difftime(60000, units = "days"), tolerance = 1e-9)
+})
+
+test_that("a number of rows is an integer, or NA if that is too small", {
+  # No table can be made with so many rows.
+  counts <- "[0 2147483646 2147483647 2147483648 4294967297]"
+  got <- ray_eval(
+    rayfall_text(as_count("counts"))$text,
+    counts = ray_eval(counts)
+  )
+  expect_identical(got, c(0L, 2147483646L, 2147483647L, NA, NA))
+})
+
+test_that("an expression can combine aggregates, keys and values from R", {
+  df <- in_groups(list(
+    i = c(3L, -1L, 0L, 7L),
+    x = c(0.1, 1 / 3, 1e10, -2.5, 4),
+    l = c(TRUE, FALSE, NA)
+  ))
+  limit <- 2
+  third <- 1 / 3
+  exprs <- expression(
+    max(x) - min(x),
+    sum(x * i) / sum(i),
+    sum(x > limit) / n(),
+    mean(is.na(x)),
+    sum(is.na(l)),
+    sum(l & x > 0, na.rm = TRUE),
+    mean(!l, na.rm = TRUE),
+    max(i, na.rm = TRUE) > limit & !is.na(first(x)),
+    last(x) %in% c(4, NA),
+    is.na(sd(x)),
+    -max(i) %% 3L,
+    min(x + third, na.rm = TRUE),
+    first(x == third),
+    last(l & NA),
+    sum(x == NA),
+    sum(x == NA, na.rm = TRUE),
+    mean(x %in% NULL),
+    sum(!x %in% NULL),
+    sum((!x %in% NULL) + 1L),
+    key == "some" | n() == 1L,
+    key != "one",
+    first(twos) * n(),
+    first(key) == key
+  )
+  names(exprs) <- sprintf("e%d", seq_along(exprs))
+  env <- environment()
+  oracle <- c(
+    oracle_operators,
+    list(
+      first = function(x) x[1],
+      last = function(x) x[length(x)]
+    )
+  )
+  for (by in list("key", c("key", "twos"))) {
+    q <- do.call(ray_group, c(list(engine_table(df), by), as.list(exprs)))
+    got <- ray_collect(do.call(ray_arrange, c(list(q), lapply(by, as.name))))
+    groups <- unique(df[by])
+    groups <- groups[
+      do.call(order, c(unname(groups), method = "radix")),
+      ,
+      drop = FALSE
+    ]
+    want <- lapply(seq_len(nrow(groups)), function(at) {
+      same <- Map(function(x, y) x %in% y, df[by], groups[at, , drop = FALSE])
+      rows <- df[Reduce(`&`, same), ]
+      steps <- list2env(oracle, parent = env)
+      steps$n <- function() nrow(rows)
+      for (name in by) {
+        rows[[name]] <- rows[[name]][1]
+      }
+      answers <- lapply(exprs, function(expr) {
+        suppressWarnings(eval(expr, rows, steps))[1]
+      })
+      as.data.frame(answers)
+    })
+    want <- do.call(rbind, want)
+    expect_identical(lapply(got[by], as.vector), lapply(groups, as.vector))
+    for (name in names(exprs)) {
+      label <- deparse(exprs[[name]])
+      x <- plain_values(want[[name]])
+      answer <- plain_values(got[[name]])
+      if (inherits(got[[name]], "integer64")) {
+        answer <- as.double(answer)
+      }
+      if (any(all.names(exprs[[name]]) %in% c("sum", "mean"))) {
+        expect_equal(answer, x, tolerance = 1e-9, label = label)
+      } else {
+        expect_identical(answer, x, label = label)
+      }
+    }
+    logical <- vapply(want, is.logical, NA)
+    expect_true(all(vapply(got[names(want)[logical]], is.logical, NA)))
+  }
+})
+
+test_that("a key, and the values that an aggregate picks, keep their R type", {
+  types <- column_types()
+  for (name in names(types)) {
+    df <- one_column(types[[name]])
+    df$row <- seq_len(nrow(df))
+    df$g <- as.integer(is.na(df$x))
+    rt <- ray_table(df)
+    factors <- is.factor(df$x)
+    collect <- function(q) as.data.frame(q, stringsAsFactors = factors)
+    whole <- collect(ray_arrange(rt, row))$x
+    # Tested in test-arrange.R.
+    sorted <- collect(ray_arrange(rt, x))$x
+
+    keys <- collect(ray_arrange(ray_group(rt, "x", row = min(row)), row))
+    seen <- !duplicated(as.character(df$x))
+    expect_identical(keys$x, whole[seen], label = paste("the key", name))
+    keys <- collect(ray_arrange(ray_group(rt, "x"), x))
+    seen <- !duplicated(as.character(sorted))
+    expect_identical(keys, one_column(sorted[seen]), label = name)
+
+    ends <- ray_group(rt, "g", a = first(x), b = last(x)) |> ray_arrange(g)
+    ends <- collect(ends)
+    rows <- split(df$row, df$g)
+    first <- vapply(rows, min, 1L)
+    expect_identical(ends$a, whole[first], label = paste("the first", name))
+    last <- vapply(rows, max, 1L)
+    expect_identical(ends$b, whole[last], label = paste("the last", name))
+
+    if (is.logical(df$x) || is.factor(df$x) && !is.ordered(df$x)) {
+      next # an integer, and refused
+    }
+    q <- ray_group(rt, "g", a = min(x), b = max(x)) |> ray_arrange(g)
+    known <- sum(!is.na(df$x))
+    n <- length(sorted)
+    has_na <- if (known < n) n
+    least <- sorted[c(1L, has_na)]
+    expect_identical(collect(q)$a, least, label = paste("the least", name))
+    most <- sorted[c(known, has_na)]
+    expect_identical(collect(q)$b, most, label = paste("the most", name))
+  }
+})
+
+test_that("a condition that is the same for all rows is counted for each", {
+  rt <- ray_table(data.frame(g = c(1L, 1L, 2L), x = 1:3))
+  counts <- function(rt, by) {
+    q <- ray_group(
+      rt,
+      by,
+      all = sum(!x %in% NULL),
+      twice = sum((!x %in% NULL) + 1L),
+      none = sum(x == NA, na.rm = TRUE),
+      unknown = sum(is.na(x == NA)),
+      first = first(!x %in% NULL),
+      share = mean(!x %in% NULL)
+    )
+    got <- ray_collect(q)
+    lapply(got, function(x) {
+      if (is.logical(x)) x else as.double(as.character(x))
+    })
+  }
+  got <- counts(rt, NULL)
+  want <- list(
+    all = 3,
+    twice = 6,
+    none = 0,
+    unknown = 3,
+    first = TRUE,
+    share = 1
+  )
+  expect_identical(got, want)
+  want <- list(
+    all = 0,
+    twice = 0,
+    none = 0,
+    unknown = 0,
+    first = NA,
+    share = NA_real_
+  )
+  expect_identical(counts(ray_filter(rt, x > 3L), NULL), want)
+  got <- counts(rt, "g")
+  expect_setequal(got$all, c(1, 2))
+  expect_identical(got$twice, 2 * got$all)
+  expect_identical(got$unknown, got$all)
+  expect_length(counts(ray_filter(rt, x > 3L), "g")$all, 0)
+})
+
+test_that("a group's name is a value, and NA is one", {
+  skip_if_not_installed("data.table")
+  df <- data.frame(
+    s = c("a", NA, "a", NA, "b"),
+    x = c(0, -0, NA, NaN, 0),
+    f = factor(c("b", NA, "b", NA, "a"), levels = c("b", "unused", "a")),
+    l = c(TRUE, NA, FALSE, NA, TRUE),
+    n = 1:5
+  )
+  rt <- engine_table(df)
+  sizes <- function(by) {
+    q <- ray_group(rt, by, rows = n(), first = min(n))
+    ray_collect(ray_arrange(q, first))
+  }
+  got <- sizes("s")
+  expect_identical(got$s, c("a", NA, "b"))
+  expect_identical(got$rows, c(2L, 2L, 1L))
+  # 0 and -0 are one group, and NaN is the engine's NA.
+  expect_identical(sizes("x")$rows, c(3L, 2L))
+  got <- sizes("f")
+  expect_identical(got$f, c("b", NA, "a"))
+  got <- sizes("l")
+  expect_identical(got$l, c(TRUE, NA, FALSE))
+  expect_identical(got$rows, c(2L, 2L, 1L))
+  by_level <- ray_group(rt, "f") |> ray_arrange(f) |> ray_collect()
+  expect_identical(by_level, data.frame(f = c("b", "a", NA)))
+  # The columns of `.by` in the order given, and a column can be aggregated too.
+  got <- ray_group(rt, c("l", "s"), s2 = first(s), n = sum(n)) |> ray_collect()
+  expect_named(got, c("l", "s", "s2", "n"))
+  expect_identical(got$s2, got$s)
+})
+
+test_that("a group's rows are those that the verbs before it left", {
+  df <- data.frame(g = c("a", "b", "a", "b", "c"), i = c(5L, 4L, 3L, 2L, 1L))
+  rt <- ray_table(df)
+  q <- ray_filter(rt, i < 5L) |>
+    ray_group("g", total = sum(i), first = first(i)) |>
+    ray_filter(total > 1L) |>
+    ray_select(g, first, twice = total * 2L) |>
+    ray_arrange(desc(g))
+  want <- data.frame(
+    g = c("b", "a"),
+    first = c(4L, 3L),
+    twice = int64(c(12, 6))
+  )
+  expect_identical(ray_collect(q), want)
+
+  # In the order of the rows, whichever that is.
+  sorted <- ray_arrange(rt, i)
+  q <- ray_group(sorted, "g", low = first(i), high = last(i)) |> ray_arrange(g)
+  want <- data.frame(
+    g = c("a", "b", "c"),
+    low = c(3L, 2L, 1L),
+    high = c(5L, 4L, 1L)
+  )
+  expect_identical(ray_collect(q), want)
+
+  # Groups of groups, and names that the queries use inside.
+  q <- ray_select(rt, a1 = g, c1 = i %% 2L, k1 = i) |>
+    ray_group(c("c1", "a1"), a2 = max(k1)) |>
+    ray_group("c1", a1 = n(), c2 = sum(a2)) |>
+    ray_arrange(c1)
+  want <- data.frame(c1 = 0:1, a1 = c(1L, 2L), c2 = int64(c(4, 6)))
+  expect_identical(ray_collect(q), want)
+})
+
+test_that("an aggregate that has no meaning is an error that says so", {
+  df <- data.frame(
+    i = 1:2,
+    s = c("a", "b"),
+    f = factor(c("a", "b")),
+    day = as.Date("2026-01-05"),
+    at = as.POSIXct("2026-01-05", tz = "UTC")
+  )
+  rt <- ray_table(df)
+  x <- 1:3
+  flag <- NA
+  expect_snapshot(error = TRUE, {
+    ray_group(rt, "s", a = sum(s))
+    ray_group(rt, "s", a = mean(day))
+    ray_group(rt, "s", a = sd(at))
+    ray_group(rt, "s", a = max(f))
+    ray_group(rt, "s", a = i)
+    ray_group(rt, "s", a = sum(i) + i)
+    ray_group(rt, "s", a = sum(max(i)))
+    ray_group(rt, "s", a = sum(x))
+    ray_group(rt, "s", a = sum(i, i))
+    ray_group(rt, "s", a = sum(i, na.rm = flag))
+    ray_group(rt, "s", a = sum(i, digits = 3))
+    ray_group(rt, "s", a = n(i))
+    ray_group(rt, "s", a = quantile(i))
+    ray_group(rt, "s", a = sum())
+    ray_group(rt, "s", a = sum(i, ))
+    ray_group(rt, "s", sum(i))
+    ray_group(rt, "s", s = n())
+    ray_group(rt, "z", n = n())
+    ray_group(rt, c("s", "s"), n = n())
+    ray_group(rt, c(a = "s"), n = n())
+    ray_group(rt, s, n = n())
+    ray_group(rt, character(), n = n())
+    ray_group(rt, NA_character_, n = n())
+    ray_group(rt, n = n())
+    ray_group(rt, NULL)
+    ray_group(df, "s")
+    ray_filter(rt, i > mean(i))
+  })
+  expect_error(ray_group(rt, "s", a = sum(s)), class = "zuray_argument_error")
+  expect_error(ray_group(rt, "s", a = i), class = "zuray_argument_error")
+  expect_error(ray_group(rt, "s", s = n()), class = "zuray_argument_error")
+  expect_error(ray_group(rt, "z", n = n()), class = "zuray_argument_error")
+  expect_error(ray_group(rt, NULL), class = "zuray_argument_error")
+})
+
+test_that("zutempo's times are aggregated to the nanosecond, where R can", {
+  skip_without_zutempo()
+  text <- c("2026-01-05T09:30:00.000000001Z", "2026-01-05T09:30:00.000000003Z")
+  df <- data.frame(g = c(1L, 1L, 2L))
+  df$at <- zutempo::instant(c(text[2], text[1], NA))
+  df$span <- zutempo::duration(c("PT1H0.000000001S", "PT0.000000001S", NA))
+  rt <- ray_table(df)
+  q <- ray_group(
+    rt,
+    "g",
+    least = min(at),
+    last = last(at),
+    total = sum(span),
+    known = sum(span, na.rm = TRUE)
+  )
+  got <- ray_collect(ray_arrange(q, g))
+  expect_identical(as.character(got$least), c(text[1], NA))
+  expect_identical(as.character(got$last), c(text[1], NA))
+  expect_identical(as.character(got$total), c("PT1H0.000000002S", NA))
+  expect_identical(as.character(got$known), c("PT1H0.000000002S", "PT0S"))
+  refused <- function(...) {
+    expect_error(ray_group(rt, "g", ...), class = "zuray_argument_error")
+  }
+  refused(a = mean(at))
+  refused(a = median(span))
+  refused(a = sd(span))
+  refused(a = sum(at))
+})

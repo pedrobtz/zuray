@@ -5,6 +5,7 @@
 #   * a string, text as it stands: a column `c3`, a literal `1.5`;
 #   * a list, a call, whose first element is the function;
 #   * a dictionary, from rayfall_dict();
+#   * one of the engine's functions as an argument, from rayfall_function();
 #   * a value from R or a table, from rayfall_value(), which gets a name in the
 #     text and goes to the engine beside it.
 
@@ -18,6 +19,9 @@ rayfall_value <- function(value, vector = FALSE, columns = NULL) {
     class = "rayfall_value"
   )
 }
+
+# As plain text it would not be among the functions that check_builtins() sees.
+rayfall_function <- function(name) structure(name, class = "rayfall_function")
 
 is_rayfall_value <- function(x) inherits(x, "rayfall_value")
 
@@ -47,6 +51,10 @@ rayfall_text <- function(tree) {
 # `at` is the column where the part begins, to line up a dictionary's entries.
 write_tree <- function(x, at, seen) {
   if (is.character(x)) {
+    if (inherits(x, "rayfall_function")) {
+      x <- unclass(x)
+      seen$called <- union(seen$called, x)
+    }
     return(x)
   }
   if (is_rayfall_value(x)) {
@@ -66,11 +74,26 @@ write_tree <- function(x, at, seen) {
   if (is.character(name) && !name %in% seen$called) {
     seen$called <- c(seen$called, name)
   }
+  # A call that comes after one of several lines gets a line of its own, below the
+  # first argument.
+  below <- at + if (is.character(name)) nchar(name) + 1 else 0
+  broken <- FALSE
   for (i in seq_along(x)) {
-    parts[i] <- write_tree(x[[i]], at, seen)
-    at <- at + nchar(parts[i]) + 1
+    before <- if (i > 1) " "
+    if (broken && is.list(x[[i]])) {
+      before <- paste0("\n", strrep(" ", below))
+      at <- below
+    }
+    part <- write_tree(x[[i]], at, seen)
+    parts[i] <- paste0(before, part)
+    if (is.list(x[[i]]) && grepl("\n", part, fixed = TRUE)) {
+      broken <- TRUE
+      part <- sub(".*\n", "", part)
+      at <- 0
+    }
+    at <- at + nchar(part) + 1
   }
-  paste0("(", paste(parts, collapse = " "), ")")
+  paste0("(", paste(parts, collapse = ""), ")")
 }
 
 name_value <- function(x, seen) {
