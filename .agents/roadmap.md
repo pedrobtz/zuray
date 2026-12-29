@@ -401,6 +401,10 @@ and damaged files give an error, not a crash.
 
 **Work.**
 
+- First, a trial in Windows CI: run the test suite's `.sys.exec` commands with
+  Rtools' `sh` instead of `cmd.exe`, in the test build only (added
+  2026-12-29). Upstream marks 272 of its `.rfl` files as needing a POSIX shell,
+  many of them about stores and CSV, so they are skipped on Windows.
 - `ray_write_splayed()`, with and without partitions, and `ray_open()`.
 - The format-version record and the refusal of newer ones.
 - What happens when a table is overwritten or deleted while it is open, on
@@ -430,6 +434,9 @@ and damaged files give an error, not a crash.
 **Exit criteria.**
 
 - The fuzz harness runs in CI with a `reach-floor`, and no crash is open.
+- The Windows trial has a result: the files that now run are in the suite, with
+  any failure listed and explained in `tests/c/rfl-known.txt`, or this roadmap
+  records why it did not work.
 - The store rows in `.agents/assurance.md` are filled.
 
 **Design.** [§7](design.md#7-the-splayed-and-partitioned-store); D6.
