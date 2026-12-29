@@ -20,7 +20,7 @@ Its branches are throwaway; Stage 1 rebuilds the work properly.
 | 4 | [Row verbs](#stage-4--row-verbs) | quick | [#6](https://github.com/pedrobtz/zuray/issues/6) | [#25](https://github.com/pedrobtz/zuray/pull/25) | 2026-12-29 |
 | 5 | [Groups, joins and pivot](#stage-5--groups-joins-and-pivot) | quick | [#7](https://github.com/pedrobtz/zuray/issues/7) | [#26](https://github.com/pedrobtz/zuray/pull/26) | 2026-12-29 |
 | 6 | [As-of and window joins](#stage-6--as-of-and-window-joins) | quick | [#8](https://github.com/pedrobtz/zuray/issues/8) | [#29](https://github.com/pedrobtz/zuray/pull/29) | 2026-12-29 |
-| 7 | [On-disk store](#stage-7--on-disk-store) | full | [#9](https://github.com/pedrobtz/zuray/issues/9) | | |
+| 7 | [On-disk store](#stage-7--on-disk-store) | full | [#9](https://github.com/pedrobtz/zuray/issues/9) | [#32](https://github.com/pedrobtz/zuray/pull/32) | 2026-12-30 |
 | 8 | [Assurance](#stage-8--assurance) | quick | [#10](https://github.com/pedrobtz/zuray/issues/10) | | |
 | 9 | [Full CI](#stage-9--full-ci) | full | [#11](https://github.com/pedrobtz/zuray/issues/11) | | |
 | 10 | [v0.1.0 readiness](#stage-10--v010-readiness) | full | [#12](https://github.com/pedrobtz/zuray/issues/12) | | |
