@@ -210,7 +210,10 @@ static bool has_ipv6(void)
 static const char *unmet(const char *src)
 {
 #ifdef _WIN32
-    if (strstr(src, ";; @requires: posix")) return "requires POSIX";
+    /* The shell is there (win_sh.c), but the program that some of the files start is
+     * upstream's own, which does not compile here. */
+    if (strstr(src, ";; @requires: posix") && (strstr(src, "./rayforce") || strstr(src, "serve.sh")))
+        return "requires upstream's program";
 #endif
 #ifndef __linux__
     if (strstr(src, ";; @requires: linux")) return "requires Linux";

@@ -1,0 +1,48 @@
+;; Rayforce reads what zuray wrote: see store.R. @DIR@ is the directory.
+(set a (.db.splayed.get "@DIR@/ours/splayed/"))
+(count a) -- 4
+(key a) -- ['s 'date 't 'b 'i 'f 'd 'p 'n]
+(at a 's) -- (as 'SYM ["b" "a" "" "hé"])
+(at a 'date) -- [2024.01.01 2024.01.01 2024.01.02 2024.01.04]
+(at a 't) -- ["x" "" "longer than twelve bytes" "hé"]
+(at a 'b) -- [true false true true]
+(at a 'i) -- (as 'I32 [1 0N -3 2147483647])
+(at a 'f) -- [1.5 0Nf -0.25 123456.75]
+(sum (!= (at a 'f) [1.5 0Nf -0.25 123456.75])) -- 0
+(at a 'd) -- [1999.12.31 0Nd 2000.01.01 2024.02.29]
+(at a 'p) -- [2024.02.29D12:34:56.123456000 0Np 1964.02.29D12:34:56.123456000 2024.02.29D12:34:56.123456000]
+(sum (!= (at a 'p) [2024.02.29D12:34:56.123456000 0Np 1964.02.29D12:34:56.123456000 2024.02.29D12:34:56.123456000])) -- 0
+(at a 'n) -- (as 'TIMESPAN [1500000000 0N -1000000000 90000000000000])
+(sum (!= (at a 'n) (as 'TIMESPAN [1500000000 0N -1000000000 90000000000000]))) -- 0
+(count (select {from: a where: (== s 'a)})) -- 1
+(set a (.db.splayed.get "@DIR@/ours/again/"))
+(count a) -- 4
+(key a) -- ['s 'date 't 'b 'i 'f 'd 'p 'n]
+(at a 's) -- (as 'SYM ["b" "a" "" "hé"])
+(at a 'date) -- [2024.01.01 2024.01.01 2024.01.02 2024.01.04]
+(at a 't) -- ["x" "" "longer than twelve bytes" "hé"]
+(at a 'b) -- [true false true true]
+(at a 'i) -- (as 'I32 [1 0N -3 2147483647])
+(at a 'f) -- [1.5 0Nf -0.25 123456.75]
+(sum (!= (at a 'f) [1.5 0Nf -0.25 123456.75])) -- 0
+(at a 'd) -- [1999.12.31 0Nd 2000.01.01 2024.02.29]
+(at a 'p) -- [2024.02.29D12:34:56.123456000 0Np 1964.02.29D12:34:56.123456000 2024.02.29D12:34:56.123456000]
+(sum (!= (at a 'p) [2024.02.29D12:34:56.123456000 0Np 1964.02.29D12:34:56.123456000 2024.02.29D12:34:56.123456000])) -- 0
+(at a 'n) -- (as 'TIMESPAN [1500000000 0N -1000000000 90000000000000])
+(sum (!= (at a 'n) (as 'TIMESPAN [1500000000 0N -1000000000 90000000000000]))) -- 0
+(count (select {from: a where: (== s 'a)})) -- 1
+;; The column of the partitions comes first here.
+(set a (select {from: (.db.parted.get "@DIR@/ours/parted/" 'trades)}))
+(count a) -- 4
+(key a) -- ['date 's 't 'b 'i 'f 'd 'p 'n]
+(at a 's) -- (as 'SYM ["b" "a" "" "hé"])
+(at a 'date) -- [2024.01.01 2024.01.01 2024.01.02 2024.01.04]
+(at a 't) -- ["x" "" "longer than twelve bytes" "hé"]
+(at a 'b) -- [true false true true]
+(at a 'i) -- (as 'I32 [1 0N -3 2147483647])
+(at a 'f) -- [1.5 0Nf -0.25 123456.75]
+(at a 'd) -- [1999.12.31 0Nd 2000.01.01 2024.02.29]
+(at a 'p) -- [2024.02.29D12:34:56.123456000 0Np 1964.02.29D12:34:56.123456000 2024.02.29D12:34:56.123456000]
+(at a 'n) -- (as 'TIMESPAN [1500000000 0N -1000000000 90000000000000])
+(set a (select {from: (.db.parted.get "@DIR@/ours/parted/" 'trades) where: (== date 2024.01.02)}))
+(at a 't) -- ["longer than twelve bytes"]

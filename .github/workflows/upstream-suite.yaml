@@ -1,6 +1,7 @@
 # Upstream's 1,417 .rfl query tests, on the package's build of the engine and on
 # upstream's own build of the same tag. A file that passes only on upstream's
-# must be in tests/c/rfl-known.txt. Full profile only.
+# must be in tests/c/rfl-known.txt. And stores that zuray and upstream's build
+# write for each other. Full profile only.
 on:
   # No `push:`: a pull request already checks its merge with main, and the
   # schedule checks main (r-actions README, "Pushes to main").
@@ -48,8 +49,12 @@ jobs:
       - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
         with:
           use-public-rspm: true
+      - name: Install the package
+        run: MAKEFLAGS=-j4 R CMD INSTALL --no-docs .
       - name: Build both and compare
         run: tools/ci/upstream-suite.sh linux
+        env:
+          ZURAY_EXCHANGE: "1" # stores written for each other, in tests/c/exchange
       - name: Keep the results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
