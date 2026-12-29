@@ -2,12 +2,18 @@ test_that("a forked child is refused, and the parent goes on", {
   skip_on_os("windows") # it has no fork()
   h <- eval_handle("(til 5)")
   rt <- ray_table(data.frame(x = c("a", "b")))
+  q <- ray_filter(rt, x == "b")
   entries <- list(
     eval = function() ray_eval("(+ 1 2)"),
     table = function() ray_table(data.frame(x = 1)),
     as.data.frame = function() as.data.frame(rt),
     info = function() ray_runtime_info(),
     threads = function() ray_set_threads(1),
+    filter = function() ray_filter(rt, x == "b"),
+    select = function() ray_select(rt, x),
+    arrange = function() ray_arrange(rt, x),
+    explain = function() ray_explain(rt),
+    collect = function() ray_collect(q),
     format = function() format(h),
     print = function() print(h),
     release = function() handle_release(h)
@@ -34,7 +40,7 @@ test_that("a forked child is refused, and the parent goes on", {
         ""
       )
       # Its finalisers and the unloading leave the parent's engine alone.
-      rm(h, rt, entries, inherits = TRUE)
+      rm(h, rt, q, entries, inherits = TRUE)
       gc()
       unloadNamespace("zuray")
       out
@@ -47,6 +53,7 @@ test_that("a forked child is refused, and the parent goes on", {
   # The parent's engine, threads and values are as they were.
   expect_identical(format(h), "[0 1 2 3 4]")
   expect_identical(as.data.frame(rt), data.frame(x = c("a", "b")))
+  expect_identical(ray_collect(q), data.frame(x = "b"))
   expect_identical(ray_eval(slow_query(1)), int64(slow_answer))
 })
 

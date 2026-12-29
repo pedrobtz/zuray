@@ -10,15 +10,16 @@ vignette: >
 
 ```{r, include = FALSE}
 # The chunks with `eval = FALSE` were written from .agents/design.md before
-# their functions exist. Remove it, and check the output, once they are in. It is on each chunk, not in opts_chunk, because R CMD check
-# may run the extracted code, which does not see opts_chunk.
+# their functions exist. Remove it, and check the output, once they are in. It
+# is on each chunk, not in opts_chunk, because R CMD check may run the extracted
+# code, which does not see opts_chunk.
 knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
 ```
 
 zuray runs the Rayforce columnar engine inside R. It is for time-stamped
 tables: matching each trade to the latest quote, and querying tables on disk
-without loading them. This page shows the interface on a few trades. The verbs
-and the store are not built yet: code without output shows what is planned.
+without loading them. This page shows the interface on a few trades. Groups,
+joins and the store are not built yet: code without output shows what is planned.
 
 ```{r setup}
 library(zuray)
@@ -66,28 +67,49 @@ ray_eval("(select {High: (max Price) from: t by: Symbol})", t = rt)
 The verbs write that source for you. `ray_collect()` runs it and returns a data
 frame.
 
+```{r}
+ray_filter(rt, Qty >= 75) |>
+  ray_select(Symbol, Time, Value = Price * Qty) |>
+  ray_arrange(Symbol, desc(Value)) |>
+  ray_collect()
+```
+
+`ray_group()` will do the same for groups.
+
 ```{r, eval = FALSE}
-ray_group(rt, by = "Symbol", qty = sum(Qty), price = mean(Price)) |>
+ray_group(rt, .by = "Symbol", qty = sum(Qty), price = mean(Price)) |>
   ray_collect()
 ```
 
 ## Verbs are lazy R expressions
 
 A verb only adds a step to a query, so the engine can optimise the whole
-query before it runs. `ray_explain()` shows the query in Rayfall.
+query before it runs. A name that is no column is a variable of yours.
+`ray_explain()` shows the query in Rayfall.
 
-```{r, eval = FALSE}
-large <- ray_filter(rt, Qty >= 75L) |>
-  ray_group(by = "Symbol", qty = sum(Qty))
+```{r}
+opening <- start + 5
 
-ray_explain(large)
-ray_collect(large)
+early <- ray_filter(rt, Time < opening & Symbol %in% c("AAA", "CCC"))
+ray_explain(early)
+ray_collect(early)
+```
+
+The answers are those that R gives. `NA` is never less than 5, and an integer
+too large for R is `NA`. To the engine, `NA` is less than everything, so the
+query says what to do with it.
+
+```{r}
+small <- ray_table(data.frame(x = c(1L, NA, 2147483647L)))
+
+ray_filter(small, x < 5L) |> ray_collect()
+ray_select(small, x, next_x = x + 1L) |> ray_collect()
 ```
 
 Only a fixed set of functions is translated. Any other is an error that names
 the function, so a query never falls back to R unnoticed.
 
-```{r, eval = FALSE, error = TRUE}
+```{r, error = TRUE}
 ray_filter(rt, startsWith(Symbol, "A")) |>
   ray_collect()
 ```
@@ -112,7 +134,7 @@ dir <- file.path(tempdir(), "trades")
 ray_write_splayed(rt, dir)
 
 ray_open(dir) |>
-  ray_group(by = "Symbol", qty = sum(Qty)) |>
+  ray_group(.by = "Symbol", qty = sum(Qty)) |>
   ray_collect()
 ```
 

@@ -32,6 +32,9 @@ jobs:
       # Inverted, because `cond && 0 || 10` is always 10: an expression
       # treats 0 as false.
       test-timeout-minutes: ${{ (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') && 10 || 0 }}
+      # The default of 500 ran past the budget once the verbs' grid of some 3,300
+      # queries was in the suite. Step 100 still runs all of it, daily.
+      quick-step: 1500
       timeout-minutes: 240
       env: |
         MAKEFLAGS=-j4
