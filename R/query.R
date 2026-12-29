@@ -32,69 +32,64 @@ source_names <- function(tree) {
 
 # The text of a tree, the `values` it names, and the engine's functions it calls.
 rayfall_text <- function(tree) {
-  seen <- list()
-  called <- character()
   # A value may not have the name of a column: see check_columns_apart().
   columns <- source_names(tree)
-  prefix <- c(t = name_apart("t", columns), v = name_apart("v", columns))
-  counts <- c(t = 0L, v = 0L)
+  seen <- new.env(parent = emptyenv())
+  seen$values <- list()
+  seen$called <- character()
+  seen$prefix <- c(t = name_apart("t", columns), v = name_apart("v", columns))
+  seen$counts <- c(t = 0L, v = 0L)
+  text <- write_tree(tree, 0, seen)
+  list(text = text, values = seen$values, called = seen$called)
+}
 
-  name_of <- function(x) {
-    for (name in names(seen)) {
-      # By the bits: those of many 64-bit integers are to R one NaN, and 0 is -0.
-      if (identical(seen[[name]], x, num.eq = FALSE, single.NA = FALSE)) {
-        return(name)
-      }
-    }
-    kind <- if (is.null(x$columns)) "v" else "t"
-    counts[[kind]] <<- counts[[kind]] + 1L
-    name <- paste0(prefix[[kind]], counts[[kind]])
-    if (name == paste0(prefix[["t"]], "1")) {
-      name <- prefix[["t"]]
-    }
-    seen[[name]] <<- x
-    name
+# These two are not inside rayfall_text(), for R would compile them at each call.
+# `at` is the column where the part begins, to line up a dictionary's entries.
+write_tree <- function(x, at, seen) {
+  if (is.character(x)) {
+    return(x)
   }
-
-  # `at` is the column where the part begins, to line up a dictionary's entries.
-  write <- function(x, at) {
-    if (is.character(x)) {
-      return(x)
-    }
-    if (is_rayfall_value(x)) {
-      return(name_of(x))
-    }
-    if (inherits(x, "rayfall_dict")) {
-      entries <- vapply(
-        seq_along(x),
-        function(i) {
-          key <- paste0(names(x)[i], ": ")
-          paste0(key, write(x[[i]], at + 1 + nchar(key)))
-        },
-        ""
-      )
-      return(paste0(
-        "{",
-        paste(entries, collapse = paste0("\n", strrep(" ", at + 1))),
-        "}"
-      ))
-    }
-    if (is.character(x[[1]])) {
-      called <<- union(called, x[[1]])
-    }
-    text <- "("
+  if (is_rayfall_value(x)) {
+    return(name_value(x, seen))
+  }
+  parts <- character(length(x))
+  at <- at + 1
+  if (inherits(x, "rayfall_dict")) {
+    keys <- paste0(names(x), ": ")
     for (i in seq_along(x)) {
-      text <- paste0(
-        text,
-        if (i > 1) " ",
-        write(x[[i]], at + nchar(text) + (i > 1))
-      )
+      parts[i] <- write_tree(x[[i]], at + nchar(keys[i]), seen)
     }
-    paste0(text, ")")
+    between <- paste0("\n", strrep(" ", at))
+    return(paste0("{", paste0(keys, parts, collapse = between), "}"))
   }
+  name <- x[[1]]
+  if (is.character(name) && !name %in% seen$called) {
+    seen$called <- c(seen$called, name)
+  }
+  for (i in seq_along(x)) {
+    parts[i] <- write_tree(x[[i]], at, seen)
+    at <- at + nchar(parts[i]) + 1
+  }
+  paste0("(", paste(parts, collapse = " "), ")")
+}
 
-  text <- write(tree, 0)
-  list(text = text, values = seen, called = called)
+name_value <- function(x, seen) {
+  for (name in names(seen$values)) {
+    # By the bits: those of many 64-bit integers are to R one NaN, and 0 is -0.
+    if (identical(seen$values[[name]], x, num.eq = FALSE, single.NA = FALSE)) {
+      return(name)
+    }
+  }
+  kind <- if (is.null(x$columns)) "v" else "t"
+  count <- seen$counts[[kind]] + 1L
+  seen$counts[[kind]] <- count
+  name <- seen$prefix[[kind]]
+  # The first table is `t`, and the next `t2`.
+  if (kind == "v" || count > 1L) {
+    name <- paste0(name, count)
+  }
+  seen$values[[name]] <- x
+  name
 }
 
 # `prefix`, or longer, so that no column is it or it with a number.

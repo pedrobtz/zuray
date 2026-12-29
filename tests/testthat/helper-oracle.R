@@ -46,9 +46,9 @@ exact_division <- function(x, y) {
   list(rest = rest * ifelse(y < 0, -1, 1) + 0, times = times * sign + 0)
 }
 
-# What base R gives for an expression. The engine has no infinite numbers and one
-# missing value, so an infinite result of any step is NA, and so is NaN.
-base_answer <- function(expr, df, env = parent.frame()) {
+# The operators of base R as the engine has them. It has no infinite numbers and
+# one missing value, so an infinite result of any step is NA, and so is NaN.
+engine_operators <- function() {
   finite <- function(f) {
     function(...) {
       x <- f(...)
@@ -58,24 +58,23 @@ base_answer <- function(expr, df, env = parent.frame()) {
       x
     }
   }
-  names <- c("+", "-", "*", "/", "^", "%%", "%/%")
-  steps <- list2env(lapply(setNames(nm = names), function(f) finite(get(f))))
-  for (name in c("%%", "%/%")) {
-    local({
-      part <- if (name == "%%") "rest" else "times"
-      own <- steps[[name]]
-      steps[[name]] <- function(x, y) {
-        plain <- !is.object(x) && !is.object(y)
-        if (plain && (is.double(x) || is.double(y))) {
-          exact_division(x, y)[[part]]
-        } else {
-          own(x, y)
-        }
+  divide <- function(f, part) {
+    force(f) # it is replaced below
+    function(x, y) {
+      plain <- !is.object(x) && !is.object(y)
+      if (plain && (is.double(x) || is.double(y))) {
+        exact_division(x, y)[[part]]
+      } else {
+        f(x, y)
       }
-    })
+    }
   }
-  # The engine has one missing number, where R tells NaN from NA. And R compares
-  # an hms as text, with as many decimals as the longest in each vector has.
+  names <- c("+", "-", "*", "/", "^", "%%", "%/%")
+  steps <- lapply(setNames(nm = names), function(f) finite(get(f)))
+  steps$`%%` <- divide(steps$`%%`, "rest")
+  steps$`%/%` <- divide(steps$`%/%`, "times")
+  # R tells NaN from NA. And it compares an hms as text, with as many decimals as
+  # the longest in each vector has.
   steps$`%in%` <- function(x, table) {
     if (inherits(x, "hms") || !is.object(x) && is.double(c(x[0], table))) {
       x <- as.numeric(x)
@@ -85,7 +84,15 @@ base_answer <- function(expr, df, env = parent.frame()) {
     }
     x %in% table
   }
-  parent.env(steps) <- env
+  steps
+}
+
+# Made once, for R compiles a function anew each time it is made.
+oracle_operators <- engine_operators()
+
+# What base R gives for an expression.
+base_answer <- function(expr, df, env = parent.frame()) {
+  steps <- list2env(oracle_operators, parent = env)
   suppressWarnings(eval(expr, df, steps))
 }
 
