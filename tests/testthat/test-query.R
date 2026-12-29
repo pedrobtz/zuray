@@ -229,22 +229,30 @@ test_that("a query is run again, also when its table is gone from R", {
 test_that("a query stopped half-way gives nothing and can be run again", {
   withr::local_seed(2)
   rt <- ray_table(data.frame(x = stats::runif(3e5)))
-  # As many sorts as it takes half a second for, whatever the machine.
-  q <- ray_arrange(rt, x)
-  for (i in 1:60) {
-    q <- ray_arrange(q, x %% (i / 100), desc(x))
-    took <- system.time(want <- ray_collect(q))[["elapsed"]]
-    if (took > 0.5) {
-      break
+  q <- ray_arrange(ray_filter(rt, x > 0.1), x %% 0.01, desc(x))
+  want <- ray_collect(q)
+  gc()
+  before <- used_bytes()
+  # Stopped by a call and not by a clock, which would also run during R's part.
+  stopped <- function(during = FALSE, after = FALSE) {
+    calls <- 0
+    stop_now <- function() {
+      calls <<- calls + 1
+      .Call(zuray_test_stop)
     }
+    own <- eval_handle
+    local_mocked_bindings(eval_handle = function(text, values, call) {
+      hook <- function(wanted) if (wanted) stop_now
+      own(text, values, call, during = hook(during), after = hook(after))
+    })
+    value <- "none"
+    kind <- raised(value <- ray_collect(q))
+    list(kind = kind, value = value, called = calls > 0)
   }
-  limited <- function() {
-    setTimeLimit(elapsed = 0.1, transient = TRUE)
-    on.exit(setTimeLimit())
-    ray_collect(q)
-  }
-  capture.output(kind <- raised(limited()), type = "message")
-  expect_identical(kind, "zuray_interrupt")
+  nothing <- list(kind = "zuray_interrupt", value = "none", called = TRUE)
+  expect_identical(stopped(during = TRUE), nothing)
+  expect_identical(stopped(after = TRUE), nothing)
+  expect_lte(used_bytes(), before)
   expect_identical(ray_collect(q), want)
 })
 
