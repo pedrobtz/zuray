@@ -29,6 +29,7 @@
 #include <time.h>
 #if defined(RAY_OS_WINDOWS)
 #include <windows.h>
+#define timegm _mkgmtime   /* the C runtime's name for it */
 #endif
 
 /* ============================================================================

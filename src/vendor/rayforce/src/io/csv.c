@@ -852,9 +852,9 @@ RAY_INLINE int64_t fast_timestamp_impl(const char* p, size_t len, bool* is_null,
      * checked parse (the type's null, the earliest instant, only comes
      * from there) */
     if (RAY_UNLIKELY((uint32_t)(days + 106749) > 2u * 106749u)) {
-        int64_t far = fast_timestamp_far(p, len, is_null);
-        if (min_null && far == NULL_I64) *is_null = true;
-        return far;
+        int64_t far_ts = fast_timestamp_far(p, len, is_null);
+        if (min_null && far_ts == NULL_I64) *is_null = true;
+        return far_ts;
     }
     int64_t result = (int64_t)days * NS_PER_DAY + time_ns;
     /* Optional trailing UTC offset (Z | ±HH:MM | ±HHMM | ±HH).  The common
@@ -5087,6 +5087,7 @@ static ray_err_t csv_save_splayed_to_dir(const char* path, char delimiter, bool 
                     tr_chunks, cnt, TR_MS(tr_c1 - tr_c0), TR_MS(tr_c2 - tr_c1), TR_MS(tr_c3 - tr_c2));
         if (err != RAY_OK) break;
         wrote_any = true;
+#if !defined(RAY_OS_WINDOWS)   /* no madvise: the pages stay until the unmap */
         /* The chunk's bytes are done with: drop them from the mapping so a
          * long file does not pin its whole length in resident memory. */
         if (next_offset > chunk_offset) {
@@ -5095,6 +5096,7 @@ static ray_err_t csv_save_splayed_to_dir(const char* path, char delimiter, bool 
             size_t b = next_offset & ~(ps - 1);
             if (b > a) madvise((void*)(buf + a), b - a, MADV_DONTNEED);
         }
+#endif
         if (cnt == 0) break;
         chunk_offset = next_offset;
     }

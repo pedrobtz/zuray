@@ -812,11 +812,12 @@ ray_t* ray_timeit_fn(ray_t** args, int64_t n) {
 
 /* (exit code) — exit the process */
 ray_t* ray_exit_fn(ray_t* arg) {
-#ifdef RAY_FUZZING
+#if defined(RAY_FUZZING) || defined(RAY_NO_EXIT)
     /* A fuzz driver evaluates untrusted input in-process; letting it call
-     * exit() would tear the fuzzer down mid-run.  Surface it as an error. */
+     * exit() would tear the fuzzer down mid-run.  An engine inside another
+     * program (RAY_NO_EXIT) must not end it either.  Surface it as an error. */
     (void)arg;
-    return ray_error("restricted", "exit disabled under fuzzing");
+    return ray_error("restricted", "exit is disabled in this build");
 #else
     int code = 0;
     if (arg && (!ray_is_atom(arg) ||

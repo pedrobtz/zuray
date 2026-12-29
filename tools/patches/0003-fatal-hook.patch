@@ -1,0 +1,95 @@
+Subject: Let the host decide what a fatal error does
+Files: src/core/platform.h, src/lang/eval.c, src/mem/heap.c, src/table/domain.c
+
+R's checks do not allow a package to link abort(), and ending the R session
+is not acceptable anyway. RAY_FATAL() replaces it. It is abort() unless the
+host defines it; src/zuray_host.h does, to set a sticky flag and request an
+interrupt. It must not jump: a worker thread can reach some of these places,
+and others hold a lock.
+
+The three places are the ones a release build compiles: registering a builtin
+at startup, a full pool table in a heap merge, and a violation found by
+RAY_SYM_AUDIT. The abort() calls and the _exit() that remain are inside
+`#ifdef DEBUG`, which the package never defines.
+
+diff --git a/src/core/platform.h b/src/core/platform.h
+--- a/src/core/platform.h
++++ b/src/core/platform.h
+@@ -45,6 +45,18 @@
+   #error "Unsupported platform"
+ #endif
+ 
++/* --------------------------------------------------------------------------
++ * Fatal errors
++ * -------------------------------------------------------------------------- */
++/* Where the engine cannot go on.  A program ends there.  A host that must
++ * outlive the engine defines RAY_FATAL(what) itself, to record the failure
++ * and return: the code after each use is safe to run, but what the engine
++ * answers from then on is not to be trusted. */
++#if !defined(RAY_FATAL)
++  #include <stdlib.h>
++  #define RAY_FATAL(what) abort()
++#endif
++
+ /* --------------------------------------------------------------------------
+  * Compiler hints
+  * -------------------------------------------------------------------------- */
+diff --git a/src/lang/eval.c b/src/lang/eval.c
+--- a/src/lang/eval.c
++++ b/src/lang/eval.c
+@@ -8530,11 +8530,12 @@ vm_error_cleanup: {
+  * a failure is fatal.  It is checked explicitly and never inside assert():
+  * an -DNDEBUG build compiles an assert away, work and all — the binds below
+  * once lived inside one, and such a build started with no builtins (#652). */
+-static void reg_check(bool ok, const char* name, const char* what) {
+-    if (ok) return;
++static bool reg_check(bool ok, const char* name, const char* what) {
++    if (ok) return true;
+     fprintf(stderr, "rayforce: cannot register builtin %s: %s\n",
+             name ? name : "(namespace)", what);
+-    abort();
++    RAY_FATAL("cannot register a builtin");
++    return false;   /* a host that goes on: the caller skips the builtin */
+ }
+ 
+ /* Get-or-create a child dict by key on `parent`.  ray_dict_get
+@@ -8996,11 +8997,12 @@ static void ray_register_builtins(void) {
+      * declines, the kernel the planned OP_ILIKE runs (#1970). */
+     {
+         ray_t* obj = ray_fn_binary("ilike", RAY_FN_NONE, ray_ilike_fn);   /* registered: named below */
+-        reg_check(obj && !RAY_IS_ERR(obj), "ilike", "out of memory");
+-        reg_set_flags("ilike", obj, RAY_REG_ROWWISE | RAY_REG_LOWER(RAY_DAGB_ILIKE));
+-        ray_fn_set_own_sym(obj, ray_sym_intern("ilike", 5));
+-        ray_env_bind_query_only(ray_sym_intern("ilike", 5), obj);
+-        ray_query_lowered_own(obj, ray_sym_intern("ilike", 5));
++        if (reg_check(obj && !RAY_IS_ERR(obj), "ilike", "out of memory")) {
++            reg_set_flags("ilike", obj, RAY_REG_ROWWISE | RAY_REG_LOWER(RAY_DAGB_ILIKE));
++            ray_fn_set_own_sym(obj, ray_sym_intern("ilike", 5));
++            ray_env_bind_query_only(ray_sym_intern("ilike", 5), obj);
++            ray_query_lowered_own(obj, ray_sym_intern("ilike", 5));
++        }
+ #ifdef DEBUG
+         assert(ray_query_rowwise_at_registration(ray_sym_intern("ilike", 5)) &&
+                "RAY_REG_ROWWISE differs from the planner's rule");
+diff --git a/src/mem/heap.c b/src/mem/heap.c
+--- a/src/mem/heap.c
++++ b/src/mem/heap.c
+@@ -5144,7 +5144,7 @@ void ray_heap_merge(ray_heap_t* src) {
+              * -DNDEBUG that compiled away and the pool leaked silently (#652). */
+             fprintf(stderr, "rayforce: ray_heap_merge: pool overflow at "
+                             "RAY_MAX_POOLS (%d)\n", (int)RAY_MAX_POOLS);
+-            abort();
++            RAY_FATAL("a heap merge overflowed the pool table");
+         }
+     }
+     src->pool_count = 0;
+diff --git a/src/table/domain.c b/src/table/domain.c
+--- a/src/table/domain.c
++++ b/src/table/domain.c
+@@ -4646,5 +4646,5 @@ void ray_sym_audit_cell(ray_t* vec, int64_t row, int64_t pos, ray_t* resolved) {
+             dom == ray_sym_runtime_domain() ? "runtime"
+                 : (ray_sym_domain_path(dom) ? ray_sym_domain_path(dom) : "file"),
+             (long long)count, (void*)resolved);
+-    abort();
++    RAY_FATAL("a symbol audit violation");
+ }

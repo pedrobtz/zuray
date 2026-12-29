@@ -451,8 +451,8 @@ static ray_t* h_help(ray_t* arg, ray_syscmd_ctx_t* ctx) {
 /* q/quit — REPL-only graceful exit. */
 static ray_t* h_quit(ray_t* arg, ray_syscmd_ctx_t* ctx) {
     (void)arg; (void)ctx;
-#ifdef RAY_FUZZING
-    return ray_error("restricted", "quit disabled under fuzzing");
+#if defined(RAY_FUZZING) || defined(RAY_NO_EXIT)
+    return ray_error("restricted", "quit is disabled in this build");
 #else
     /* Defer to the standard exit path so atexit handlers run. */
     exit(0);

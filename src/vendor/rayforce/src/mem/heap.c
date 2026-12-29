@@ -5144,7 +5144,7 @@ void ray_heap_merge(ray_heap_t* src) {
              * -DNDEBUG that compiled away and the pool leaked silently (#652). */
             fprintf(stderr, "rayforce: ray_heap_merge: pool overflow at "
                             "RAY_MAX_POOLS (%d)\n", (int)RAY_MAX_POOLS);
-            abort();
+            RAY_FATAL("a heap merge overflowed the pool table");
         }
     }
     src->pool_count = 0;

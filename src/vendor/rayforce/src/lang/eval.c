@@ -8530,11 +8530,12 @@ vm_error_cleanup: {
  * a failure is fatal.  It is checked explicitly and never inside assert():
  * an -DNDEBUG build compiles an assert away, work and all — the binds below
  * once lived inside one, and such a build started with no builtins (#652). */
-static void reg_check(bool ok, const char* name, const char* what) {
-    if (ok) return;
+static bool reg_check(bool ok, const char* name, const char* what) {
+    if (ok) return true;
     fprintf(stderr, "rayforce: cannot register builtin %s: %s\n",
             name ? name : "(namespace)", what);
-    abort();
+    RAY_FATAL("cannot register a builtin");
+    return false;   /* a host that goes on: the caller skips the builtin */
 }
 
 /* Get-or-create a child dict by key on `parent`.  ray_dict_get
@@ -8996,11 +8997,12 @@ static void ray_register_builtins(void) {
      * declines, the kernel the planned OP_ILIKE runs (#1970). */
     {
         ray_t* obj = ray_fn_binary("ilike", RAY_FN_NONE, ray_ilike_fn);   /* registered: named below */
-        reg_check(obj && !RAY_IS_ERR(obj), "ilike", "out of memory");
-        reg_set_flags("ilike", obj, RAY_REG_ROWWISE | RAY_REG_LOWER(RAY_DAGB_ILIKE));
-        ray_fn_set_own_sym(obj, ray_sym_intern("ilike", 5));
-        ray_env_bind_query_only(ray_sym_intern("ilike", 5), obj);
-        ray_query_lowered_own(obj, ray_sym_intern("ilike", 5));
+        if (reg_check(obj && !RAY_IS_ERR(obj), "ilike", "out of memory")) {
+            reg_set_flags("ilike", obj, RAY_REG_ROWWISE | RAY_REG_LOWER(RAY_DAGB_ILIKE));
+            ray_fn_set_own_sym(obj, ray_sym_intern("ilike", 5));
+            ray_env_bind_query_only(ray_sym_intern("ilike", 5), obj);
+            ray_query_lowered_own(obj, ray_sym_intern("ilike", 5));
+        }
 #ifdef DEBUG
         assert(ray_query_rowwise_at_registration(ray_sym_intern("ilike", 5)) &&
                "RAY_REG_ROWWISE differs from the planner's rule");

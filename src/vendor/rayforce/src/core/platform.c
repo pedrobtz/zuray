@@ -1530,6 +1530,7 @@ void ray_sem_signal(ray_sem_t* s) {
 #include <windows.h>
 #include <io.h>      /* _get_osfhandle */
 #include "mem/sys.h"
+#include "mem/heap.h"   /* ray_heap_abandon: thread_trampoline */
 
 /* --------------------------------------------------------------------------
  * Virtual memory

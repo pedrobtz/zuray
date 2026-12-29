@@ -7,7 +7,11 @@ Vendored dependency: Rayforce, a columnar analytics engine
   Imported:      2026-12-29
   License:       MIT (see src/vendor/rayforce/LICENSE)
   Local patches: applied in this order, from tools/patches/
-
+                 0001-windows-build.patch
+                 0002-canonicalize-name.patch
+                 0003-fatal-hook.patch
+                 0004-retire-oom-leaks.patch
+                 0005-no-exit.patch
 
 src/vendor/rayforce/ is every .c and .h file under src/ and include/ of the
 commit above, less the files named in tools/rayforce-exclude.txt, plus

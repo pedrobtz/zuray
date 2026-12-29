@@ -1,0 +1,41 @@
+Subject: Add RAY_NO_EXIT, which makes `exit` and `quit` errors
+Files: src/lang/syscmd.c, src/ops/builtins.c
+
+R's checks do not allow a package to link exit(), and a Rayfall expression must
+not end the R session. Upstream already turns both into errors in its fuzzing
+build; this gives an embedding host the same switch without the rest of
+RAY_FUZZING.
+
+diff --git a/src/lang/syscmd.c b/src/lang/syscmd.c
+--- a/src/lang/syscmd.c
++++ b/src/lang/syscmd.c
+@@ -451,8 +451,8 @@ static ray_t* h_help(ray_t* arg, ray_syscmd_ctx_t* ctx) {
+ /* q/quit — REPL-only graceful exit. */
+ static ray_t* h_quit(ray_t* arg, ray_syscmd_ctx_t* ctx) {
+     (void)arg; (void)ctx;
+-#ifdef RAY_FUZZING
+-    return ray_error("restricted", "quit disabled under fuzzing");
++#if defined(RAY_FUZZING) || defined(RAY_NO_EXIT)
++    return ray_error("restricted", "quit is disabled in this build");
+ #else
+     /* Defer to the standard exit path so atexit handlers run. */
+     exit(0);
+diff --git a/src/ops/builtins.c b/src/ops/builtins.c
+--- a/src/ops/builtins.c
++++ b/src/ops/builtins.c
+@@ -812,11 +812,12 @@ ray_t* ray_timeit_fn(ray_t** args, int64_t n) {
+ 
+ /* (exit code) — exit the process */
+ ray_t* ray_exit_fn(ray_t* arg) {
+-#ifdef RAY_FUZZING
++#if defined(RAY_FUZZING) || defined(RAY_NO_EXIT)
+     /* A fuzz driver evaluates untrusted input in-process; letting it call
+-     * exit() would tear the fuzzer down mid-run.  Surface it as an error. */
++     * exit() would tear the fuzzer down mid-run.  An engine inside another
++     * program (RAY_NO_EXIT) must not end it either.  Surface it as an error. */
+     (void)arg;
+-    return ray_error("restricted", "exit disabled under fuzzing");
++    return ray_error("restricted", "exit is disabled in this build");
+ #else
+     int code = 0;
+     if (arg && (!ray_is_atom(arg) ||

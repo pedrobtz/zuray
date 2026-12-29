@@ -46,6 +46,18 @@
 #endif
 
 /* --------------------------------------------------------------------------
+ * Fatal errors
+ * -------------------------------------------------------------------------- */
+/* Where the engine cannot go on.  A program ends there.  A host that must
+ * outlive the engine defines RAY_FATAL(what) itself, to record the failure
+ * and return: the code after each use is safe to run, but what the engine
+ * answers from then on is not to be trusted. */
+#if !defined(RAY_FATAL)
+  #include <stdlib.h>
+  #define RAY_FATAL(what) abort()
+#endif
+
+/* --------------------------------------------------------------------------
  * Compiler hints
  * -------------------------------------------------------------------------- */
 #if !defined(RAY_LIKELY)
