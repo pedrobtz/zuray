@@ -99,11 +99,14 @@ of
 [`ray_asof_join()`](https://pedrobtz.github.io/zuray/reference/ray_asof_join.md),
 and the tables need no order.
 
-## Ctrl-C
+## Speed and Ctrl-C
 
-The engine looks for an interrupt while it aggregates, but not while it
-sorts `.y` before that, which took two seconds for ten million rows in
-no order. A join that was stopped never returns a table.
+The engine sorts `.y` before it aggregates, on one thread. With ten
+million rows of `.y` in no order and few windows, on one computer, a
+join took five seconds, and less than two when
+[`ray_arrange()`](https://pedrobtz.github.io/zuray/reference/ray_filter.md)
+had sorted `.y` by the keys and the time. Ctrl-C stops it at any point,
+and a join that was stopped never returns a table.
 
 ## See also
 

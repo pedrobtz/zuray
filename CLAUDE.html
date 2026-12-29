@@ -92,7 +92,7 @@
 <li>
 <code>R/join.R</code>: <code><a href="reference/ray_join.html">ray_join()</a></code>. <code>join_sides()</code> prepares two queries for any of the engine’s joins: new ids for <code>y</code>, keys of one type, which <code>type_of</code> chooses.</li>
 <li>
-<code>R/asof.R</code>: <code><a href="reference/ray_asof_join.html">ray_asof_join()</a></code>, and <code>time_keys()</code>, the keys of both joins by time.</li>
+<code>R/asof.R</code>: <code><a href="reference/ray_asof_join.html">ray_asof_join()</a></code>, and <code>time_keys()</code>, the keys of both joins by time. <code>in_order()</code> sorts <code>y</code> by time first, for speed alone: the answer is the same without.</li>
 <li>
 <code>R/window.R</code>: <code><a href="reference/ray_window_join.html">ray_window_join()</a></code>. <code>window_ends()</code> makes the window’s width digits, and <code>window_bounds()</code> each row’s first and last time. <code>window_node()</code> takes the place of <code>aggregate_node()</code> where the engine is wrong in a window.</li>
 <li>
@@ -152,7 +152,7 @@
 <li>
 <strong>The engine’s aggregates skip nulls</strong>, <code>first</code> and <code>last</code> too, but not <code>false</code>. A sum of 64-bit integers wraps round in silence (§5.2).</li>
 <li>
-<strong>Never put one of the engine’s aggregates in the argument of another.</strong> By two keys, <code>min</code> and <code>max</code> of a <code>STR</code> column beside it are then null or a bad pointer, and reading them can crash R. No verb does it, but the text of <code><a href="reference/ray_eval.html">ray_eval()</a></code> can.</li>
+<strong>No verb puts one of the engine’s aggregates in the argument of another</strong>: they refuse it, a choice for the API (§5.2). It once could crash R (#27, patch 0009), and the engine takes another way there, one group at a time, which no comparison with data.table covers.</li>
 <li>
 <strong>An engine function passed as an argument</strong> is a <code>rayfall_function()</code> in the tree, or the check for rebound ones does not see it.</li>
 <li>
@@ -177,7 +177,7 @@
 <li>
 <code>tests/c/test_convert.c</code>: the conversion loops, at the limits of each type.</li>
 <li>
-<code>tests/c/test_host.c</code>: the host side, and every place a patch changed. Both programs run one process per case (<code>cases.h</code>), because the fatal flag cannot be cleared. <code>domain_shim.c</code> and <code>eval_shim.c</code> include an engine file and make chosen calls in it fail.</li>
+<code>tests/c/test_host.c</code>: the host side, and every place a patch changed. Both programs run one process per case (<code>cases.h</code>), because the fatal flag cannot be cleared. <code>domain_shim.c</code> and <code>eval_shim.c</code> include an engine file and make chosen calls in it fail. <code>join_shim.c</code> and <code>query_shim.c</code> raise a cancel at a chosen look for one: a new loop over rows in a patch goes in <code>cancel_asof</code> or <code>cancel_window</code>.</li>
 <li>
 <code>tests/c/rfl.c</code>: runs one of upstream’s 1,417 <code>.rfl</code> files. CI runs them all on this build and on upstream’s own; <code>tests/c/rfl-known.txt</code> lists, with reasons, the files that pass only there and the line where each stops, and must stay exact.</li>
 <li>Oracles: base R, and <code>data.table</code> for sorting, groups and joins (§8).</li>
@@ -228,6 +228,10 @@
 <code>RAY_NO_SHELL</code>: <code>.sys.exec</code> and <code>.sys.cmd</code> run no shell command</td>
 </tr><tr><td>0008</td>
 <td>a builtin that cannot be allocated is a fatal error, not a bad one</td>
+</tr><tr><td>0009</td>
+<td>text from <code>min</code>, <code>max</code> and <code>mode</code> where groups are taken one by one (#27)</td>
+</tr><tr><td>0010</td>
+<td>as-of and window joins look for a cancel, and free what they hold</td>
 </tr></tbody></table><p>The C test build keeps the shell (<code>-DZURAY_SHELL</code>), which upstream’s tests use.</p>
 <p>Never open an issue or pull request on Rayforce’s repository without the maintainer’s word.</p>
 </div>

@@ -126,12 +126,13 @@ a window without rows. The types of times and keys are those of <code><a href="r
 and the tables need no order.</p>
     </div>
     <div class="section level2">
-    <h2 id="ctrl-c">Ctrl-C<a class="anchor" aria-label="anchor" href="#ctrl-c"></a></h2>
+    <h2 id="speed-and-ctrl-c">Speed and Ctrl-C<a class="anchor" aria-label="anchor" href="#speed-and-ctrl-c"></a></h2>
 
 
-<p>The engine looks for an interrupt while it aggregates, but not while it sorts <code>.y</code>
-before that, which took two seconds for ten million rows in no order. A join that
-was stopped never returns a table.</p>
+<p>The engine sorts <code>.y</code> before it aggregates, on one thread. With ten million rows of
+<code>.y</code> in no order and few windows, on one computer, a join took five seconds, and less
+than two when <code><a href="ray_filter.html">ray_arrange()</a></code> had sorted <code>.y</code> by the keys and the time. Ctrl-C stops
+it at any point, and a join that was stopped never returns a table.</p>
     </div>
     <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>
