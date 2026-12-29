@@ -490,6 +490,35 @@ case. Integer and double columns could later be zero-copy (Q2).
 Copying out returns R vectors. A splayed table opened with `ray_open()`
 stays in the engine until it is collected.
 
+### 6.1 Exact times with zutempo
+
+Base R's times are doubles and cannot hold a nanosecond of today.
+[zutempo](https://github.com/pedrobtz/zutempo)'s are whole nanoseconds, like the
+engine's, so they pass without rounding (D19, 2026-12-29).
+
+| zutempo | Engine | Refused |
+| --- | --- | --- |
+| `instant` | `TIMESTAMP` | outside the engine's range, 1707 to 2292 |
+| `plain_date` | `DATE` | |
+| `plain_time` | `TIME` | a part of a millisecond |
+| `duration` | `TIMESPAN` | years, months or weeks; more than 292 years |
+
+- **A column that went in as zutempo's comes back as zutempo's.** Everything
+  else comes back as base R's types and `hms`. `times = "zutempo"` in
+  `as.data.frame()`, `as_tibble()`, `ray_eval()` and `ray_collect()` reads all
+  of a result's times as zutempo's.
+- **Base R's types stay the default**, unlike zuint's `int64` (D18). That one
+  still is an `integer64`. An `instant` is not a `POSIXct`, and code that asks
+  for one, such as plotting code, would not take it.
+- **A `duration` keeps its length and not its fields.** The engine has one
+  number, so `PT90M` comes back as `PT1H30M`, with hours the largest unit. A
+  day is 24 hours, as in Temporal without a reference date. Weeks, months and
+  years have no length without one, and are refused.
+- **`zoned_date_time` and `plain_date_time` are refused**, because the engine
+  stores no time zone: the first would lose it, and the second would come back
+  as a moment. `plain_year_month` and `plain_month_day` have no engine type.
+- **`zutempo` is in `Suggests`.** `times = "zutempo"` without it is an error.
+
 ## 7. The splayed and partitioned store
 
 A splayed table is a directory with one file per column, and a
@@ -603,12 +632,17 @@ past patches that upstream could accept.
   is not on CRAN yet: `Remotes` finds it for CI, and
   `Additional_repositories` names <https://pedrobtz.r-universe.dev>, where
   users get it.
+- **D19 (maintainer, 2026-12-29).** zutempo's `instant`, `plain_date`,
+  `plain_time` and `duration` go in and out exactly, and `times = "zutempo"`
+  reads any result as them (§6.1). Base R's types stay the default, and are
+  rounded to the nearest nanosecond (§6), which the maintainer accepted with
+  this.
 
 ## 11. Acceptance criteria for v0.1.0
 
 - `R CMD check --as-cran` passes on every platform in `r-actions`,
   including Windows, with no NOTE about entry points.
-- Every type in §6 round-trips, and the result is identical to the input
+- Every type in §6 and §6.1 round-trips, and the result is identical to the input
   except where §6 says otherwise. Each value that §6 refuses is an error
   that names the column.
 - The verbs match the `data.table` oracle on the test corpus.
