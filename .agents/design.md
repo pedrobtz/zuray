@@ -278,9 +278,10 @@ A result is discarded whenever an interrupt was requested during the call,
 even if the engine returned a table. A cancelled window join once returned
 a normal-looking table with almost every row wrong.
 
-A group-by, a sort and an as-of join on 5 million rows stop within 0.3 s:
-on Linux in at most 0.24 s, on Windows 0.10 s and on macOS 0.10 s. The
-spike's 40-million-row sort took up to 1.45 s.
+A group-by, a sort and an as-of join on 5 million rows stopped within 0.3 s
+in every run of Stage 2, on Linux, macOS and Windows. The test allows one
+second and prints its times. The spike's 40-million-row sort took up to
+1.45 s.
 
 An interrupt is not an error. R code gets a condition of the classes
 `zuray_interrupt` and `interrupt`, and then the top level, as from R's own
