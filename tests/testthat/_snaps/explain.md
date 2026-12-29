@@ -48,3 +48,91 @@
       (select {from: (xcol t [c1 c2 c3 c4])
                where: (in c3 v1)})
 
+---
+
+    Code
+      ray_explain(grouped)
+    Output
+      ; t: c1 sym, c2 side, c3 qty, c4 price
+      ; result: c1 sym, c5 qty, c6 mean
+      (select {from: (select {from: (xcol t [c1 c2 c3 c4])
+                              by: {c1: c1}
+                              a1: (sum (nil? c3))
+                              a2: (sum c3)
+                              a3: (sum (nil? c4))
+                              a4: (avg c4)})
+               c1: c1
+               c5: (if (== a1 0) a2 0Nl)
+               c6: (if (== a3 0) a4 0Nf)})
+    Code
+      ray_explain(joined)
+    Output
+      ; t: c1 sym, c2 side, c3 qty, c4 price
+      ; t2: c1 sym, c2 name
+      ; result: c1 sym, c2 side, c3 qty, c4 price, c5 name
+      (select {from: (left-join (xcol t [c1 c2 c3 c4]) (xcol t2 [c1 c5]) [c1])
+               c1: c1
+               c2: c2
+               c3: c3
+               c4: c4
+               c5: c5})
+    Code
+      ray_explain(ray_pivot(small, "sym", "side", "price", max))
+    Output
+      ; t: c1 sym, c2 side, c3 qty, c4 price
+      ; result: c1 sym, c6 b
+      (select {from: ((fn [x] (pivot (inner-join x (select {from: (xcols (select {from: (select {from: (select {from: x
+                                                                                                                by: {c2: c2}
+                                                                                                                a1: (count c1)})
+                                                                                                 c2: c2})
+                                                                                  c2: c2
+                                                                                  k1: (nil? c2)
+                                                                                  asc: k1
+                                                                                  asc: c2}) [c2])
+                                                            c2: c2
+                                                            p: [c6]}) [c2]) [c1] 'p 'c5 first))
+                      (select {from: (select {from: (xcol t [c1 c2 c3 c4])
+                                              by: {c1: c1
+                                                   c2: c2}
+                                              a1: (sum (nil? c4))
+                                              a2: (max c4)})
+                               c1: c1
+                               c2: c2
+                               c5: (if (== a1 0) a2 0Nf)}))
+               c1: c1
+               c6: c6})
+    Code
+      ray_explain(ray_pivot(small, "sym", "side", "qty", sum))
+    Output
+      ; t: c1 sym, c2 side, c3 qty, c4 price
+      ; result: c1 sym, c6 b
+      (select {from: ((fn [x] (pivot ((fn [y] (union-all (select {from: y
+                                                                  c1: c1
+                                                                  p: p
+                                                                  v: c5})
+                                                         (select {from: y
+                                                                  c1: c1
+                                                                  p: z
+                                                                  v: (if true 0 0)})))
+                                      (inner-join x (select {from: (xcols (select {from: (select {from: (select {from: x
+                                                                                                                 by: {c2: c2}
+                                                                                                                 a1: (count c1)})
+                                                                                                  c2: c2})
+                                                                                   c2: c2
+                                                                                   k1: (nil? c2)
+                                                                                   asc: k1
+                                                                                   asc: c2}) [c2])
+                                                             c2: c2
+                                                             p: [c6]
+                                                             z: [n6]}) [c2])) [c1] 'p 'v first))
+                      (select {from: (select {from: (xcol t [c1 c2 c3 c4])
+                                              by: {c1: c1
+                                                   c2: c2}
+                                              a1: (sum (nil? c3))
+                                              a2: (sum c3)})
+                               c1: c1
+                               c2: c2
+                               c5: (if (== a1 0) a2 0Nl)}))
+               c1: c1
+               c6: (if (and (nil? c6) (nil? n6)) 0 c6)})
+
