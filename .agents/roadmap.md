@@ -1,4 +1,526 @@
-# zuray roadmap
+# zuray: roadmap
 
-The stages to v0.1.0, each with its exit criteria. Each stage is tracked
-as a sub-issue of the repository's v0.1.0 issue.
+Status: approved 2026-12-29. Implements [design.md](design.md).
+Target: v0.1.0, the first CRAN release.
+Tracking: [v0.1.0 (#1)](https://github.com/pedrobtz/zuray/issues/1), with one
+sub-issue per stage.
+
+The go/no-go spike is done (2026-12-28, [design §9](design.md#9-the-spike-and-the-roadmap)).
+Its branches are throwaway; Stage 1 rebuilds the work properly.
+
+## Stages
+
+| Stage | Title | CI | Issue | Pull request | Done |
+| --- | --- | --- | --- | --- | --- |
+| 0 | [Package identity](#stage-0--package-identity) | quick | [#2](https://github.com/pedrobtz/zuray/issues/2) | | |
+| 1 | [Vendored engine](#stage-1--vendored-engine) | full | [#3](https://github.com/pedrobtz/zuray/issues/3) | | |
+| 2 | [Runtime and interrupts](#stage-2--runtime-and-interrupts) | full | [#4](https://github.com/pedrobtz/zuray/issues/4) | | |
+| 3 | [Tables and types](#stage-3--tables-and-types) | full | [#5](https://github.com/pedrobtz/zuray/issues/5) | | |
+| 4 | [Row verbs](#stage-4--row-verbs) | quick | [#6](https://github.com/pedrobtz/zuray/issues/6) | | |
+| 5 | [Groups, joins and pivot](#stage-5--groups-joins-and-pivot) | quick | [#7](https://github.com/pedrobtz/zuray/issues/7) | | |
+| 6 | [As-of and window joins](#stage-6--as-of-and-window-joins) | quick | [#8](https://github.com/pedrobtz/zuray/issues/8) | | |
+| 7 | [On-disk store](#stage-7--on-disk-store) | full | [#9](https://github.com/pedrobtz/zuray/issues/9) | | |
+| 8 | [Assurance](#stage-8--assurance) | quick | [#10](https://github.com/pedrobtz/zuray/issues/10) | | |
+| 9 | [Full CI](#stage-9--full-ci) | full | [#11](https://github.com/pedrobtz/zuray/issues/11) | | |
+| 10 | [v0.1.0 readiness](#stage-10--v010-readiness) | full | [#12](https://github.com/pedrobtz/zuray/issues/12) | | |
+| 11 | [Review](#stage-11--review) | full | [#13](https://github.com/pedrobtz/zuray/issues/13) | | |
+
+## Stage 0 — Package identity
+
+**Issue.** [#2](https://github.com/pedrobtz/zuray/issues/2), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zuray/issues/1).
+
+**CI.** `quick`.
+
+**Goal.** The package has its real metadata, and CI and the assurance file are
+ready for compiled code.
+
+**Work.**
+
+- `DESCRIPTION`: Title, Description, `Authors@R` with Anton Kundenko as `cph`
+  for Rayforce, `SystemRequirements: USE_C17`, and the test-only `Suggests`.
+- `inst/COPYRIGHTS`, and the `NEWS.md` heading.
+- `.agents/assurance.md` with kinds `compiled`, `untrusted-input`,
+  `lifecycle` and `emits`, and an `assurance.yaml` caller with
+  `ungated-jobs: fail`.
+- `R-CMD-check.yaml`: add the Windows R-devel runner row.
+- `tools/ci-run-tests.R`: runs the suite shuffled, prints its seed, and
+  measures coverage.
+
+**Tests.**
+
+- Shuffled runner: a deliberately failing test makes it exit non-zero, tried
+  once by hand and recorded in the pull request.
+
+**Exit criteria.**
+
+- The quick profile is green in under five minutes.
+- `assurance.yaml` passes, with every open row a `gap` that links an issue.
+- No placeholder text is left in `DESCRIPTION`.
+
+**Design.** The header, and [§2](design.md#2-scope).
+
+## Stage 1 — Vendored engine
+
+**Issue.** [#3](https://github.com/pedrobtz/zuray/issues/3), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zuray/issues/1).
+
+**CI.** `full — first compiled code and a vendored library, with Windows-only
+patches that the quick profile does not build`.
+
+**Goal.** Rayforce v3.6.0 compiles into the package on every platform, from
+sources anyone can reproduce, and passes upstream's own query tests.
+
+**Work.**
+
+- The vendored tree, its patches as separate files with reasons, the script
+  that fetches and patches it, and a verifier run by the shared `vendor.yml`.
+- Networking stubs, the output redirect with its worker queue, and the
+  fatal-error flag, all in first-party C that builds without R.
+- `tests/c/`: a C test binary that builds without R, and a runner for
+  upstream's `.rfl` files. It can see query results and errors, but not
+  R-level behaviour.
+- A CI job for the upstream suite on the patched and unpatched builds, run
+  only under the full profile. This time it builds upstream's standalone
+  program, so the 88 files that failed in both builds can run.
+- A symbol check on the built library, native-checks and gctorture callers.
+- Compiler caching for CI, and the cause of the 30 MB Linux install.
+
+**Tests.**
+
+- Vendored tree: upstream's tag plus exactly the recorded patches, by the
+  vendor verifier.
+- Query results: the unpatched build of the same tag, over upstream's `.rfl`
+  files, in the upstream-suite job.
+- Forbidden symbols: `nm -u` finds no `abort`, `exit`, `stdout` or `stderr`.
+  Seen to fail on an unpatched object.
+- Fatal-error flag: a forced failure at each patched `abort()` site returns
+  to the caller with the flag set, in `tests/c/test_host.c`.
+- Output from a worker: the exact text arrives once, on the main thread, in
+  `tests/c/test_host.c`.
+
+**Exit criteria.**
+
+- `R CMD check --as-cran` has no errors, warnings or notes on the full
+  profile.
+- Every `.rfl` file that passes only on the unpatched build is on the list of
+  known exceptions with its reason.
+- ASan, UBSan and Valgrind are clean over the C tests. A finding in upstream's
+  code is patched or filed upstream.
+- The quick profile finishes in under five minutes with the engine compiled,
+  or this roadmap records what was tuned and the time reached.
+
+**Design.** [§4.1](design.md#41-vendoring), [§4.2](design.md#42-build),
+[§4.4](design.md#44-what-crans-compiled-code-checks-flag); D3, D4, D5, D17.
+
+## Stage 2 — Runtime and interrupts
+
+**Issue.** [#4](https://github.com/pedrobtz/zuray/issues/4), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zuray/issues/1).
+
+**CI.** `full — native handles, worker threads and a Windows-only Ctrl-C path`.
+Dispatch gctorture at step 100 before merging.
+
+**Goal.** R starts one engine, runs Rayfall text in it, stops it with Ctrl-C,
+and survives errors and forks.
+
+**Work.**
+
+- `ray_runtime_info()`, `ray_set_threads()` and the start and unload of the
+  runtime, with two threads under `R CMD check`.
+- `ray_eval()` for source text, returning scalars, and an engine handle for
+  anything else until Stage 3.
+- Engine handles with finalisers, a guard against re-entry, and finalisers
+  that wait while a query runs.
+- Interrupt handling, including discarding the result.
+- The fork guard.
+- Classed errors for engine, fatal, interrupt and fork cases.
+- Test helpers: one starts a fresh R process and sends it Ctrl-C (`callr`),
+  on Windows too.
+
+**Tests.**
+
+- `ray_eval()` scalars: base R's answer to the same arithmetic, in
+  `test-eval.R`.
+- Engine error: classed, carrying upstream's message, and the next query is
+  still right, in `test-eval.R`.
+- Ctrl-C during a group-by, a sort and an as-of join: an R interrupt within
+  one second, no value returned, and the next query equal to its known
+  answer, in `test-interrupt.R`.
+- Interrupt after the engine has finished but before the return: result
+  discarded, in `test-interrupt.R`.
+- Threads: 1, 2 and the machine's maximum give the same grouped integer
+  sums; 0 and `NA` are refused, in `test-runtime.R`.
+- `.sys.exec`: a classed error, and the command did not run (it would have
+  created a file), in `test-eval.R`.
+- Fork: every entry point in a `parallel::mclapply()` child raises the fork
+  error, and the parent still answers correctly after the child exits, in
+  `test-fork.R`.
+- Handles: used after unload, released twice, and collected during a query,
+  in `test-handles.R`.
+- Out of memory: a query under a small address-space limit raises a classed
+  error and the session goes on, in `test-memory.R` (Linux).
+
+**Exit criteria.**
+
+- Every test above exists and was seen to fail.
+- `threadcheck` finds no R call on a worker thread.
+- Ctrl-C is tested on Windows. If CI cannot send it, the documentation and
+  `.agents/assurance.md` say that it is unverified there.
+- The handle row in `.agents/assurance.md` is filled.
+
+**Design.** [§4.3](design.md#43-runtime-and-global-state),
+[§4.5](design.md#45-interrupts); D13, D14, D15.
+
+## Stage 3 — Tables and types
+
+**Issue.** [#5](https://github.com/pedrobtz/zuray/issues/5), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zuray/issues/1).
+
+**CI.** `full — C code that allocates and protects R objects, which every later
+stage builds on`. Dispatch gctorture at step 100 before merging.
+
+**Goal.** Data frames go into the engine and come back unchanged, or are refused
+with an error that names the column.
+
+**Work.**
+
+- `ray_table()`, `as.data.frame()` and a tibble method, for every type in the
+  design.
+- `ray_eval(src, ...)` with R values bound as names, and tables returned.
+- The conversion loops in C that builds without R.
+- Classed errors for the refused values, and the `lossy` and `strings`
+  options.
+
+**Tests.**
+
+- Every type: `identical()` to the input after a round trip, with `NA`, zero
+  rows, one row, and dates before 1970 and 2000, in `test-types.R`.
+- What the engine really holds: Rayfall's printed value for known dates,
+  times and timestamps, so two opposite errors cannot cancel, in
+  `test-types.R`.
+- Refusals: `NA` in a logical, `""`, `Inf`, a fractional `Date` and
+  sub-millisecond `hms`, each at the first, middle and last row, and nothing
+  is left in the engine, in `test-refuse.R`.
+- `lossy = "null"`: the same columns with `NA` put in by hand, in
+  `test-refuse.R`.
+- `POSIXct`: 100,000 random microsecond stamps come back equal, in
+  `test-types.R`.
+- Integer limits: `.Machine$integer.max` and its negative, and the largest
+  and smallest `integer64`, in `test-types.R`.
+- Text: UTF-8, latin1 input, and names that are not valid R names, in
+  `test-types.R`.
+- `strings`: the named column is `STR` in the engine and comes back equal; an
+  unknown column name is refused, in `test-types.R`.
+- Hostile session (`LC_ALL=C`, `OutDec`, `scipen`, `digits`): the same
+  results, in `test-types.R`.
+
+**Exit criteria.**
+
+- Every type in design §6 has a round-trip test and, where it can be refused,
+  a refusal test.
+- ASan, Valgrind, rchk and the step-100 gctorture run are green.
+
+**Design.** [§6](design.md#6-types); D2, D11, D12, D16.
+
+## Stage 4 — Row verbs
+
+**Issue.** [#6](https://github.com/pedrobtz/zuray/issues/6), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zuray/issues/1).
+
+**CI.** `quick`.
+
+**Goal.** The translator from R expressions to Rayfall exists, and filter,
+select and sort use it with R's answers.
+
+**Work.**
+
+- The lazy query object, `ray_collect()` and `ray_explain()`.
+- The expression translator: column checks, safe names, null guards, integer
+  overflow, `%in%`, and the error for an unknown function.
+- The check for rebound builtins.
+- `ray_filter()`, `ray_select()` and `ray_arrange()`.
+- `helper-oracle.R`: runs one expression in the engine and in base R and
+  compares the two.
+
+**Tests.**
+
+- Every translated function: base R on the same data, over a grid of types
+  that includes `NA`, `NaN`, zero, negatives and empty columns, in
+  `test-translate.R`.
+- Random nested expressions from the supported set (fixed seed): base R, in
+  `test-translate.R`.
+- Integer overflow: results at `.Machine$integer.max` and one either side, in
+  `test-translate.R`.
+- Sort: `data.table::setorderv(na.last = TRUE)`, with ties and several keys,
+  in `test-arrange.R`.
+- Names: columns called `by`, `where`, `sum` and `Sepal.Length` give the same
+  result as plain names, in `test-names.R`.
+- Missing column, unsupported function, and a rebound `sum`: a classed error
+  that names it, in `test-translate.R`.
+- `ray_explain()`: the printed query, run through `ray_eval()`, gives the
+  same rows, in `test-explain.R`.
+
+**Exit criteria.**
+
+- Every function in design §5 that these verbs accept is in the grid.
+- Removing one null guard makes a test fail; shown in the pull request.
+
+**Design.** [§5](design.md#5-public-r-api-proposed),
+[§5.1](design.md#51-translation), [§5.2](design.md#52-matching-r); D7, D9, D10.
+
+## Stage 5 — Groups, joins and pivot
+
+**Issue.** [#7](https://github.com/pedrobtz/zuray/issues/7), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zuray/issues/1).
+
+**CI.** `quick`.
+
+**Goal.** Grouped aggregates, inner and left joins, and pivots match
+`data.table`.
+
+**Work.**
+
+- `ray_group()` with every aggregate in the design and `na.rm`.
+- `ray_join()` and `ray_pivot()`.
+
+**Tests.**
+
+- Each aggregate with `na.rm` true and false: `data.table`, over groups that
+  are all `NA`, partly `NA`, and of size one, in `test-group.R`.
+- `sd()`, `var()` and `mean()`: `data.table`, within a relative tolerance of
+  1e-9, in `test-group.R`.
+- `first()` and `last()` on columns with `NA`: `data.table`, in
+  `test-group.R`.
+- Integer sums past 2^31: `bit64` in `data.table`, in `test-group.R`.
+- Joins: `merge()` in `data.table`, with duplicate, missing and `NA` keys,
+  after sorting both sides, in `test-join.R`.
+- The same non-key column in both tables: a classed error, in `test-join.R`.
+- Pivot: `data.table::dcast()`, with missing cells, in `test-pivot.R`.
+
+**Exit criteria.**
+
+- Every aggregate in design §5 is compared with `data.table`.
+- A 1-million-row grouped sum, timed with and without the `NA` handling, is
+  reported in the pull request.
+
+**Design.** [§5](design.md#5-public-r-api-proposed),
+[§5.2](design.md#52-matching-r); D10.
+
+## Stage 6 — As-of and window joins
+
+**Issue.** [#8](https://github.com/pedrobtz/zuray/issues/8), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zuray/issues/1).
+
+**CI.** `quick`.
+
+**Goal.** The joins that justify the package match `data.table` on exact, early
+and missing times.
+
+**Work.**
+
+- `ray_asof_join()` and `ray_window_join()`.
+- Expression arguments computed as columns first, and `median` refused.
+- An upstream issue for each engine bug that is worked around, once the
+  maintainer agrees to file it.
+
+**Tests.**
+
+- As-of join: `data.table` rolling join, with equal times, a time before the
+  first quote, duplicate quote times, `NA` keys and unsorted input, in
+  `test-asof.R`.
+- Window join: `data.table` non-equi join with `by = .EACHI`, at the window's
+  exact edges and one nanosecond either side, and with empty windows, in
+  `test-window.R`.
+- Expression argument: the same join on a column computed beforehand, in
+  `test-window.R`.
+- `median` in a window: a classed error, in `test-window.R`.
+- Ctrl-C during a window join: no table is returned, in `test-interrupt.R`.
+
+**Exit criteria.**
+
+- Both joins match the oracle on random data with a fixed seed, for 1 and 2
+  threads.
+- The documentation states which end of the window is included, and a test
+  proves it.
+
+**Design.** [§5.2](design.md#52-matching-r); D1, D13.
+
+## Stage 7 — On-disk store
+
+**Issue.** [#9](https://github.com/pedrobtz/zuray/issues/9), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zuray/issues/1).
+
+**CI.** `full — reads files the package did not write, and mapped files behave
+differently on Windows`.
+
+**Goal.** A table written in one session opens in another without being loaded,
+and damaged files give an error, not a crash.
+
+**Work.**
+
+- `ray_write_splayed()`, with and without partitions, and `ray_open()`.
+- The format-version record and the refusal of newer ones.
+- What happens when a table is overwritten or deleted while it is open, on
+  each platform.
+- A fuzz harness for opening damaged stores. It starts from a valid store and
+  checks that every table it accepts has columns of equal length.
+
+**Tests.**
+
+- Round trip through a new R process: `identical()` to the input for every
+  type, in `test-store.R`.
+- Compatibility: unpatched upstream reads our store and we read upstream's,
+  in the upstream-suite job.
+- Every verb on an opened store: the same verb on the in-memory table, in
+  `test-store.R`.
+- Partitions: a filter on the date equals the in-memory filter, across an
+  empty and a missing date, in `test-store.R`.
+- Not loaded: the engine's heap in `ray_runtime_info()` grows by far less than
+  the table's size on open, in `test-store.R`.
+- Damage: a file cut at each header boundary and one byte either side, and a
+  missing column file, give a classed error, in `test-store-damage.R`.
+- Version: the current version opens and the next one is refused, in
+  `test-store-damage.R`.
+- Overwritten or deleted while open: the documented result on each platform,
+  in `test-store.R`.
+
+**Exit criteria.**
+
+- The fuzz harness runs in CI with a `reach-floor`, and no crash is open.
+- The store rows in `.agents/assurance.md` are filled.
+
+**Design.** [§7](design.md#7-the-splayed-and-partitioned-store); D6.
+
+## Stage 8 — Assurance
+
+**Issue.** [#10](https://github.com/pedrobtz/zuray/issues/10), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zuray/issues/1).
+
+**CI.** `quick`.
+
+**Goal.** Every check the assurance rules ask for runs, and its results have been
+read.
+
+**Work.**
+
+- `alloc-failure` over a short driver. It covers `malloc` in the package's own
+  code. The engine takes its memory from `mmap`, so Stage 2's memory-limit
+  test covers that part.
+- `mutation` on a schedule, over the package's own C and not the vendored
+  code.
+- Read the surviving mutants, the fuzz-reach gaps and the native coverage
+  gaps. File each missing oracle as an issue.
+
+**Tests.**
+
+- Each missing oracle found: a test that kills the mutant or covers the gap,
+  in the file of the behaviour it belongs to.
+
+**Exit criteria.**
+
+- `assurance.yaml` is green with every row filled.
+- Each remaining gap is closed, or moved under "After 0.1.0" with a reason.
+
+**Design.** [§8](design.md#8-testing-and-validation).
+
+## Stage 9 — Full CI
+
+**Issue.** [#11](https://github.com/pedrobtz/zuray/issues/11), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zuray/issues/1).
+
+**CI.** `full — closing stage`.
+
+**Goal.** The finished code passes everything the shared CI can run.
+
+**Work.**
+
+- Run the full profile and a step-100 gctorture run, and fix what they find.
+- Run the upstream suite again on the final patches.
+
+**Tests.**
+
+- Each fix: a test that failed before it, in the file of the behaviour it
+  belongs to.
+
+**Exit criteria.**
+
+- A full-profile run is green on the pull request, and a dispatched one is
+  green on the merge commit.
+- A dispatched step-100 gctorture run is green on the pull request's last
+  commit.
+
+**Design.** [§8](design.md#8-testing-and-validation),
+[§11](design.md#11-acceptance-criteria-for-v010).
+
+## Stage 10 — v0.1.0 readiness
+
+**Issue.** [#12](https://github.com/pedrobtz/zuray/issues/12), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zuray/issues/1).
+
+**CI.** `full — closing stage`.
+
+**Goal.** The package is ready to submit.
+
+**Work.**
+
+- `Version: 0.1.0`, `NEWS.md` and `cran-comments.md` with the CI legs as test
+  environments.
+- The README, and the Get started vignette with its code running.
+- The Linux installed size, explained or reduced.
+- Links and spelling clean.
+
+**Tests.**
+
+- The vignette and every example run in `R CMD check`.
+- Each design §11 criterion: the test that shows it, listed in the pull
+  request.
+
+**Exit criteria.**
+
+- `urlchecker::url_check()` and `spelling::spell_check_package()` are clean.
+- A full-profile run is green on the merge commit.
+
+**Design.** [§11](design.md#11-acceptance-criteria-for-v010).
+
+## Stage 11 — Review
+
+**Issue.** [#13](https://github.com/pedrobtz/zuray/issues/13), sub-issue of
+[v0.1.0](https://github.com/pedrobtz/zuray/issues/1).
+
+**CI.** `full — closing stage`.
+
+**Goal.** The release candidate has been reviewed twice and its findings fixed.
+
+**Work.**
+
+- `pkg-critical-review`, with one pull request that fixes its blocking and
+  required findings.
+- `pkg-cran-review`, run after those fixes.
+
+**Tests.**
+
+- Each finding fixed: a test that failed before the fix.
+
+**Exit criteria.**
+
+- Every blocking and required review issue is closed.
+- The CRAN review has no FAIL or WARN.
+- A full-profile run is green on the default branch.
+
+**Design.** [§11](design.md#11-acceptance-criteria-for-v010).
+
+## After 0.1.0
+
+- [Q2](design.md#12-open-questions), zero-copy columns: an optimisation, and
+  copying is simpler to get right first.
+- [Q3](design.md#12-open-questions), Rayforce's CSV and Parquet readers: the
+  family's own readers come first, so these stay test-only.
+- [Q4](design.md#12-open-questions), graph traversal and vector search: not
+  part of the case for the package.
+- [Q5](design.md#12-open-questions), a dplyr backend: waits for stable verbs.
+- [Q6](design.md#12-open-questions), a SQL front end: a project of its own.
+
+## Blocking open questions
+
+None. D15, D16 and D17 settled the last three on 2026-12-29.
