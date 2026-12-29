@@ -48,6 +48,14 @@
 - [`ray_pivot()`](https://pedrobtz.github.io/zuray/reference/ray_pivot.md)
   makes a wide table, with a column for each value of another one.
 
+- [`ray_asof_join()`](https://pedrobtz.github.io/zuray/reference/ray_asof_join.md)
+  puts beside each row the last row of another table at or before its
+  time, such as the quote in force at each trade. `NA` matches nothing.
+
+- [`ray_window_join()`](https://pedrobtz.github.io/zuray/reference/ray_window_join.md)
+  adds aggregates of the rows of another table in a window around each
+  row’s time. Both ends of the window are included, to the nanosecond.
+
 - The dates and times of the zutempo package go in and come back to the
   nanosecond. `times = "zutempo"` in
   [`ray_eval()`](https://pedrobtz.github.io/zuray/reference/ray_eval.md),

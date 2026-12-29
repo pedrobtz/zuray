@@ -2,6 +2,8 @@
 
 ## All functions
 
+- [`ray_asof_join()`](https://pedrobtz.github.io/zuray/reference/ray_asof_join.md)
+  : Match each row to the latest earlier one
 - [`ray_collect()`](https://pedrobtz.github.io/zuray/reference/ray_collect.md)
   [`ray_explain()`](https://pedrobtz.github.io/zuray/reference/ray_collect.md)
   [`as.data.frame(`*`<zuray_query>`*`)`](https://pedrobtz.github.io/zuray/reference/ray_collect.md)
@@ -26,5 +28,7 @@
   [`as.data.frame(`*`<zuray_table>`*`)`](https://pedrobtz.github.io/zuray/reference/ray_table.md)
   [`as_tibble(`*`<zuray_table>`*`)`](https://pedrobtz.github.io/zuray/reference/ray_table.md)
   : Data frames in the engine
+- [`ray_window_join()`](https://pedrobtz.github.io/zuray/reference/ray_window_join.md)
+  : Aggregate the rows around a time
 - [`zuray-conditions`](https://pedrobtz.github.io/zuray/reference/zuray-conditions.md)
   : Conditions zuray signals

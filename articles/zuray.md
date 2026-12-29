@@ -3,8 +3,8 @@
 zuray runs the Rayforce columnar engine inside R. It is for time-stamped
 tables: matching each trade to the latest quote, and querying tables on
 disk without loading them. This page shows the interface on a few
-trades. The as-of join and the store are not built yet: code without
-output shows what is planned.
+trades. The store is not built yet: code without output shows what is
+planned.
 
 ``` r
 
@@ -185,6 +185,30 @@ is a verb of its own because trade and quote times rarely match exactly.
 
 ray_asof_join(rt, ray_table(quotes), on = "Symbol", by_time = "Time") |>
   ray_collect()
+#>   Symbol                Time Price Qty  Bid
+#> 1    AAA 2026-01-05 09:30:01  10.1 100 10.0
+#> 2    BBB 2026-01-05 09:30:02  20.3  50 20.2
+#> 3    AAA 2026-01-05 09:30:05  10.2 200 10.1
+#> 4    BBB 2026-01-05 09:30:08  20.1  75 20.0
+```
+
+A window join aggregates all quotes near each trade. The window has two
+ends, relative to the time of the trade, and both are included.
+
+``` r
+
+before <- as.difftime(c(-5, 0), units = "secs")
+
+ray_window_join(
+  rt, ray_table(quotes), "Symbol", "Time", before,
+  quotes = n(), best = max(Bid)
+) |>
+  ray_collect()
+#>   Symbol                Time Price Qty quotes best
+#> 1    AAA 2026-01-05 09:30:01  10.1 100      1 10.0
+#> 2    BBB 2026-01-05 09:30:02  20.3  50      1 20.2
+#> 3    AAA 2026-01-05 09:30:05  10.2 200      2 10.1
+#> 4    BBB 2026-01-05 09:30:08  20.1  75      1 20.0
 ```
 
 ## Query a table on disk

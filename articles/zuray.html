@@ -64,8 +64,8 @@
 <p>zuray runs the Rayforce columnar engine inside R. It is for
 time-stamped tables: matching each trade to the latest quote, and
 querying tables on disk without loading them. This page shows the
-interface on a few trades. The as-of join and the store are not built
-yet: code without output shows what is planned.</p>
+interface on a few trades. The store is not built yet: code without
+output shows what is planned.</p>
 <div class="sourceCode" id="cb1"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://pedrobtz.github.io/zuray/">zuray</a></span><span class="op">)</span></span>
 <span></span>
@@ -203,8 +203,28 @@ that names the function, so a query never falls back to R unnoticed.</p>
 It is a verb of its own because trade and quote times rarely match
 exactly.</p>
 <div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="fu">ray_asof_join</span><span class="op">(</span><span class="va">rt</span>, <span class="fu"><a href="../reference/ray_table.html">ray_table</a></span><span class="op">(</span><span class="va">quotes</span><span class="op">)</span>, on <span class="op">=</span> <span class="st">"Symbol"</span>, by_time <span class="op">=</span> <span class="st">"Time"</span><span class="op">)</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu"><a href="../reference/ray_collect.html">ray_collect</a></span><span class="op">(</span><span class="op">)</span></span></code></pre></div>
+<code class="sourceCode R"><span><span class="fu"><a href="../reference/ray_asof_join.html">ray_asof_join</a></span><span class="op">(</span><span class="va">rt</span>, <span class="fu"><a href="../reference/ray_table.html">ray_table</a></span><span class="op">(</span><span class="va">quotes</span><span class="op">)</span>, on <span class="op">=</span> <span class="st">"Symbol"</span>, by_time <span class="op">=</span> <span class="st">"Time"</span><span class="op">)</span> <span class="op">|&gt;</span></span>
+<span>  <span class="fu"><a href="../reference/ray_collect.html">ray_collect</a></span><span class="op">(</span><span class="op">)</span></span>
+<span><span class="co">#&gt;   Symbol                Time Price Qty  Bid</span></span>
+<span><span class="co">#&gt; 1    AAA 2026-01-05 09:30:01  10.1 100 10.0</span></span>
+<span><span class="co">#&gt; 2    BBB 2026-01-05 09:30:02  20.3  50 20.2</span></span>
+<span><span class="co">#&gt; 3    AAA 2026-01-05 09:30:05  10.2 200 10.1</span></span>
+<span><span class="co">#&gt; 4    BBB 2026-01-05 09:30:08  20.1  75 20.0</span></span></code></pre></div>
+<p>A window join aggregates all quotes near each trade. The window has
+two ends, relative to the time of the trade, and both are included.</p>
+<div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">before</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/difftime.html" class="external-link">as.difftime</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="op">-</span><span class="fl">5</span>, <span class="fl">0</span><span class="op">)</span>, units <span class="op">=</span> <span class="st">"secs"</span><span class="op">)</span></span>
+<span></span>
+<span><span class="fu"><a href="../reference/ray_window_join.html">ray_window_join</a></span><span class="op">(</span></span>
+<span>  <span class="va">rt</span>, <span class="fu"><a href="../reference/ray_table.html">ray_table</a></span><span class="op">(</span><span class="va">quotes</span><span class="op">)</span>, <span class="st">"Symbol"</span>, <span class="st">"Time"</span>, <span class="va">before</span>,</span>
+<span>  quotes <span class="op">=</span> <span class="fu">n</span><span class="op">(</span><span class="op">)</span>, best <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/Extremes.html" class="external-link">max</a></span><span class="op">(</span><span class="va">Bid</span><span class="op">)</span></span>
+<span><span class="op">)</span> <span class="op">|&gt;</span></span>
+<span>  <span class="fu"><a href="../reference/ray_collect.html">ray_collect</a></span><span class="op">(</span><span class="op">)</span></span>
+<span><span class="co">#&gt;   Symbol                Time Price Qty quotes best</span></span>
+<span><span class="co">#&gt; 1    AAA 2026-01-05 09:30:01  10.1 100      1 10.0</span></span>
+<span><span class="co">#&gt; 2    BBB 2026-01-05 09:30:02  20.3  50      1 20.2</span></span>
+<span><span class="co">#&gt; 3    AAA 2026-01-05 09:30:05  10.2 200      2 10.1</span></span>
+<span><span class="co">#&gt; 4    BBB 2026-01-05 09:30:08  20.1  75      1 20.0</span></span></code></pre></div>
 </div>
 <div class="section level2">
 <h2 id="query-a-table-on-disk">Query a table on disk<a class="anchor" aria-label="anchor" href="#query-a-table-on-disk"></a>
@@ -212,7 +232,7 @@ exactly.</p>
 <p>A splayed table is a directory with one file per column.
 <code>ray_open()</code> maps those files instead of loading them, and
 the same verbs work on the result.</p>
-<div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
+<div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">dir</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/tempfile.html" class="external-link">tempdir</a></span><span class="op">(</span><span class="op">)</span>, <span class="st">"trades"</span><span class="op">)</span></span>
 <span><span class="fu">ray_write_splayed</span><span class="op">(</span><span class="va">rt</span>, <span class="va">dir</span><span class="op">)</span></span>
 <span></span>

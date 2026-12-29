@@ -50,7 +50,7 @@
 </div>
 <div class="section level2">
 <h2 id="current-state">Current state<a class="anchor" aria-label="anchor" href="#current-state"></a></h2>
-<p>Stages 0 to 5 of <a href=".agents/roadmap.html">.agents/roadmap.md</a> are done: Rayforce is vendored, R runs Rayfall text in it, data frames go in and come back, with zutempo’s times to the nanosecond, and the verbs build queries on rows, groups and two tables. Exported: <code><a href="reference/ray_table.html">ray_table()</a></code>, <code><a href="reference/ray_eval.html">ray_eval()</a></code>, <code><a href="reference/ray_filter.html">ray_filter()</a></code>, <code><a href="reference/ray_filter.html">ray_select()</a></code>, <code><a href="reference/ray_filter.html">ray_arrange()</a></code>, <code><a href="reference/ray_group.html">ray_group()</a></code>, <code><a href="reference/ray_join.html">ray_join()</a></code>, <code><a href="reference/ray_pivot.html">ray_pivot()</a></code>, <code><a href="reference/ray_collect.html">ray_collect()</a></code>, <code><a href="reference/ray_collect.html">ray_explain()</a></code>, <code><a href="reference/ray_runtime_info.html">ray_runtime_info()</a></code>, <code><a href="reference/ray_runtime_info.html">ray_set_threads()</a></code>. A table and a query have <code><a href="https://rdrr.io/r/base/as.data.frame.html" class="external-link">as.data.frame()</a></code> and <code>as_tibble()</code> methods. There are no as-of or window joins and no store on disk yet.</p>
+<p>Stages 0 to 6 of <a href=".agents/roadmap.html">.agents/roadmap.md</a> are done: Rayforce is vendored, R runs Rayfall text in it, data frames go in and come back, with zutempo’s times to the nanosecond, and the verbs build queries on rows, groups and two tables, by equal keys and by time. Exported: <code><a href="reference/ray_table.html">ray_table()</a></code>, <code><a href="reference/ray_eval.html">ray_eval()</a></code>, <code><a href="reference/ray_filter.html">ray_filter()</a></code>, <code><a href="reference/ray_filter.html">ray_select()</a></code>, <code><a href="reference/ray_filter.html">ray_arrange()</a></code>, <code><a href="reference/ray_group.html">ray_group()</a></code>, <code><a href="reference/ray_join.html">ray_join()</a></code>, <code><a href="reference/ray_asof_join.html">ray_asof_join()</a></code>, <code><a href="reference/ray_window_join.html">ray_window_join()</a></code>, <code><a href="reference/ray_pivot.html">ray_pivot()</a></code>, <code><a href="reference/ray_collect.html">ray_collect()</a></code>, <code><a href="reference/ray_collect.html">ray_explain()</a></code>, <code><a href="reference/ray_runtime_info.html">ray_runtime_info()</a></code>, <code><a href="reference/ray_runtime_info.html">ray_set_threads()</a></code>. A table and a query have <code><a href="https://rdrr.io/r/base/as.data.frame.html" class="external-link">as.data.frame()</a></code> and <code>as_tibble()</code> methods. There is no store on disk yet.</p>
 </div>
 <div class="section level2">
 <h2 id="versions-and-dependents">Versions and dependents<a class="anchor" aria-label="anchor" href="#versions-and-dependents"></a></h2>
@@ -90,7 +90,11 @@
 <li>
 <code>R/group.R</code>: <code><a href="reference/ray_group.html">ray_group()</a></code>. An aggregate becomes the engine’s own in an inner <code>select</code> and a guard on it in an outer one (<code>aggregate_node()</code>).</li>
 <li>
-<code>R/join.R</code>: <code><a href="reference/ray_join.html">ray_join()</a></code>. <code>join_sides()</code> prepares two queries for any of the engine’s joins: new ids for <code>y</code>, keys of one type.</li>
+<code>R/join.R</code>: <code><a href="reference/ray_join.html">ray_join()</a></code>. <code>join_sides()</code> prepares two queries for any of the engine’s joins: new ids for <code>y</code>, keys of one type, which <code>type_of</code> chooses.</li>
+<li>
+<code>R/asof.R</code>: <code><a href="reference/ray_asof_join.html">ray_asof_join()</a></code>, and <code>time_keys()</code>, the keys of both joins by time.</li>
+<li>
+<code>R/window.R</code>: <code><a href="reference/ray_window_join.html">ray_window_join()</a></code>. <code>window_ends()</code> makes the window’s width digits, and <code>window_bounds()</code> each row’s first and last time. <code>window_node()</code> takes the place of <code>aggregate_node()</code> where the engine is wrong in a window.</li>
 <li>
 <code>R/pivot.R</code>: <code><a href="reference/ray_pivot.html">ray_pivot()</a></code>. It runs a query for the names of the columns; no other verb runs one.</li>
 <li>
@@ -152,6 +156,12 @@
 <li>
 <strong>An engine function passed as an argument</strong> is a <code>rayfall_function()</code> in the tree, or the check for rebound ones does not see it.</li>
 <li>
+<strong>A window join takes only a column made before, <code>h1</code> and so on</strong>: the engine drops an expression in silence. And an aggregate that is right in <code><a href="reference/ray_group.html">ray_group()</a></code> can be wrong there; the reasons are in design §5.2. Test a new one with <code>expect_window_like_dt()</code>.</li>
+<li>
+<strong>A window’s width is never a double on the way to the engine</strong>, unless it was given as one. <code>window_ends()</code> has the engine split it in two exact parts.</li>
+<li>
+<strong><code>asof-join</code> is not told that a time is of 32 bits</strong>: it reads 64. <code>time_type()</code> widens it.</li>
+<li>
 <strong>The engine sorts -0 before 0</strong>, so a double is sorted as <code>x + 0.0</code>.</li>
 <li>
 <strong>An untranslatable function in a verb is an error that names it</strong>, never a silent fallback to R (§5, D7).</li>
@@ -163,7 +173,7 @@
 <li>
 <code>helper-table.R</code>: <code>column_types()</code> has a column of every type, for loops over them all; add a new type there. A test that needs zutempo begins with <code>skip_without_zutempo()</code>. <code>engine_text()</code> is what the engine prints, the oracle against two opposite errors. <code>refused()</code> also checks that nothing stayed in the engine.</li>
 <li>
-<code>helper-oracle.R</code>: <code>expect_like_r()</code> runs expressions in the engine, as columns and as filters, and in base R. <code>edge_values()</code> has the values of each kind that the rules turn on, and <code>expect_pairs_like_r()</code> tries every pair of two kinds. A new function in <code>translators</code> goes in this grid and in <code>random_expr()</code>. Compare 64-bit integers as text: to <code><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical()</a></code> many are one NaN. For <code>%%</code> and <code>%/%</code> of doubles the oracle is <code>exact_division()</code>: R’s own differ between x86_64 and arm64, so a green local run says nothing about CI there. <code>expect_groups_like_dt()</code> and <code>expect_joins_like_dt()</code> compare with data.table, which works only when called from outside a package’s namespace (<code>by_groups()</code>).</li>
+<code>helper-oracle.R</code>: <code>expect_like_r()</code> runs expressions in the engine, as columns and as filters, and in base R. <code>edge_values()</code> has the values of each kind that the rules turn on, and <code>expect_pairs_like_r()</code> tries every pair of two kinds. A new function in <code>translators</code> goes in this grid and in <code>random_expr()</code>. Compare 64-bit integers as text: to <code><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical()</a></code> many are one NaN. For <code>%%</code> and <code>%/%</code> of doubles the oracle is <code>exact_division()</code>: R’s own differ between x86_64 and arm64, so a green local run says nothing about CI there. <code>expect_groups_like_dt()</code> and <code>expect_joins_like_dt()</code> compare with data.table, which works only when called from outside a package’s namespace (<code>by_groups()</code>). <code>expect_asof_like_dt()</code> and <code>expect_window_like_dt()</code> do so for the joins by time, and need bit64 too.</li>
 <li>
 <code>tests/c/test_convert.c</code>: the conversion loops, at the limits of each type.</li>
 <li>

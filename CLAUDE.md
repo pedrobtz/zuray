@@ -34,11 +34,12 @@ the package); the others are proposals.
 
 ## Current state
 
-Stages 0 to 5 of
+Stages 0 to 6 of
 [.agents/roadmap.md](https://pedrobtz.github.io/zuray/.agents/roadmap.md)
 are done: Rayforce is vendored, R runs Rayfall text in it, data frames
 go in and come back, with zutempo’s times to the nanosecond, and the
-verbs build queries on rows, groups and two tables. Exported:
+verbs build queries on rows, groups and two tables, by equal keys and by
+time. Exported:
 [`ray_table()`](https://pedrobtz.github.io/zuray/reference/ray_table.md),
 [`ray_eval()`](https://pedrobtz.github.io/zuray/reference/ray_eval.md),
 [`ray_filter()`](https://pedrobtz.github.io/zuray/reference/ray_filter.md),
@@ -46,6 +47,8 @@ verbs build queries on rows, groups and two tables. Exported:
 [`ray_arrange()`](https://pedrobtz.github.io/zuray/reference/ray_filter.md),
 [`ray_group()`](https://pedrobtz.github.io/zuray/reference/ray_group.md),
 [`ray_join()`](https://pedrobtz.github.io/zuray/reference/ray_join.md),
+[`ray_asof_join()`](https://pedrobtz.github.io/zuray/reference/ray_asof_join.md),
+[`ray_window_join()`](https://pedrobtz.github.io/zuray/reference/ray_window_join.md),
 [`ray_pivot()`](https://pedrobtz.github.io/zuray/reference/ray_pivot.md),
 [`ray_collect()`](https://pedrobtz.github.io/zuray/reference/ray_collect.md),
 [`ray_explain()`](https://pedrobtz.github.io/zuray/reference/ray_collect.md),
@@ -53,8 +56,7 @@ verbs build queries on rows, groups and two tables. Exported:
 [`ray_set_threads()`](https://pedrobtz.github.io/zuray/reference/ray_runtime_info.md).
 A table and a query have
 [`as.data.frame()`](https://rdrr.io/r/base/as.data.frame.html) and
-`as_tibble()` methods. There are no as-of or window joins and no store
-on disk yet.
+`as_tibble()` methods. There is no store on disk yet.
 
 ## Versions and dependents
 
@@ -119,7 +121,15 @@ CI.
 - `R/join.R`:
   [`ray_join()`](https://pedrobtz.github.io/zuray/reference/ray_join.md).
   `join_sides()` prepares two queries for any of the engine’s joins: new
-  ids for `y`, keys of one type.
+  ids for `y`, keys of one type, which `type_of` chooses.
+- `R/asof.R`:
+  [`ray_asof_join()`](https://pedrobtz.github.io/zuray/reference/ray_asof_join.md),
+  and `time_keys()`, the keys of both joins by time.
+- `R/window.R`:
+  [`ray_window_join()`](https://pedrobtz.github.io/zuray/reference/ray_window_join.md).
+  `window_ends()` makes the window’s width digits, and `window_bounds()`
+  each row’s first and last time. `window_node()` takes the place of
+  `aggregate_node()` where the engine is wrong in a window.
 - `R/pivot.R`:
   [`ray_pivot()`](https://pedrobtz.github.io/zuray/reference/ray_pivot.md).
   It runs a query for the names of the columns; no other verb runs one.
@@ -208,6 +218,17 @@ Fixed by the design. Add others when a stage establishes them.
   can.
 - **An engine function passed as an argument** is a `rayfall_function()`
   in the tree, or the check for rebound ones does not see it.
+- **A window join takes only a column made before, `h1` and so on**: the
+  engine drops an expression in silence. And an aggregate that is right
+  in
+  [`ray_group()`](https://pedrobtz.github.io/zuray/reference/ray_group.md)
+  can be wrong there; the reasons are in design §5.2. Test a new one
+  with `expect_window_like_dt()`.
+- **A window’s width is never a double on the way to the engine**,
+  unless it was given as one. `window_ends()` has the engine split it in
+  two exact parts.
+- **`asof-join` is not told that a time is of 32 bits**: it reads 64.
+  `time_type()` widens it.
 - **The engine sorts -0 before 0**, so a double is sorted as `x + 0.0`.
 - **An untranslatable function in a verb is an error that names it**,
   never a silent fallback to R (§5, D7).
@@ -237,6 +258,8 @@ Fixed by the design. Add others when a stage establishes them.
   nothing about CI there. `expect_groups_like_dt()` and
   `expect_joins_like_dt()` compare with data.table, which works only
   when called from outside a package’s namespace (`by_groups()`).
+  `expect_asof_like_dt()` and `expect_window_like_dt()` do so for the
+  joins by time, and need bit64 too.
 - `tests/c/test_convert.c`: the conversion loops, at the limits of each
   type.
 - `tests/c/test_host.c`: the host side, and every place a patch changed.

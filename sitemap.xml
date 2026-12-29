@@ -9,6 +9,7 @@
 <url><loc>https://pedrobtz.github.io/zuray/index.html</loc></url>
 <url><loc>https://pedrobtz.github.io/zuray/news/index.html</loc></url>
 <url><loc>https://pedrobtz.github.io/zuray/reference/index.html</loc></url>
+<url><loc>https://pedrobtz.github.io/zuray/reference/ray_asof_join.html</loc></url>
 <url><loc>https://pedrobtz.github.io/zuray/reference/ray_collect.html</loc></url>
 <url><loc>https://pedrobtz.github.io/zuray/reference/ray_eval.html</loc></url>
 <url><loc>https://pedrobtz.github.io/zuray/reference/ray_filter.html</loc></url>
@@ -17,6 +18,7 @@
 <url><loc>https://pedrobtz.github.io/zuray/reference/ray_pivot.html</loc></url>
 <url><loc>https://pedrobtz.github.io/zuray/reference/ray_runtime_info.html</loc></url>
 <url><loc>https://pedrobtz.github.io/zuray/reference/ray_table.html</loc></url>
+<url><loc>https://pedrobtz.github.io/zuray/reference/ray_window_join.html</loc></url>
 <url><loc>https://pedrobtz.github.io/zuray/reference/zuray-conditions.html</loc></url>
 <url><loc>https://pedrobtz.github.io/zuray/reference/zuray-package.html</loc></url>
 </urlset>
