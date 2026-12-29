@@ -43,7 +43,8 @@ not an oracle.
 | --- | --- | --- |
 | Rayfall source run by `ray_eval()` | base R's answer to the same arithmetic and grouped sums | `test-eval.R`, `test-runtime.R`; upstream's own `.rfl` files in upstream-suite.yaml |
 | Values copied between R and the engine | round trip by `identical()`, and against two opposite errors the engine's printed form of known dates, times, numbers and text | `test-types.R`, `test-values.R`; without R `tests/c/test_convert.c` |
-| Values that one side cannot hold | the row they were put in, and the engine's memory and symbols as before | `test-refuse.R`; `in_first_bad` in `tests/c/test_convert.c` |
+| Values that one side cannot hold | the row they were put in, and the engine's memory and symbols as before | `test-refuse.R`, `test-zutempo.R`; `in_first_bad`, `zt_first_bad` and `zt_invalid` in `tests/c/test_convert.c` |
+| zutempo's storage, read and made by zuray | zutempo's own constructors, accessors and `temporal_round()`; the engine's printed form of known times; 100,000 random nanoseconds against `epoch_nanoseconds()` | `test-zutempo.R`; without R `zt_known`, `zt_out` and `zt_there_and_back` in `tests/c/test_convert.c` |
 | 64-bit integers handed to zuint | known digits, printed by zuint | `test-eval.R`, `test-types.R` |
 | Splayed and partitioned store, written | unpatched upstream Rayforce reads it | gap #9 |
 | Splayed and partitioned store, opened | round trip through a new R process, and upstream's own files | gap #9 |
@@ -77,6 +78,10 @@ cannot apply.
 | `difftime`, ± (2^63 - 1) ns | seconds | the same three |
 | `Date`, 2000-01-01 ± (2^31 - 1) days | days since 1970 | the same three, one day either side |
 | `hms`, ± (2^31 - 1) ms | seconds | the same three, one millisecond either side |
+| `instant`, 1707-09-22T00:12:43.145224193Z to 2292-04-10T23:47:16.854775807Z | nanoseconds | `zt_limits` in `tests/c/test_convert.c` and `test-zutempo.R`, one nanosecond either side |
+| `duration`, ± (2^63 - 1) ns | nanoseconds | the same two, one nanosecond either side; in C also each unit's largest number |
+| `plain_date`, -271821-04-19 to +275760-09-13 | days | the same two, one day either side; read from the engine, `zt_out` too |
+| `plain_time`, 00:00 to 23:59:59.999 | milliseconds | `zt_limits` one nanosecond either side; read from the engine, `zt_out` and `test-zutempo.R`, one millisecond either side |
 | Values in `ray_eval(src, ...)`, 64 | values | `test-values.R`: 64 and 65 |
 | Rows of a data frame, 2^31 - 1 | rows | `test-refuse.R`: 2^31, with the number faked; no test makes 2^31 - 1 |
 <!-- markdownlint-enable MD013 -->

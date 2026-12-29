@@ -519,6 +519,30 @@ engine's, so they pass without rounding (D19, 2026-12-29).
   as a moment. `plain_year_month` and `plain_month_day` have no engine type.
 - **`zutempo` is in `Suggests`.** `times = "zutempo"` without it is an error.
 
+Decided in Stage 3b (2026-12-29):
+
+- **`times` is `NULL` by default**, not `"base"`: a column that went in as
+  zutempo's comes back so, and `"base"` would promise otherwise. A value named
+  `times` cannot be given to `ray_eval()`, as one named `src` cannot. Anything
+  else than `NULL` and `"zutempo"`, and `"zutempo"` without the package, is a
+  `zuray_argument_error`, raised before the text runs.
+- **zuray reads and makes the storage of the classes itself**, in C, as
+  zutempo's design has it in §4.1. zutempo offers no C interface yet. So a table
+  with zutempo's columns comes back also where zutempo is not installed: the same
+  values and classes, with a `zuray_zutempo_warning`. `test-zutempo.R` fails if
+  the storage changes, and `times = "zutempo"` asks for 0.1.0, the first release.
+- **What is read is checked.** A second that is not whole, nanoseconds outside 0
+  to 999,999,999, a duration with two signs or with fields that differ in length,
+  or a value outside its class's own range is a `zuray_value_error`. `lossy`
+  does not apply, since zutempo has no infinite time.
+- **On the way out a value can be one that zutempo has not.** A `TIME` before
+  midnight or past 24 hours is no `plain_time`, and a `DATE` outside the years
+  -271,821 to 275,760 no `plain_date`. Each is a `zuray_value_error` with the
+  column and the row. Every `TIMESTAMP` is an `instant` and every `TIMESPAN` a
+  `duration`.
+- **With `times = "zutempo"` the R side of a base R column is dropped**: its
+  class, time zone, units and storage. Names of its elements stay.
+
 ## 7. The splayed and partitioned store
 
 A splayed table is a directory with one file per column, and a

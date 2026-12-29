@@ -16,7 +16,7 @@ Its branches are throwaway; Stage 1 rebuilds the work properly.
 | 1 | [Vendored engine](#stage-1--vendored-engine) | full | [#3](https://github.com/pedrobtz/zuray/issues/3) | [#16](https://github.com/pedrobtz/zuray/pull/16) | 2026-12-29 |
 | 2 | [Runtime and interrupts](#stage-2--runtime-and-interrupts) | full | [#4](https://github.com/pedrobtz/zuray/issues/4) | [#18](https://github.com/pedrobtz/zuray/pull/18) | 2026-12-29 |
 | 3 | [Tables and types](#stage-3--tables-and-types) | full | [#5](https://github.com/pedrobtz/zuray/issues/5) | [#19](https://github.com/pedrobtz/zuray/pull/19) | 2026-12-29 |
-| 3b | [Exact times with zutempo](#stage-3b--exact-times-with-zutempo) | full | [#20](https://github.com/pedrobtz/zuray/issues/20) | | |
+| 3b | [Exact times with zutempo](#stage-3b--exact-times-with-zutempo) | full | [#20](https://github.com/pedrobtz/zuray/issues/20) | | 2026-12-29 |
 | 4 | [Row verbs](#stage-4--row-verbs) | quick | [#6](https://github.com/pedrobtz/zuray/issues/6) | | |
 | 5 | [Groups, joins and pivot](#stage-5--groups-joins-and-pivot) | quick | [#7](https://github.com/pedrobtz/zuray/issues/7) | | |
 | 6 | [As-of and window joins](#stage-6--as-of-and-window-joins) | quick | [#8](https://github.com/pedrobtz/zuray/issues/8) | | |
@@ -358,6 +358,15 @@ later stages keep their numbers.
 - ASan, Valgrind, rchk and the step-100 gctorture run are green.
 
 **Design.** [§6.1](design.md#61-exact-times-with-zutempo); D19.
+
+**For Stage 4.** `ray_collect(q, times = NULL)` calls `check_times()` first, so
+that a missing zutempo is an error before the query runs, and gives its answer to
+`frame_out(handle, call, times = )`. A column that a verb passes on unchanged
+should keep its template, or an `instant` comes back as a `POSIXct`.
+`frame_out()` takes the templates from the handle, and a query's result has none:
+carry them in the lazy query, by column, and only for a column whose engine type
+is still the same. `is_exact()` decides per column from the type, the template
+and `times`; `copy_out()` takes its answer.
 
 ## Stage 4 — Row verbs
 
