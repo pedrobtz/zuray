@@ -557,10 +557,15 @@ and missing times.
 - Ctrl-C does not stop an as-of join, nor the sort in a window join
   ([§4.5](design.md#45-interrupts)). The result is dropped, but late: after up to 7.3 s
   for 10 million rows in no order. The documentation says so. The acceptance
-  criterion of one second (design §11) does not hold for these.
+  criterion of one second (design §11) does not hold for these. **Resolved**
+  (2026-12-29) by [#30](https://github.com/pedrobtz/zuray/pull/30), a pull request
+  between this stage and the next that also mends the crash of
+  [#27](https://github.com/pedrobtz/zuray/issues/27).
 
 **For Stage 7.** Neither join has been tried on a table from a store, mapped or
-partitioned. A window join reads `y` more than once, by the name `y` in its text. Two
+partitioned. `ray_asof_join()` sorts a copy of `y` in memory unless its times are in
+order from the first row to the last. A store in order within each symbol or day alone
+is not, although the engine could join it as it is (`in_order()` in `R/asof.R`; #30). A window join reads `y` more than once, by the name `y` in its text. Two
 rules for new queries: `every_row()` in `R/window.R` keeps the type of a constant where
 there are no rows; and a column made from another new one in the same `select` loses its
 type there, so make it in a `select` around that one, as `with_later()` does.

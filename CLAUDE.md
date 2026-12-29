@@ -101,6 +101,7 @@ and run `kill` and `rm`. `tests/c/rfl-suite.sh` refuses outside CI.
 - `R/join.R`: `ray_join()`. `join_sides()` prepares two queries for any of the
   engine's joins: new ids for `y`, keys of one type, which `type_of` chooses.
 - `R/asof.R`: `ray_asof_join()`, and `time_keys()`, the keys of both joins by time.
+  `in_order()` sorts `y` first, for speed alone: the answer is the same without it.
 - `R/window.R`: `ray_window_join()`. `window_ends()` makes the window's width digits,
   and `window_bounds()` each row's first and last time. `window_node()` takes the
   place of `aggregate_node()` where the engine is wrong in a window.
@@ -172,9 +173,10 @@ Fixed by the design. Add others when a stage establishes them.
   column's id again for another one, and put helper columns first (§5).
 - **The engine's aggregates skip nulls**, `first` and `last` too, but not `false`.
   A sum of 64-bit integers wraps round in silence (§5.2).
-- **Never put one of the engine's aggregates in the argument of another.** By two
-  keys, `min` and `max` of a `STR` column beside it are then null or a bad pointer,
-  and reading them can crash R. No verb does it, but the text of `ray_eval()` can.
+- **No verb puts one of the engine's aggregates in the argument of another**: they
+  refuse it, a choice for the API (§5.2). It once could crash R (#27, patch 0009), and
+  the engine takes another way there, one group at a time, which no comparison with
+  data.table covers.
 - **An engine function passed as an argument** is a `rayfall_function()` in the
   tree, or the check for rebound ones does not see it.
 - **A window join takes only a column made before, `h1` and so on**: the engine drops
@@ -217,6 +219,8 @@ Fixed by the design. Add others when a stage establishes them.
   programs run one process per case (`cases.h`), because the fatal flag cannot
   be cleared. `domain_shim.c`
   and `eval_shim.c` include an engine file and make chosen calls in it fail.
+  `join_shim.c` and `query_shim.c` raise a cancel at a chosen look for one: a new
+  loop over rows in a patch goes in `cancel_asof` or `cancel_window`.
 - `tests/c/rfl.c`: runs one of upstream's 1,417 `.rfl` files. CI runs them all
   on this build and on upstream's own; `tests/c/rfl-known.txt` lists, with
   reasons, the files that pass only there and the line where each stops, and
@@ -263,6 +267,8 @@ with its reason at the top, are in `tools/patches/`:
 | 0006 | mark GNU extensions, which `-pedantic` warns about |
 | 0007 | `RAY_NO_SHELL`: `.sys.exec` and `.sys.cmd` run no shell command |
 | 0008 | a builtin that cannot be allocated is a fatal error, not a bad one |
+| 0009 | text from `min`, `max` and `mode` where groups are taken one by one (#27) |
+| 0010 | as-of and window joins look for a cancel, and free what they hold |
 
 The C test build keeps the shell (`-DZURAY_SHELL`), which upstream's tests use.
 
