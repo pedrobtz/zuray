@@ -293,15 +293,16 @@ second and prints its times. It uses fewer rows on a build where one query
 takes over half a second, such as the one for coverage. The spike's
 40-million-row sort took up to 1.45 s.
 
-**An as-of join does not stop** (Stage 6, 2026-12-29). The engine looks for no
-interrupt in it, so Ctrl-C takes effect when the join is done. The runs above did not
-show that, because their rows were in the order of time, which is fast. In no order,
-10 million rows on an M-series Mac took 7.7 s, and a Ctrl-C in the first 0.3 s was
-heard after 7.3 s. In order the same join took 0.4 s, and 40 million rows 2.4 s. A
-window join is the same while it sorts `y`, up to 1.8 s there, and stops at once after
-that. The result is dropped in all cases. `ray_arrange()` before the join helps, and
-the documentation says so: both tables sorted, and then joined, took 1.4 s. The engine
-is not patched for this; whether to is open.
+**The as-of and window joins listen throughout** (2026-12-29, #30). As vendored the
+engine looked for no interrupt in an as-of join, nor while a window join sorts `y`. In
+runs with 10 million rows in no order on an M-series Mac a Ctrl-C was heard after up to
+19 s, and in the sort after up to 5 s. Patch 0010 looks once in 65,536 rows, as the
+engine's other serial loops do, and there also calls the progress callback, on the main
+thread alone. In the same runs it is now heard within 0.02 s. The cost is about 1% of
+an as-of join, and none that could be measured in a window join. It looks too where the
+join searches an index of parts for each symbol (§5), and where it asks of each row
+whether a key is null: a build without optimisation needs over a second for that. To
+the engine too a cancelled join is now an error, which has freed what it held.
 
 An interrupt is not an error. R code gets a condition of the classes
 `zuray_interrupt` and `interrupt`, and then the top level, as from R's own
@@ -434,6 +435,17 @@ Decided in Stage 6, for as-of and window joins (2026-12-29):
   `mult = "last"`. The time in the result is that of `x`.
 - **`NULL` in place of keys makes all rows candidates**, in `on` and `.on`. They have
   no default, so that nobody forgets them.
+- **`ray_asof_join()` sorts `y` by its time first, unless it is in order** (2026-12-29,
+  #30). Otherwise the engine sorts both tables, on one thread. `xasc` keeps the order
+  of equal rows, so the matches are the same. With 5 million rows in each table, on an
+  M-series Mac, a join in no order took 0.9 s instead of 8.9 s, and with eight more
+  columns in `y` 1.9 s instead of 9.2 s. In order of time it took 0.27 s both ways, and
+  with the eight columns 0.37 s instead of 0.36 s. The sorted copy takes memory.
+- **It does not sort by the keys as well** (2026-12-29, #30). For 1,000 keys that took
+  0.6 s. But `xasc` by several columns leaves an index of parts on the first, in which
+  the engine looks for a symbol from the first part on: with 100,000 symbols in a
+  million rows the join took 16 s, and 0.7 s without any sort. The engine's own text
+  can still meet this, and so could a table from a store.
 - **A time is a date-time, a date, a time of day, a duration, an integer or an
   `int64`.** The two times match in type as keys do. A double is refused, as a time and
   as a key, and so is text in `STR`: the engine takes neither.
@@ -531,6 +543,11 @@ rules differ:
 - **`first` and `last` (2026-12-29).** The engine's skip nulls too. The first of
   `(nil? x)`, which has none, says whether the first value was one. So the route by
   row numbers, which was planned here, is not needed.
+- **An aggregate in the argument of another (2026-12-29, #27).** The verbs refuse it.
+  That is a choice for a clear API, not a guard. As vendored the engine could crash on
+  text beside one: where it takes the groups one by one, `min`, `max` and `mode` of a
+  `STR` column wrote no value and left what the memory had held. Any output with a
+  value for each row led there too. Patch 0009 mends it, for the text of `ray_eval()`.
 - **Aggregates of no values (2026-12-29).** `sum` is 0, and all others are `NA`:
   the engine has no infinite number for R's `min()` and `max()`, and no `NaN` for
   its `mean()`. There is no warning, for a query cannot tell R of one group.
@@ -851,7 +868,8 @@ past patches that upstream could accept.
 - The verbs match the `data.table` oracle on the test corpus.
 - A splayed table written in one session opens and queries in another.
 - Ctrl-C stops a long query within a second and leaves the session
-  usable. A sort of tens of millions of rows may take longer.
+  usable. A sort of tens of millions of rows may take longer. Since
+  2026-12-29 (#30) this holds for as-of and window joins in no order too.
 - An interrupted query never returns a table.
 
 ## 12. Open questions

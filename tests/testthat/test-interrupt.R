@@ -43,6 +43,46 @@ test_that("Ctrl-C stops a window join, whose table would have wrong rows", {
   expect_interrupted(result, function(n) 41 * n - 820)
 })
 
+test_that("Ctrl-C stops an as-of join while it sorts", {
+  skip_on_cran() # it needs a machine that is not busy
+  skip_if_not_installed("callr")
+  # As above, but neither table is in order.
+  result <- interrupt_query(
+    "(set q (table [s ts b] (list (take 'a n) (* 2 zt_i) zt_i)))
+     (set r (table [s ts] (list (take 'a n) (+ 1 (* 2 (reverse zt_i))))))",
+    "(sum (at (asof-join [s ts] r q) 'b))",
+    rows = 3e6
+  )
+  expect_interrupted(result, function(n) sum(as.numeric(seq_len(n) - 1)))
+})
+
+test_that("Ctrl-C stops an as-of join while it sorts one table alone", {
+  skip_on_cran() # it needs a machine that is not busy
+  skip_if_not_installed("callr")
+  # The second is in order. Then the engine sorts the rows of each key apart.
+  result <- interrupt_query(
+    "(set q (table [s ts b] (list (take 'a n) (* 2 (til n)) (til n))))
+     (set r (table [s ts] (list (take 'a n) (+ 1 (* 2 zt_i)))))",
+    "(sum (at (asof-join [s ts] r q) 'b))",
+    rows = 1e7
+  )
+  expect_interrupted(result, function(n) sum(as.numeric(seq_len(n) - 1)))
+})
+
+test_that("Ctrl-C stops a window join while it sorts", {
+  skip_on_cran() # it needs a machine that is not busy
+  skip_if_not_installed("callr")
+  # Few windows, so nearly all of the time is for the sort. Each has 41 rows.
+  result <- interrupt_query(
+    "(set q (table [s ts b] (list (take 'a n) zt_i (til n))))
+     (set r (table [s ts] (list (take 'a 100) (+ 1000 (til 100)))))
+     (set w (list (+ 960 (til 100)) (+ 1000 (til 100))))",
+    "(sum (at (window-join1 [s ts] w r q {c: (count b)}) 'c))",
+    rows = 1e7
+  )
+  expect_interrupted(result, function(n) 4100)
+})
+
 test_that("a stopped as-of or window join returns no table", {
   n <- 50000L
   rt <- ray_table(data.frame(at = seq_len(n), x = as.numeric(seq_len(n))))

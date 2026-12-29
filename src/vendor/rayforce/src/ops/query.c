@@ -60015,7 +60015,22 @@ by_dict_done:
                                     }
                                     agg_vec->len = out_groups;
                                 }
-                                store_typed_elem(agg_vec, gi, agg_val);
+                                /* A value that cannot be stored in a cell, a
+                                 * text or one of another type, leaves the cell
+                                 * as the memory was: collect the column as the
+                                 * other outputs are. */
+                                if (agg_val->type != -agg_vec->type ||
+                                    store_typed_elem(agg_vec, gi, agg_val) != 0) {
+                                    ray_release(agg_val);
+                                    ray_release(agg_vec);
+                                    agg_vec = nonagg_eval_per_group_taken(
+                                        val_expr_item, eval_tbl, groups, out_groups, n_groups);
+                                    if (!agg_vec || RAY_IS_ERR(agg_vec)) {
+                                        agg_err = agg_vec ? agg_vec : ray_error("oom", NULL);
+                                        agg_vec = NULL;
+                                    }
+                                    break;
+                                }
                                 ray_release(agg_val);
                             }
                         }
@@ -60716,7 +60731,19 @@ by_dict_done:
                             }
                             agg_vec->len = n_groups;
                         }
-                        store_typed_elem(agg_vec, gi, agg_val);
+                        /* one that no cell can hold: as on the route above */
+                        if (agg_val->type != -agg_vec->type ||
+                            store_typed_elem(agg_vec, gi, agg_val) != 0) {
+                            ray_release(agg_val);
+                            ray_release(agg_vec);
+                            agg_vec = nonagg_eval_per_group(val_expr_item, eval_tbl, groups,
+                                                            n_groups);
+                            if (!agg_vec || RAY_IS_ERR(agg_vec)) {
+                                agg_err = agg_vec ? agg_vec : ray_error("oom", NULL);
+                                agg_vec = NULL;
+                            }
+                            break;
+                        }
                         ray_release(agg_val);
                     }
                     if (!agg_err && !agg_vec && n_groups == 0) {
@@ -75440,6 +75467,7 @@ static void wj_scan_fn(void* ctx_, uint32_t worker_id, int64_t start, int64_t en
     int64_t  rn     = c->right_nrows;
     const int64_t* right_sort = c->right_sort;
     const int64_t* rt_time_i  = c->rt_time_i;
+    int64_t  unpolled = 0;   /* rows read since the last look for a cancel */
 
     for (int64_t lr = start; lr < end; lr++) {
         int64_t lo = c->lo_arr[lr];
@@ -75491,6 +75519,11 @@ static void wj_scan_fn(void* ctx_, uint32_t worker_id, int64_t start, int64_t en
             lb = (r > ps) ? r - 1 : ps;
         }
         if (lb > ub) lb = ub;   /* empty window / no partition → null result */
+        /* wide windows: a task is then far more than its left rows */
+        if ((unpolled += ub - lb) >= RAY_CANCEL_ROWS) {
+            unpolled = 0;
+            if (ray_cancel_poll()) return;   /* window_join_impl asks why */
+        }
 
         memset(acc, 0, (size_t)n_agg * sizeof(wj_acc_t));
         for (int64_t a = 0; a < n_agg; a++) {
@@ -76115,6 +76148,7 @@ static ray_t* window_join_impl(ray_t** args, int64_t n, int mode) {
                 right_sort[rr] = rr;
                 rt_time_i[rr]  = read_col_i64(rt_data, rr, rt_type, rt_attrs);
             }
+            int64_t unseen = 0;   /* rows merged since the last look for a cancel */
             /* Bottom-up merge sort on index array */
             for (int64_t width = 1; width < right_nrows; width *= 2) {
                 for (int64_t lo = 0; lo < right_nrows; lo += 2 * width) {
@@ -76124,6 +76158,13 @@ static ray_t* window_join_impl(ray_t** args, int64_t n, int mode) {
                     if (hi  > right_nrows) hi  = right_nrows;
                     int64_t a = lo, b = mid, t = lo;
                     while (a < mid && b < hi) {
+                    /* the steps that can end neither run, then a look */
+                    int64_t stop = t + RAY_MERGE_STEPS(mid - a, hi - b);
+                    if ((unseen += stop - t) >= RAY_CANCEL_ROWS) {
+                        unseen = 0;
+                        if (ray_row_poll_now(t, right_nrows)) goto wj_sort_cancel;
+                    }
+                    while (t < stop) {
                         int64_t ai = right_sort[a], bi = right_sort[b];
                         int cmp = 0;
                         for (int64_t e = 0; e < n_eq && cmp == 0; e++) {
@@ -76137,6 +76178,7 @@ static ray_t* window_join_impl(ray_t** args, int64_t n, int mode) {
                             else if (rt_time_i[ai] > rt_time_i[bi]) cmp = 1;
                         }
                         tmp_sort[t++] = (cmp <= 0) ? right_sort[a++] : right_sort[b++];
+                    }
                     }
                     while (a < mid) tmp_sort[t++] = right_sort[a++];
                     while (b < hi)  tmp_sort[t++] = right_sort[b++];
@@ -76177,6 +76219,7 @@ static ray_t* window_join_impl(ray_t** args, int64_t n, int mode) {
                 int8_t t = agg_types[a];
                 const void* sd = ray_data(src);
                 for (int64_t k = 0; k < right_nrows; k++) {
+                    if (RAY_ROW_CANCELLED(k, right_nrows)) goto wj_sort_cancel;
                     int64_t rr = right_sort[k];
                     double v = (t == RAY_F32)
                         ? (double)((const float*)sd)[rr]
@@ -76192,6 +76235,7 @@ static ray_t* window_join_impl(ray_t** args, int64_t n, int mode) {
                 int8_t t = agg_types[a];
                 uint8_t at = src->attrs;
                 for (int64_t k = 0; k < right_nrows; k++) {
+                    if (RAY_ROW_CANCELLED(k, right_nrows)) goto wj_sort_cancel;
                     int64_t rr = right_sort[k];
                     sorted_i[a][k] = read_col_i64(sd, rr, t, at);
                     if (has_nulls) sorted_nn[a][k] = ray_vec_is_null(src, rr) ? 0 : 1;
@@ -76211,12 +76255,18 @@ static ray_t* window_join_impl(ray_t** args, int64_t n, int mode) {
         } while (0)
 
         if (0) {
+            const char* why;
+        wj_sort_cancel:
+            why = "cancel";
+            goto wj_give_up;
         wj_preload_oom:
+            why = "oom";
+        wj_give_up:
             WJ_CLEANUP_TEMP();
             for (int64_t a = 0; a < n_agg; a++) ray_release(agg_result_vecs[a]);
             for (int i = 0; i < 4; i++) ray_release(eargs[i]);
             scratch_free(agg_hdr); scratch_free(eq_hdr);
-            return ray_error("oom", NULL);
+            return ray_error(why, NULL);
         }
 
         /* Pre-extract left-row metadata (interval endpoints + eq-key tuples)
@@ -76399,6 +76449,14 @@ static ray_t* window_join_impl(ray_t** args, int64_t n, int mode) {
 
         WJ_CLEANUP_TEMP();
         #undef WJ_CLEANUP_TEMP
+
+        /* a cancelled scan skips tasks: their rows were never written */
+        if (ray_cancel_poll()) {
+            for (int64_t a = 0; a < n_agg; a++) ray_release(agg_result_vecs[a]);
+            for (int i = 0; i < 4; i++) ray_release(eargs[i]);
+            scratch_free(agg_hdr); scratch_free(eq_hdr);
+            return ray_error("cancel", "interrupted");
+        }
 
         /* Build result table: left columns + every aggregation column */
         int64_t ncols = ray_table_ncols(left_tbl);

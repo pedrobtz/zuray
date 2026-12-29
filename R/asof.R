@@ -29,12 +29,11 @@
 #' `zuray_argument_error`.
 #'
 #' @section Speed and Ctrl-C:
-#' The engine does not look for an interrupt while it does an as-of join. So Ctrl-C
-#' takes effect only when the join is done, and its result is then dropped. With ten
-#' million rows in each table, on one computer, that was after half a second for rows
-#' in the order of time, but ten seconds for rows in no order. [ray_arrange()] sorts
-#' far faster than that, and Ctrl-C stops it: sort both tables by the time first if
-#' they are large and in no order.
+#' Where the times of `y` are in no order the join makes a sorted copy of it first. So
+#' there is no need to sort either table, but the engine takes memory for that copy.
+#' With ten million rows in each table, on one computer, a join took half a second for
+#' rows in the order of time and two seconds for rows in no order. Ctrl-C stops it at
+#' any point.
 #'
 #' @param x,y Tables from [ray_table()], or queries. They can be the same table.
 #' @param on The names of the columns to match exactly, as strings. `NULL` makes all
@@ -73,8 +72,26 @@ ray_asof_join <- function(x, y, on, by_time) {
   keys <- time_keys(x, y, on, by_time, args, call)
   sides <- join_sides(x, y, keys$names, TRUE, call, keys$type_of)
   # The keys come first, unlike in the engine's other joins.
-  tree <- list("asof-join", name_vector(sides$keys), sides$x, sides$y)
+  y <- in_order("y", sides$keys[length(sides$keys)])
+  joined <- list("asof-join", name_vector(sides$keys), sides$x, y)
+  tree <- list(list("fn", "[y]", joined), sides$y)
   new_query(tree, sides$columns, sides$ids)
+}
+
+# The table `y`, a name, sorted by the column `time` unless it is in order as it is.
+# The engine joins far faster then: if the times of a key are in no order, it sorts
+# both tables itself, on one thread. The rows matched are the same, for `xasc` keeps
+# the order of equal rows, and so the last of them.
+#
+# Not by the keys too. That is faster for few keys, but `xasc` by two columns or more
+# leaves an index on the first, in which the join looks for each symbol from the
+# start: for 100,000 of them that took 16 seconds.
+in_order <- function(y, time) {
+  id <- paste0("'", time)
+  times <- list("as", "'I64", list("at", y, id))
+  # Of fewer than two times this is null, which is not above 0.
+  ordered <- list(">=", list("min", list("deltas", times)), "0")
+  list("if", ordered, y, list("xasc", y, id))
 }
 
 # `args` are the names of the verb's arguments, for messages.

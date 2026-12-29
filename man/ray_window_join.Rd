@@ -73,11 +73,12 @@ a window without rows. The types of times and keys are those of \code{\link[=ray
 and the tables need no order.
 }
 
-\section{Ctrl-C}{
+\section{Speed and Ctrl-C}{
 
-The engine looks for an interrupt while it aggregates, but not while it sorts \code{.y}
-before that, which took two seconds for ten million rows in no order. A join that
-was stopped never returns a table.
+The engine sorts \code{.y} before it aggregates, on one thread. With ten million rows of
+\code{.y} in no order and few windows, on one computer, a join took five seconds, and less
+than two when \code{\link[=ray_arrange]{ray_arrange()}} had sorted \code{.y} by the keys and the time. Ctrl-C stops
+it at any point, and a join that was stopped never returns a table.
 }
 
 \examples{

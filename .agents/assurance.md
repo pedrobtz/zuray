@@ -41,7 +41,7 @@ not an oracle.
 <!-- markdownlint-disable MD013 -->
 | Boundary | Oracle | Carried by |
 | --- | --- | --- |
-| Rayfall source run by `ray_eval()` | base R's answer to the same arithmetic and grouped sums | `test-eval.R`, `test-runtime.R`; upstream's own `.rfl` files in upstream-suite.yaml |
+| Rayfall source run by `ray_eval()` | base R's answer to the same arithmetic and grouped sums | `test-eval.R`, `test-runtime.R`; upstream's own `.rfl` files in upstream-suite.yaml; for text in groups known answers, in `test-eval.R` and `text_aggregates` in `tests/c/test_host.c` |
 | Values copied between R and the engine | round trip by `identical()`, and against two opposite errors the engine's printed form of known dates, times, numbers and text | `test-types.R`, `test-values.R`; without R `tests/c/test_convert.c` |
 | Values that one side cannot hold | the row they were put in, and the engine's memory and symbols as before | `test-refuse.R`, `test-zutempo.R`; `in_first_bad`, `zt_first_bad` and `zt_invalid` in `tests/c/test_convert.c` |
 | zutempo's storage, read and made by zuray | zutempo's own constructors, accessors and `temporal_round()`; the engine's printed form of known times; 100,000 random nanoseconds against `epoch_nanoseconds()` | `test-zutempo.R`; without R `zt_known`, `zt_out` and `zt_there_and_back` in `tests/c/test_convert.c` |
@@ -49,7 +49,7 @@ not an oracle.
 | Sorting by `ray_arrange()` | `data.table::setorderv()`, with ties and up to four keys of any type | `test-arrange.R` |
 | Aggregates of groups by `ray_group()` | data.table's on the same groups, with bit64 for the sums of integers: groups that are all `NA`, in part `NA` and of one row, `NA` as a key, no rows, 150,000 rows; base R for expressions of aggregates | `test-group.R`, `helper-oracle.R` |
 | Joins by `ray_join()` | data.table's `merge()`: duplicate, missing and `NA` keys of every type and of two types, no rows, 100,000 rows | `test-join.R` |
-| As-of joins by `ray_asof_join()` | data.table's rolling join, on 1 and 2 threads: every type of time, equal and duplicate times, a time before the first, `NA` keys and times, unsorted and no rows; known instants one nanosecond apart | `test-asof.R`, `helper-oracle.R` |
+| As-of joins by `ray_asof_join()` | data.table's rolling join, on 1 and 2 threads: every type of time, equal and duplicate times, a time before the first, `NA` keys and times, no rows, 70,000 rows of `y` in five orders; known instants one nanosecond apart | `test-asof.R`, `helper-oracle.R` |
 | Window joins by `ray_window_join()` | data.table's non-equi join with `by = .EACHI`, with bit64 for the sums of integers, on 1 and 2 threads: every aggregate but the median of every type, every type of time, empty windows, `NA`, no rows; at both ends and one nanosecond either side the rows that a sum of powers of 2 names | `test-window.R`, `helper-oracle.R` |
 | Pivots by `ray_pivot()` | data.table's `dcast()`, with missing cells; for the names known text, also in a session with another locale, time zone and options | `test-pivot.R` |
 | Column names in a query | the same query on plain names | `test-names.R` |
@@ -111,11 +111,13 @@ may recurse end in a classed error (`test-eval.R`).
 
 `test-interrupt.R` sends a fresh R process a real Ctrl-C during a group-by, a
 sort, an as-of join, a window join and a copy each way, on Linux, macOS and Windows.
-Also there: an as-of and a window join that are stopped return no table.
+The joins are stopped while they aggregate or merge, and in each of their sorts, with
+rows in no order (design §4.5). Also there: an as-of and a window join that are stopped
+return no table.
 
-The engine does not look for an interrupt during an as-of join, nor while a window
-join sorts. The tests of these use rows in the order of time, which are joined within
-a second; ten million in no order took some eight (design §4.5).
+Without R, `cancel_asof` and `cancel_window` in `tests/c/test_host.c` cancel these
+joins at each place in turn where the engine looks, by every way that it joins. Each
+time the answer is an error, the memory in use is as before, and the next join is right.
 
 Not tested: the stop button of a graphical console. It is heard where R hears a time
 limit, which is tested.

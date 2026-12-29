@@ -43,16 +43,22 @@ in_process <- function(
 #
 # The query is repeated until it takes three seconds on this machine. So an
 # interrupt that the engine did not hear shows as a delay, even though the
-# result is discarded in the end.
-interrupt_query <- function(tables, query) {
+# result is discarded in the end. But the engine hears one between two queries.
+# For a step that it once did not listen in, give as `rows` so many that one
+# query takes well over a second.
+interrupt_query <- function(tables, query, rows = NULL) {
   process <- in_process(
-    function(tables, query) {
+    function(tables, query, given) {
       .Call(zuray:::zuray_test_hear_ctrl_c, TRUE)
-      rows <- 1e7
+      rows <- if (is.null(given)) 1e7 else given * 2
       repeat {
         rows <- rows / 2
         i <- sprintf("(set n %.0f) (set zt_i (%% (* (til n) 7919) n))", rows)
         ray_eval(paste(i, tables))
+        if (!is.null(given)) {
+          took <- 1
+          break
+        }
         ray_eval(query)
         took <- system.time(ray_eval(query))[["elapsed"]]
         if (took < 0.5 || rows < 2e5) {
@@ -79,7 +85,7 @@ interrupt_query <- function(tables, query) {
         answer = ray_eval(query)
       )
     },
-    list(tables, query),
+    list(tables, query, rows),
     start = callr::r_bg
   )
   send_ctrl_c(process)

@@ -1,0 +1,62 @@
+Subject: Collect a text aggregate that no cell of a column can hold
+Files: src/ops/query.c
+
+A `select` with `by:` takes the groups one by one when an output has a value for
+each row, or an aggregate in the argument of another, and there are several keys
+or one that is text. There the first group's `min`, `max` or `mode` gives the
+column its type, and store_typed_elem() writes one cell for each group. It has no
+case for a STR: it writes nothing and returns -1, which these two loops did not
+look at. So each cell kept what the memory had held: nothing, or the offset and
+length of another text, in a pool that this column has not. Reading that gave
+other bytes or crashed. The third loop of the kind, aggr_unary_per_group_buf(),
+does look, and collects the column as an output that is no aggregate. Now all
+three do.
+
+diff --git a/src/ops/query.c b/src/ops/query.c
+--- a/src/ops/query.c
++++ b/src/ops/query.c
+@@ -60015,7 +60015,22 @@ by_dict_done:
+                                     }
+                                     agg_vec->len = out_groups;
+                                 }
+-                                store_typed_elem(agg_vec, gi, agg_val);
++                                /* A value that cannot be stored in a cell, a
++                                 * text or one of another type, leaves the cell
++                                 * as the memory was: collect the column as the
++                                 * other outputs are. */
++                                if (agg_val->type != -agg_vec->type ||
++                                    store_typed_elem(agg_vec, gi, agg_val) != 0) {
++                                    ray_release(agg_val);
++                                    ray_release(agg_vec);
++                                    agg_vec = nonagg_eval_per_group_taken(
++                                        val_expr_item, eval_tbl, groups, out_groups, n_groups);
++                                    if (!agg_vec || RAY_IS_ERR(agg_vec)) {
++                                        agg_err = agg_vec ? agg_vec : ray_error("oom", NULL);
++                                        agg_vec = NULL;
++                                    }
++                                    break;
++                                }
+                                 ray_release(agg_val);
+                             }
+                         }
+@@ -60716,7 +60731,19 @@ by_dict_done:
+                             }
+                             agg_vec->len = n_groups;
+                         }
+-                        store_typed_elem(agg_vec, gi, agg_val);
++                        /* one that no cell can hold: as on the route above */
++                        if (agg_val->type != -agg_vec->type ||
++                            store_typed_elem(agg_vec, gi, agg_val) != 0) {
++                            ray_release(agg_val);
++                            ray_release(agg_vec);
++                            agg_vec = nonagg_eval_per_group(val_expr_item, eval_tbl, groups,
++                                                            n_groups);
++                            if (!agg_vec || RAY_IS_ERR(agg_vec)) {
++                                agg_err = agg_vec ? agg_vec : ray_error("oom", NULL);
++                                agg_vec = NULL;
++                            }
++                            break;
++                        }
+                         ray_release(agg_val);
+                     }
+                     if (!agg_err && !agg_vec && n_groups == 0) {

@@ -125,6 +125,21 @@ void ray_test_cancel_at_poll(uint32_t nth);
 #else
 static inline bool ray_cancel_poll(void) { return ray_interrupted(); }
 #endif
+/* The look of a serial join loop at its row `i` of `n`, one in every
+ * RAY_CANCEL_ROWS: true when the join must stop.  It gives the progress
+ * callback its turn too, as a pool dispatch does, for a host can hear there a
+ * cancel that is no signal.  The callback is the main thread's alone. */
+__attribute__((noinline, cold)) static inline bool ray_row_poll_now(int64_t i, int64_t n) {
+    if (!ray_pool_on_worker()) ray_progress_update(NULL, NULL, (uint64_t)i, (uint64_t)n);
+    return ray_cancel_poll();
+}
+#define RAY_ROW_CANCELLED(i, n) \
+    (RAY_UNLIKELY(((i) & (RAY_CANCEL_ROWS - 1)) == 0) && ray_row_poll_now((i), (n)))
+/* How many steps a merge of runs with `a` and `b` rows left can take before it
+ * must ask whether one has ended, and look for a cancel. */
+#define RAY_MERGE_STEPS(a, b) \
+    ((a) < (b) ? ((a) < RAY_CANCEL_ROWS ? (a) : RAY_CANCEL_ROWS) \
+               : ((b) < RAY_CANCEL_ROWS ? (b) : RAY_CANCEL_ROWS))
 
 /* A float start or length of substr as the integer it is read as: false
  * for NaN, which is a null.  A float beyond the int64 range is the largest

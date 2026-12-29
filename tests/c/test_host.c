@@ -455,6 +455,162 @@ static void retire_extend(void)
     ray_runtime_destroy(rt);
 }
 
+/* ---- text in groups ------------------------------------------------------ */
+
+/* An aggregate that gives a text for each group, beside an output that makes
+ * the engine take the groups one by one: a value for each row, or an aggregate
+ * in the argument of another. The texts are on both sides of the 12 bytes that
+ * a cell holds itself, and one group has none. */
+static void text_aggregates(void)
+{
+    static const struct { const char *fn, *by_two, *by_text; } want[] = {
+        {"min", "[\"b\" \"longer than twelve bytes\" \"B\" \"\"]",
+         "[\"B\" \"longer than twelve bytes\"]"},
+        {"max", "[\"b\" \"longer than twelve bytes\" \"longer than twelve bytez\" \"\"]",
+         "[\"longer than twelve bytez\" \"longer than twelve bytes\"]"},
+        {"mode", "[\"b\" \"longer than twelve bytes\" \"B\" \"\"]",
+         "[\"b\" \"longer than twelve bytes\"]"},
+        {"first", "[\"b\" \"longer than twelve bytes\" \"B\" \"\"]",
+         "[\"b\" \"longer than twelve bytes\"]"},
+        {"last", "[\"b\" \"longer than twelve bytes\" \"longer than twelve bytez\" \"\"]",
+         "[\"longer than twelve bytez\" \"longer than twelve bytes\"]"}};
+    static const char *const beside[] = {
+        "", "o: (med (- i (min i)))", "o: (reverse i)", "o: i", "o: (sum (- i (max i)))"};
+    static const char *const keys[] = {"{g: g h: h}", "hs", "{hs: hs}"};
+    ray_runtime_t *rt = start();
+    drop(ray_eval_str(
+        "(set t (table [g h hs s i] (list [1 1 2 2 3] ['p 'q 'p 'p 'q] [\"p\" \"q\" \"p\" \"p\" \"q\"]"
+        " [\"b\" \"longer than twelve bytes\" \"B\" \"longer than twelve bytez\" \"\"] [1 2 3 5 6])))"));
+    for (size_t w = 0; w < sizeof want / sizeof *want; w++)
+        for (size_t b = 0; b < sizeof beside / sizeof *beside; b++)
+            for (size_t k = 0; k < sizeof keys / sizeof *keys; k++) {
+                char src[300];
+                snprintf(src, sizeof src, "(at (select {from: t by: %s a: (%s s) %s}) 'a)", keys[k],
+                         want[w].fn, beside[b]);
+                CHECK(gives(src, k == 0 ? want[w].by_two : want[w].by_text));
+            }
+
+    /* Each text is the result's own: it is right after the table has gone, and
+     * after others have used the memory. */
+    ray_t *a = ray_eval_str("(at (select {from: t by: {g: g h: h} a: (max s) o: (reverse i)}) 'a)");
+    drop(ray_eval_str("(set t 0)"));
+    drop(ray_eval_str("(set u (as 'STR (+ 1000000000000 (til 1000))))"));
+    CHECK(strcmp(shown(a), want[1].by_two) == 0);
+    drop(a);
+
+    /* Many groups, against the same aggregate alone. */
+    drop(ray_eval_str("(set v (table [g h s i] (list (% (til 60000) 5000) (% (til 60000) 3)"
+                      " (as 'STR (* 1000003 (% (* 7919 (til 60000)) 60000))) (til 60000))))"));
+    CHECK(gives("(sum (!= (at (select {from: v by: {g: g h: h} a: (min s) o: (reverse i)}) 'a)"
+                " (at (select {from: v by: {g: g h: h} a: (min s)}) 'a)))", "0"));
+    ray_runtime_destroy(rt);
+}
+
+/* ---- a cancelled join ---------------------------------------------------- */
+
+static int64_t bytes_used(void)
+{
+    ray_mem_stats_t ms;
+    ray_mem_stats(&ms);
+    return (int64_t)(ms.bytes_allocated + ms.direct_bytes);
+}
+
+/* Cancel the join `src` at each look in turn. Each time the answer is an error,
+ * no table, and nothing stays allocated. Then the join is right: its column `v`
+ * is that of `same`. `looks` is the least number of them that will do. */
+static void cancel_join(const char *src, const char *same, int looks)
+{
+    char text[400];
+    snprintf(text, sizeof text, "(sum (!= (at %s 'v) (at %s 'v)))", src, same);
+    CHECK(gives(text, "0"));
+    atomic_store(&zt_looks, 0);
+    drop(ray_eval_str(src));
+    int n = atomic_load(&zt_looks);
+    if (n < looks) say("  %s looked %d times\n", src, n);
+    CHECK(n >= looks);
+    int64_t before = bytes_used();
+    int tables = 0, other = 0, kept = 0;
+    for (int at = 1; at <= n; at++) {
+        atomic_store(&zt_looks, 0);
+        atomic_store(&zt_cancel_at, at);
+        ray_t *v = ray_eval_str(src);
+        atomic_store(&zt_cancel_at, 0);
+        tables += v && !RAY_IS_ERR(v);
+        other += v && RAY_IS_ERR(v) && strcmp(ray_err_code(v), "cancel") != 0;
+        drop(v);
+        ray_clear_interrupt();
+        kept += bytes_used() != before;
+    }
+    if (tables || other || kept) say("  %s: %d tables, %d other errors, %d leaks, of %d\n", src, tables, other, kept, n);
+    CHECK(tables == 0 && other == 0 && kept == 0);
+    CHECK(gives(text, "0"));
+}
+
+/* 5,000 rows a side in no order, and each order that the engine takes a way of
+ * its own for. No two times of `y` are equal, so all have one answer. */
+static ray_runtime_t *start_with_joins(void)
+{
+    ray_runtime_t *rt = start();
+    drop(ray_eval_str(
+        "(set n 5000) (set i (til n))"
+        "(set x (table [k s t] (list (% (* i 7) 11) (as 'SYM (% i 3)) (% (* i 3571) 9973))))"
+        "(set y (table [k s t v] (list (% (* i 5) 13) (as 'SYM (% i 3)) (% (* i 7919) 9973) i)))"
+        "(set by_t (xasc y ['t])) (set by_k (xasc y ['k 't])) (set by_kst (xasc y ['k 's 't]))"
+        "(set d (table [k t] (list (% (* i 7) 11) (as 'DATE (% (* i 3571) 9973)))))"
+        "(set e (table [k t v] (list (% (* i 5) 13) (as 'DATE (% (* i 7919) 9973)) i)))"));
+    return rt;
+}
+
+static void cancel_asof(void)
+{
+    ray_runtime_t *rt = start_with_joins();
+    /* sorted by the join itself: both sides, in thirteen passes */
+    cancel_join("(asof-join [k t] x y)", "(asof-join [k t] x by_t)", 60);
+    cancel_join("(asof-join [k s t] x y)", "(asof-join [k s t] x by_t)", 60);
+    cancel_join("(asof-join [t] x (select {from: y t: t v: v}))",
+                "(asof-join [t] x (select {from: by_t t: t v: v}))", 60);
+    cancel_join("(asof-join [k t] d e)", "(asof-join [k t] d (xasc e ['t]))", 60);
+    /* `y` by time, with one group of rows and with many. A symbol can be null, so
+     * there are ten looks more while the join asks each one */
+    cancel_join("(asof-join [t] x (select {from: by_t t: t v: v}))",
+                "(asof-join [t] x (select {from: y t: t v: v}))", 20);
+    cancel_join("(asof-join [k t] x by_t)", "(asof-join [k t] x y)", 12);
+    cancel_join("(asof-join [s k t] x by_t)", "(asof-join [s k t] x y)", 31);
+    cancel_join("(asof-join [s t] x by_t)", "(asof-join [s t] x y)", 44);
+    /* `y` by time within each key */
+    cancel_join("(asof-join [k t] x by_k)", "(asof-join [k t] x y)", 12);
+    cancel_join("(asof-join [s k t] x by_kst)", "(asof-join [s k t] x y)", 12);
+    /* the same with an index on the first key, which a sort by it leaves too,
+     * with a note that each part is in order of time */
+    drop(ray_eval_str("(set p (table [k s t v] (list (.attr.set 'parted (at by_k 'k)) (at by_k 's)"
+                      " (at by_k 't) (at by_k 'v))))"
+                      "(set few (select {from: x where: (< k 2)}))"));
+    cancel_join("(asof-join [k t] x p)", "(asof-join [k t] x y)", 5);
+    cancel_join("(asof-join [k s t] x p)", "(asof-join [k s t] x y)", 5);
+    cancel_join("(asof-join [k s t] x by_k)", "(asof-join [k s t] x y)", 5);
+    cancel_join("(asof-join [k s t] few p)", "(asof-join [k s t] few y)", 5);
+    /* symbols are looked for in each part in turn: 211 in 211 */
+    drop(ray_eval_str("(set a (table [k s t] (list (as 'SYM (% (* i 7) 211)) (at x 's) (at x 't))))"
+                      "(set b (table [k s t v] (list (as 'SYM (% (* i 5) 211)) (at y 's) (at y 't) i)))"
+                      "(set b_k (xasc b ['k 't]))"));
+    cancel_join("(asof-join [k t] a b_k)", "(asof-join [k t] a b)", 45);
+    cancel_join("(asof-join [k s t] a b_k)", "(asof-join [k s t] a b)", 45);
+    ray_runtime_destroy(rt);
+}
+
+static void cancel_window(void)
+{
+    ray_runtime_t *rt = start_with_joins();
+    drop(ray_eval_str("(set w (list (- (at x 't) 500) (at x 't)))"
+                      "(set few (take x 400)) (set wide (list (- (at few 't) 9999) (at few 't)))"
+                      "(set yf (table [k s t v] (list (at y 'k) (at y 's) (at y 't) (as 'F64 i))))"));
+    cancel_join("(window-join1 [k t] w x y {v: (sum v)})", "(window-join1 [k t] w x by_t {v: (sum v)})", 40);
+    cancel_join("(window-join [k s t] w x y {v: (max v)})", "(window-join [k s t] w x by_t {v: (max v)})", 40);
+    cancel_join("(window-join1 [k t] wide few yf {v: (avg v) c: (count v)})",
+                "(window-join1 [k t] wide few (xasc yf ['t]) {v: (avg v) c: (count v)})", 40);
+    ray_runtime_destroy(rt);
+}
+
 /* ---- leaving, and what is left out -------------------------------------- */
 
 static void exit_refused(void)
@@ -510,6 +666,7 @@ static const test_case cases[] = {
     CASE(fatal_register_bind_flat), CASE(fatal_register_ilike), CASE(fatal_register_fn),
     CASE(fatal_start_no_memory), CASE(fatal_heap_merge),
     CASE(fatal_sym_audit), CASE(retire_append), CASE(retire_batch), CASE(retire_extend),
+    CASE(text_aggregates), CASE(cancel_asof), CASE(cancel_window),
     CASE(exit_refused), CASE(networking_refused), CASE(version)};
 
 int main(int argc, char **argv)

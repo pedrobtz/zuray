@@ -3523,6 +3523,43 @@ static int asof_lslot_cmp(const void* a, const void* b) {
     int64_t y = ((const asof_lslot_t*)b)->t;
     return (x > y) - (x < y);
 }
+/* One group's left rows by time.  qsort() hears no cancel, so many rows are
+ * sorted in runs of RAY_CANCEL_ROWS, and the runs merged.  False: cancelled. */
+static bool asof_sort_lslots(asof_lslot_t* v, int64_t n) {
+    ray_t* tmp_hdr = NULL;
+    asof_lslot_t* tmp = n > RAY_CANCEL_ROWS
+        ? (asof_lslot_t*)scratch_alloc(&tmp_hdr, (size_t)n * sizeof(asof_lslot_t))
+        : NULL;
+    if (!tmp) {   /* few rows, or no memory for the merge */
+        if (n > 1) qsort(v, (size_t)n, sizeof(asof_lslot_t), asof_lslot_cmp);
+        return true;
+    }
+    bool ok = true;
+    for (int64_t lo = 0; lo < n && ok; lo += RAY_CANCEL_ROWS) {
+        int64_t run = n - lo < RAY_CANCEL_ROWS ? n - lo : RAY_CANCEL_ROWS;
+        if (RAY_ROW_CANCELLED(lo, n)) ok = false;
+        else qsort(v + lo, (size_t)run, sizeof(asof_lslot_t), asof_lslot_cmp);
+    }
+    asof_lslot_t *src = v, *dst = tmp;
+    for (int64_t width = RAY_CANCEL_ROWS; width < n && ok; width *= 2) {
+        for (int64_t lo = 0; lo < n && ok; lo += 2 * width) {
+            int64_t mid = n - lo < width ? n : lo + width;
+            int64_t hi  = n - mid < width ? n : mid + width;
+            int64_t a = lo, b = mid, t = lo;
+            while (a < mid && b < hi) {
+                if (RAY_ROW_CANCELLED(t, n)) { ok = false; break; }
+                dst[t++] = src[b].t < src[a].t ? src[b++] : src[a++];
+            }
+            memcpy(dst + t, src + a, (size_t)(mid - a) * sizeof(asof_lslot_t));
+            t += mid - a;
+            memcpy(dst + t, src + b, (size_t)(hi - b) * sizeof(asof_lslot_t));
+        }
+        asof_lslot_t* sorted = dst; dst = src; src = sorted;
+    }
+    if (ok && src != v) memcpy(v, src, (size_t)n * sizeof(asof_lslot_t));
+    scratch_free(tmp_hdr);
+    return ok;
+}
 
 typedef struct {
     ray_idx_rows_t rows;
@@ -3604,6 +3641,13 @@ static int asof_index_group(ray_t* col, int64_t key, asof_idx_slice_t* out, ray_
     if (ray_index_kind(col) == RAY_IDX_PART)
         return asof_part_group(col, key, out);
     return -1;
+}
+
+/* How many keys asof_index_group() can read for one: it looks for a symbol in
+ * each part in turn, so for many symbols the search needs a look for a cancel. */
+static int64_t asof_index_steps(ray_t* col) {
+    return ray_index_kind(col) == RAY_IDX_PART && col->type == RAY_SYM
+        ? ray_index_payload(col->index)->u.part.n_parts : 1;
 }
 
 static bool asof_index_ordered_by(ray_t* col, int64_t sym) {
@@ -3776,6 +3820,7 @@ static bool asof_rt_eq_indexed(uint32_t n_eq, ray_t* const* rt_eq) {
     return kind == RAY_IDX_HASH || kind == RAY_IDX_PART;
 }
 
+/* False also when cancelled, which the caller asks: match_orig is then unset. */
 static bool asof_hash_group_match(uint32_t n_eq,
                                   ray_t* const* lt_eq, ray_t* const* rt_eq,
                                   const int64_t* const* eq_xlut,
@@ -3849,6 +3894,7 @@ static bool asof_hash_group_match(uint32_t n_eq,
         n_groups = 1;
     } else if (ok) {
         for (int64_t li = 0; li < left_n; li++) {
+            if (RAY_ROW_CANCELLED(li, left_n)) { ok = false; break; }
             if (lt_null[li]) { left_gid[li] = -1; continue; }
             /* rowkey: carved once above this loop, sized n_eq — see the
              * declaration comment. */
@@ -3926,7 +3972,12 @@ static bool asof_hash_group_match(uint32_t n_eq,
             bool idx_ordered = asof_index_ordered_by(rt_eq[0], rt_time_sym);
             /* counts the route decision, not a served use (the variant may still bail) */
             if (idx_ordered) ray_idx_consults[IDX_SITE_ASOF_ORDERED]++;
+            int64_t unseen = 0, steps = asof_index_steps(rt_eq[0]);
             for (int32_t g = 0; g < n_groups && served; g++) {
+                if ((unseen += steps) >= RAY_CANCEL_ROWS) {
+                    unseen = 0;
+                    if (ray_row_poll_now(g, n_groups)) { ok = served = false; break; }
+                }
                 int hit = asof_index_group(rt_eq[0], gkeys[g], &gsl[g], &gsl_hold);
                 if (hit < 0) { served = false; break; }  /* ineligible */
                 verify_rows += gsl[g].n;
@@ -3953,6 +4004,8 @@ static bool asof_hash_group_match(uint32_t n_eq,
                     ray_pool_dispatch(pool, asof_idx_match_fn, &mctx, left_n);
                 else
                     asof_idx_match_fn(&mctx, 0, 0, left_n);
+                /* a cancelled dispatch skips tasks: their rows are unset */
+                if (pool_cancelled(pool)) ok = false;
                 scratch_free(gsl_hdr);
                 if (gsl_hold) ray_release(gsl_hold);
                 goto done;
@@ -4043,7 +4096,12 @@ static bool asof_hash_group_match(uint32_t n_eq,
             bool idx_ordered = asof_index_ordered_by(rt_eq[0], rt_time_sym);
             /* counts the route decision, not a served use (the variant may still bail) */
             if (idx_ordered) ray_idx_consults[IDX_SITE_ASOF_ORDERED]++;
+            int64_t unseen = 0, probe = asof_index_steps(rt_eq[0]);
             for (int32_t f = 0; f < n_fk && served; f++) {
+                if ((unseen += probe) >= RAY_CANCEL_ROWS) {
+                    unseen = 0;
+                    if (ray_row_poll_now(f, n_fk)) { ok = served = false; break; }
+                }
                 int32_t rep = fk_head[f];
                 int hit = asof_index_group(rt_eq[0],
                                            gkeys[(int64_t)rep * n_eq],
@@ -4054,6 +4112,7 @@ static bool asof_hash_group_match(uint32_t n_eq,
                  * this slice (sequential reads on a parted layout). */
                 if (!rt_time_sorted && !idx_ordered)
                     for (int64_t p = 1; p < fsl[f].n; p++) {
+                        if (RAY_ROW_CANCELLED(p, fsl[f].n)) { ok = served = false; break; }
                         int64_t cur = asof_slice_row(&fsl[f], p);
                         int64_t prv = asof_slice_row(&fsl[f], p - 1);
                         if (rt_time[cur] < rt_time[prv]) {
@@ -4069,6 +4128,7 @@ static bool asof_hash_group_match(uint32_t n_eq,
                 int64_t steps = 0;
                 int64_t budget = total_slice > 0 ? total_slice : 1;
                 for (int64_t li = 0; li < left_n && sparse; li++) {
+                    if (RAY_ROW_CANCELLED(li, left_n)) { ok = served = sparse = false; break; }
                     int32_t gid = left_gid[li];
                     if (gid < 0) { match_orig[li] = -1; continue; }
                     const asof_idx_slice_t* s = &fsl[gid_fid[gid]];
@@ -4138,22 +4198,21 @@ static bool asof_hash_group_match(uint32_t n_eq,
                     ls[cur[g]].li = (int32_t)li;
                     cur[g]++;
                 }
-                for (int32_t g = 0; g < n_groups; g++) {
-                    int32_t sz = lcnt[g + 1] - lcnt[g];
-                    if (sz > 1)
-                        qsort(ls + lcnt[g], (size_t)sz,
-                              sizeof(asof_lslot_t), asof_lslot_cmp);
+                for (int32_t g = 0; g < n_groups && ok; g++) {
+                    if (RAY_ROW_CANCELLED(g, n_groups) ||
+                        !asof_sort_lslots(ls + lcnt[g], lcnt[g + 1] - lcnt[g])) ok = false;
                     cur[g]  = lcnt[g];
                     prev[g] = -1;
                 }
 
                 /* One ordered walk per probed first key; resolve each
                  * slice row to its full group by the remaining keys. */
-                for (int32_t f = 0; f < n_fk; f++) {
+                for (int32_t f = 0; f < n_fk && ok; f++) {
                     const asof_idx_slice_t* s = &fsl[f];
                     int64_t gn = s->n;
                     int32_t head = fk_head[f];
                     for (int64_t p = 0; p < gn; p++) {
+                        if (RAY_ROW_CANCELLED(p, gn)) { ok = false; break; }
                         int64_t i = asof_slice_row(s, p);
                         int32_t gid = head;
                         while (gid >= 0) {
@@ -4179,7 +4238,7 @@ static bool asof_hash_group_match(uint32_t n_eq,
                         prev[gid] = (int32_t)i;
                     }
                 }
-                for (int32_t g = 0; g < n_groups; g++)
+                for (int32_t g = 0; g < n_groups && ok; g++)
                     while (cur[g] < lcnt[g + 1])
                         match_orig[ls[cur[g]++].li] = prev[g];
 
@@ -4321,22 +4380,22 @@ static bool asof_hash_group_match(uint32_t n_eq,
             }
             lcnt[n_groups] = acc;
             for (int64_t li = 0; li < left_n; li++) {
+                if (RAY_ROW_CANCELLED(li, left_n)) { ok = false; break; }
                 int32_t g = left_gid[li];
                 if (g < 0) continue;
                 ls[cur[g]].t  = lt_time[li];
                 ls[cur[g]].li = (int32_t)li;
                 cur[g]++;
             }
-            for (int32_t g = 0; g < n_groups; g++) {
-                int32_t sz = lcnt[g + 1] - lcnt[g];
-                if (sz > 1)
-                    qsort(ls + lcnt[g], (size_t)sz, sizeof(asof_lslot_t),
-                          asof_lslot_cmp);
+            for (int32_t g = 0; g < n_groups && ok; g++) {
+                if (RAY_ROW_CANCELLED(g, n_groups) ||
+                    !asof_sort_lslots(ls + lcnt[g], lcnt[g + 1] - lcnt[g])) ok = false;
                 cur[g]  = lcnt[g];
                 prev[g] = -1;
             }
 
-            for (int64_t i = 0; i < right_n; i++) {
+            for (int64_t i = 0; i < right_n && ok; i++) {
+                if (RAY_ROW_CANCELLED(i, right_n)) { ok = false; break; }
                 if (rt_null[i]) continue;
                 int32_t gid;
                 ASOF_RESOLVE_GID(i, gid);
@@ -4348,7 +4407,7 @@ static bool asof_hash_group_match(uint32_t n_eq,
                 }
                 prev[gid] = (int32_t)i;
             }
-            for (int32_t g = 0; g < n_groups; g++)
+            for (int32_t g = 0; g < n_groups && ok; g++)
                 while (cur[g] < lcnt[g + 1])
                     match_orig[ls[cur[g]++].li] = prev[g];
 
@@ -4379,6 +4438,7 @@ static bool asof_hash_group_match(uint32_t n_eq,
         const uint8_t* base0  = (const uint8_t*)ray_data(rt_eq[0]);
         uint8_t        attrs0 = rt_eq[0]->attrs;
         for (int64_t i = 0; i < right_n; i++) {
+            if (RAY_ROW_CANCELLED(i, right_n)) { ok = false; break; }
             if (rt_null[i]) { row_gid[i] = -1; continue; }
             int64_t c0 = ray_read_sym(base0, i, RAY_SYM, attrs0);
             int32_t gid = (c0 >= 0 && c0 < lut_d) ? sym_lut[c0] : -1;
@@ -4402,6 +4462,7 @@ static bool asof_hash_group_match(uint32_t n_eq,
          * over left rows has already finished by the time this right-row
          * pass runs, so reusing it here adds no aliasing. */
         for (int64_t i = 0; i < right_n; i++) {
+            if (RAY_ROW_CANCELLED(i, right_n)) { ok = false; break; }
             if (rt_null[i]) { row_gid[i] = -1; continue; }
             int32_t gid = -1;
             uint64_t h = 0;
@@ -4444,6 +4505,7 @@ static bool asof_hash_group_match(uint32_t n_eq,
         }
         off[n_groups] = acc;
         for (int64_t i = 0; i < right_n; i++) {
+            if (RAY_ROW_CANCELLED(i, right_n)) { ok = false; break; }
             int32_t gid = row_gid[i];
             if (gid >= 0) rows[cnt[gid]++] = (int32_t)i;
         }
@@ -4452,13 +4514,15 @@ static bool asof_hash_group_match(uint32_t n_eq,
          * the binary search below is only valid then. */
         for (int32_t gid = 0; ok && gid < n_groups; gid++) {
             for (int32_t p = off[gid] + 1; p < off[gid + 1]; p++)
-                if (rt_time[rows[p]] < rt_time[rows[p - 1]]) { ok = false; break; }
+                if (RAY_ROW_CANCELLED(p, right_n) ||
+                    rt_time[rows[p]] < rt_time[rows[p - 1]]) { ok = false; break; }
         }
     }
 
     if (ok) {
         /* Answer each left row: last row of its group with time <= t. */
         for (int64_t li = 0; li < left_n; li++) {
+            if (RAY_ROW_CANCELLED(li, left_n)) { ok = false; break; }
             int32_t gid = left_gid[li];
             if (gid < 0) { match_orig[li] = -1; continue; }
             int64_t t = lt_time[li];
@@ -4512,6 +4576,45 @@ ray_t* exec_window_join(ray_graph_t* g, ray_op_t* op,
     if (lf) ray_release(lf);
     if (rf) ray_release(rf);
     return r;
+}
+
+/* Bottom-up merge sort of the row indices `idx` by (nulls last, keys, time).
+ * `xlut` and `xn` as for asof_eq_lread(), or NULL.  False: cancelled. */
+static bool asof_sort_rows(int64_t* restrict idx, int64_t* restrict tmp, int64_t n,
+                           const uint8_t* null, uint32_t n_eq, ray_t* const* eq,
+                           const int64_t* const* xlut, const int64_t* xn,
+                           const int64_t* time) {
+    int64_t unseen = 0;   /* rows merged since the last look for a cancel */
+    for (int64_t width = 1; width < n; width *= 2)
+        for (int64_t lo = 0; lo < n; lo += 2 * width) {
+            int64_t mid = lo + width, hi = lo + 2 * width;
+            if (mid > n) mid = n;
+            if (hi > n) hi = n;
+            int64_t a = lo, b = mid, t = lo;
+            while (a < mid && b < hi) {
+                /* the steps that can end neither run, then a look */
+                int64_t stop = t + RAY_MERGE_STEPS(mid - a, hi - b);
+                if ((unseen += stop - t) >= RAY_CANCEL_ROWS) {
+                    unseen = 0;
+                    if (ray_row_poll_now(t, n)) return false;
+                }
+                while (t < stop) {
+                    int64_t ai = idx[a], bi = idx[b];
+                    int cmp = null[ai] - null[bi];
+                    for (uint32_t k = 0; k < n_eq && cmp == 0; k++) {
+                        int64_t va = asof_eq_lread(eq[k], xlut ? xlut[k] : NULL, xn ? xn[k] : 0, ai);
+                        int64_t vb = asof_eq_lread(eq[k], xlut ? xlut[k] : NULL, xn ? xn[k] : 0, bi);
+                        cmp = (va > vb) - (va < vb);
+                    }
+                    if (cmp == 0) cmp = (time[ai] > time[bi]) - (time[ai] < time[bi]);
+                    tmp[t++] = (cmp <= 0) ? idx[a++] : idx[b++];
+                }
+            }
+            while (a < mid) tmp[t++] = idx[a++];
+            while (b < hi) tmp[t++] = idx[b++];
+            for (int64_t c = lo; c < hi; c++) idx[c] = tmp[c];
+        }
+    return true;
 }
 
 static ray_t* exec_window_join_flat(ray_graph_t* g, ray_op_t* op,
@@ -4706,17 +4809,17 @@ static ray_t* exec_window_join_flat(ray_graph_t* g, ray_op_t* op,
     if (left_n > 0) memset(lt_null, 0, (size_t)left_n);
     if (right_n > 0) memset(rt_null, 0, (size_t)right_n);
     if (ray_vec_may_have_nulls(lt_time_vec))
-        for (int64_t i = 0; i < left_n; i++)
+        for (int64_t i = 0; i < left_n && !RAY_ROW_CANCELLED(i, left_n); i++)
             if (ray_vec_is_null(lt_time_vec, i)) lt_null[i] = 1;
     if (ray_vec_may_have_nulls(rt_time_vec))
-        for (int64_t i = 0; i < right_n; i++)
+        for (int64_t i = 0; i < right_n && !RAY_ROW_CANCELLED(i, right_n); i++)
             if (ray_vec_is_null(rt_time_vec, i)) rt_null[i] = 1;
     for (uint32_t k = 0; k < n_eq; k++) {
         if (ray_vec_may_have_nulls(lt_eq[k]))
-            for (int64_t i = 0; i < left_n; i++)
+            for (int64_t i = 0; i < left_n && !RAY_ROW_CANCELLED(i, left_n); i++)
                 if (ray_vec_is_null(lt_eq[k], i)) lt_null[i] = 1;
         if (ray_vec_may_have_nulls(rt_eq[k]))
-            for (int64_t i = 0; i < right_n; i++)
+            for (int64_t i = 0; i < right_n && !RAY_ROW_CANCELLED(i, right_n); i++)
                 if (ray_vec_is_null(rt_eq[k], i)) rt_null[i] = 1;
     }
 
@@ -4743,6 +4846,7 @@ static ray_t* exec_window_join_flat(ray_graph_t* g, ray_op_t* op,
     int64_t* li_idx = NULL;
     int64_t* ri_idx = NULL;
     int64_t* match  = NULL;
+    if (ray_cancel_poll()) goto cancelled;   /* the passes above only stop */
 
     /* Primary strategy: hash-group the right side + per-left binary search
      * (no sorting of either side; a fresh CSR grouped index on a single eq
@@ -4778,6 +4882,7 @@ static ray_t* exec_window_join_flat(ray_graph_t* g, ray_op_t* op,
                               ray_table_order_notes_hold(right_table) ? time_sym : -1,
                               match_orig))
         goto build_output;
+    if (ray_cancel_poll()) goto cancelled;
 
     /* Sort both tables by (eq_keys, time_key) using index arrays.  Rows
      * with any null key sort LAST (NULLS LAST) so the merge walk reaches
@@ -4854,73 +4959,10 @@ static ray_t* exec_window_join_flat(ray_graph_t* g, ray_op_t* op,
             return ray_error("oom", NULL);
         }
 
-        /* Sort left indices by (nulls-last, eq_keys, time) */
-        if (!l_presorted) {
-            for (int64_t width = 1; width < left_n; width *= 2) {
-            for (int64_t lo = 0; lo < left_n; lo += 2 * width) {
-                int64_t mid = lo + width;
-                int64_t hi = lo + 2 * width;
-                if (mid > left_n) mid = left_n;
-                if (hi > left_n) hi = left_n;
-                int64_t a = lo, b = mid, t = lo;
-                while (a < mid && b < hi) {
-                    int64_t ai = li_idx[a], bi = li_idx[b];
-                    int cmp = 0;
-                    if (lt_null[ai] != lt_null[bi])
-                        cmp = lt_null[ai] - lt_null[bi]; /* 1 > 0 → nulls last */
-                    for (uint32_t k2 = 0; k2 < n_eq && cmp == 0; k2++) {
-                        /* asof_eq_lread: left sorts in the RIGHT side's
-                         * id space when a SYM key pair spans domains. */
-                        int64_t va = asof_eq_lread(lt_eq[k2], eq_xlut[k2], eq_xn[k2], ai);
-                        int64_t vb = asof_eq_lread(lt_eq[k2], eq_xlut[k2], eq_xn[k2], bi);
-                        if (va < vb) cmp = -1;
-                        else if (va > vb) cmp = 1;
-                    }
-                    if (cmp == 0) {
-                        if (lt_time[ai] < lt_time[bi]) cmp = -1;
-                        else if (lt_time[ai] > lt_time[bi]) cmp = 1;
-                    }
-                    tmp[t++] = (cmp <= 0) ? li_idx[a++] : li_idx[b++];
-                }
-                while (a < mid) tmp[t++] = li_idx[a++];
-                while (b < hi) tmp[t++] = li_idx[b++];
-                for (int64_t c = lo; c < hi; c++) li_idx[c] = tmp[c];
-            }
-            }
-        }
-
-        /* Sort right indices by (nulls-last, eq_keys, time) */
-        if (!r_presorted) {
-            for (int64_t width = 1; width < right_n; width *= 2) {
-            for (int64_t lo = 0; lo < right_n; lo += 2 * width) {
-                int64_t mid = lo + width;
-                int64_t hi = lo + 2 * width;
-                if (mid > right_n) mid = right_n;
-                if (hi > right_n) hi = right_n;
-                int64_t a = lo, b = mid, t = lo;
-                while (a < mid && b < hi) {
-                    int64_t ai = ri_idx[a], bi = ri_idx[b];
-                    int cmp = 0;
-                    if (rt_null[ai] != rt_null[bi])
-                        cmp = rt_null[ai] - rt_null[bi];
-                    for (uint32_t k2 = 0; k2 < n_eq && cmp == 0; k2++) {
-                        int64_t va = read_col_i64(ray_data(rt_eq[k2]), ai, rt_eq[k2]->type, rt_eq[k2]->attrs);
-                        int64_t vb = read_col_i64(ray_data(rt_eq[k2]), bi, rt_eq[k2]->type, rt_eq[k2]->attrs);
-                        if (va < vb) cmp = -1;
-                        else if (va > vb) cmp = 1;
-                    }
-                    if (cmp == 0) {
-                        if (rt_time[ai] < rt_time[bi]) cmp = -1;
-                        else if (rt_time[ai] > rt_time[bi]) cmp = 1;
-                    }
-                    tmp[t++] = (cmp <= 0) ? ri_idx[a++] : ri_idx[b++];
-                }
-                while (a < mid) tmp[t++] = ri_idx[a++];
-                while (b < hi) tmp[t++] = ri_idx[b++];
-                for (int64_t c = lo; c < hi; c++) ri_idx[c] = tmp[c];
-            }
-            }
-        }
+        bool sorted =
+            (l_presorted || asof_sort_rows(li_idx, tmp, left_n, lt_null, n_eq, lt_eq, eq_xlut, eq_xn, lt_time)) &&
+            (r_presorted || asof_sort_rows(ri_idx, tmp, right_n, rt_null, n_eq, rt_eq, NULL, NULL, rt_time));
+        if (!sorted) { scratch_free(tmp_hdr); goto cancelled; }
 
         if (tmp_hdr) scratch_free(tmp_hdr);
     }
@@ -4949,6 +4991,7 @@ static ray_t* exec_window_join_flat(ray_graph_t* g, ray_op_t* op,
      * (and so its own null keys aren't read through read_col_i64). */
     int64_t prev_non_null_li = -1;
     for (int64_t lp = 0; lp < left_n; lp++) {
+        if (RAY_ROW_CANCELLED(lp, left_n)) goto cancelled;
         int64_t li = li_idx[lp];
 
         if (lt_null[li]) {
@@ -4972,6 +5015,7 @@ static ray_t* exec_window_join_flat(ray_graph_t* g, ray_op_t* op,
                 best_ri = -1;
                 /* Rewind rp to find start of new partition in right table */
                 while (rp > 0) {
+                    if (RAY_ROW_CANCELLED(rp, right_n)) goto cancelled;
                     int64_t ri_prev = ri_idx[rp - 1];
                     if (rt_null[ri_prev]) break;
                     int eq_match = 1;
@@ -4988,6 +5032,7 @@ static ray_t* exec_window_join_flat(ray_graph_t* g, ray_op_t* op,
 
         /* Advance right pointer, accumulating best match */
         while (rp < right_n) {
+            if (RAY_ROW_CANCELLED(rp, right_n)) goto cancelled;
             int64_t ri = ri_idx[rp];
             if (rt_null[ri]) { rp++; continue; }  /* null keys never match */
             int eq_cmp = 0;
@@ -5156,6 +5201,12 @@ build_output:;
         if (RAY_IS_ERR(out)) goto window_output_cleanup;
     }
 
+    /* whatever a cancel found after the last look at it: no table */
+    if (ray_cancel_poll()) {
+        ray_release(out);
+        out = ray_error("cancel", "interrupted");
+    }
+
 window_output_cleanup:
     if (lidx_hdr) scratch_free(lidx_hdr);
     if (ridx_hdr) scratch_free(ridx_hdr);
@@ -5171,4 +5222,17 @@ window_output_cleanup:
     if (eq_xl_hdr) scratch_free(eq_xl_hdr);
     scratch_free(eqbuf_hdr);
     return out;
+
+cancelled:   /* before there was any output */
+    scratch_free(mo_hdr);
+    scratch_free(match_hdr);
+    scratch_free(li_hdr);
+    scratch_free(ri_hdr);
+    if (lt_null_hdr) scratch_free(lt_null_hdr);
+    if (rt_null_hdr) scratch_free(rt_null_hdr);
+    if (lt_time_hdr) scratch_free(lt_time_hdr);
+    if (rt_time_hdr) scratch_free(rt_time_hdr);
+    if (eq_xl_hdr) scratch_free(eq_xl_hdr);
+    scratch_free(eqbuf_hdr);
+    return ray_error("cancel", "interrupted");
 }

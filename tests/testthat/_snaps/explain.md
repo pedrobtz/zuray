@@ -144,17 +144,18 @@
       ; t: c1 sym, c2 side, c3 qty, c4 price
       ; t2: c1 sym, c2 name
       ; result: c1 sym, c2 side, c3 qty, c4 price
-      (select {from: (asof-join [c1 k2] (select {from: (xcol t [c1 c2 c3 c4])
-                                                 k2: (as 'I64 c3)
-                                                 c1: c1
-                                                 c2: c2
-                                                 c3: c3
-                                                 c4: c4})
-                                (select {from: (xcol (select {from: (xcol t2 [c1 c2])
-                                                              c1: c1
-                                                              c3: (if true 1i 1i)}) [c1 c3])
-                                         k2: (as 'I64 c3)
-                                         c1: c1}))
+      (select {from: ((fn [y] (asof-join [c1 k2] (select {from: (xcol t [c1 c2 c3 c4])
+                                                          k2: (as 'I64 c3)
+                                                          c1: c1
+                                                          c2: c2
+                                                          c3: c3
+                                                          c4: c4})
+                                         (if (>= (min (deltas (as 'I64 (at y 'k2)))) 0) y (xasc y 'k2))))
+                      (select {from: (xcol (select {from: (xcol t2 [c1 c2])
+                                                    c1: c1
+                                                    c3: (if true 1i 1i)}) [c1 c3])
+                               k2: (as 'I64 c3)
+                               c1: c1}))
                c1: c1
                c2: c2
                c3: c3
