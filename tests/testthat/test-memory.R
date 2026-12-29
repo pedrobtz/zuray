@@ -42,23 +42,24 @@ test_that("a query without memory is a classed error, and the next is right", {
 
 test_that("a copy without memory, on either side, is an error and no more", {
   skip_unless_limits_work()
-  # Each big column takes 240 MB.
+  # On either side there is room for `small` (30 MB in the engine, 120 in R) and
+  # not for `big` (240 MB).
   seen <- with_little_memory(
     function() {
       ray_set_threads(2)
-      df <<- data.frame(small = as.numeric(1:1e5), big = numeric(3e7))
-      df$big[3e7] <<- 1.5
-      rt <<- ray_table(df)
-      ray_eval("(sum (at d 'big))", d = rt)
+      zt_df <<- data.frame(small = c(TRUE, FALSE), big = numeric(3e7))
+      zt_df$big[3e7] <<- 1.5
+      zt_rt <<- ray_table(zt_df)
+      ray_eval("(sum (at d 'big))", d = zt_rt)
     },
     function() {
       gc()
       before <- ray_runtime_info()$used_bytes
       copied <- "none"
-      into <- tryCatch(copied <- ray_table(df), error = function(e) e)
+      into <- tryCatch(copied <- ray_table(zt_df), error = function(e) e)
       gc()
       after_in <- ray_runtime_info()$used_bytes - before
-      out <- tryCatch(copied <- as.data.frame(rt), error = function(e) e)
+      out <- tryCatch(copied <- as.data.frame(zt_rt), error = function(e) e)
       gc()
       list(
         into = into,
@@ -66,11 +67,11 @@ test_that("a copy without memory, on either side, is an error and no more", {
         out = out,
         after_out = ray_runtime_info()$used_bytes - before,
         copied = copied,
-        sum = ray_eval("(sum (at d 'big))", d = rt),
-        small = ray_eval("(at d 'small)", d = rt)
+        sum = ray_eval("(sum (at d 'big))", d = zt_rt),
+        small = ray_eval("(take (at d 'small) 3)", d = zt_rt)
       )
     },
-    spare = 120 * 1024^2
+    spare = 200 * 1024^2
   )
   expect_s3_class(seen$into, "zuray_engine_error")
   expect_identical(seen$into$code, "oom")
@@ -82,7 +83,7 @@ test_that("a copy without memory, on either side, is an error and no more", {
   expect_lt(seen$after_out, 1e5)
   expect_identical(seen$copied, "none")
   expect_identical(seen$sum, 1.5)
-  expect_identical(seen$small, as.numeric(1:1e5))
+  expect_identical(seen$small, c(TRUE, FALSE, TRUE))
 })
 
 test_that("an engine that cannot start is a classed error, and starts later", {
