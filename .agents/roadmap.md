@@ -12,7 +12,7 @@ Its branches are throwaway; Stage 1 rebuilds the work properly.
 
 | Stage | Title | CI | Issue | Pull request | Done |
 | --- | --- | --- | --- | --- | --- |
-| 0 | [Package identity](#stage-0--package-identity) | quick | [#2](https://github.com/pedrobtz/zuray/issues/2) | | |
+| 0 | [Package identity](#stage-0--package-identity) | quick | [#2](https://github.com/pedrobtz/zuray/issues/2) | [#15](https://github.com/pedrobtz/zuray/pull/15) | 2026-12-29 |
 | 1 | [Vendored engine](#stage-1--vendored-engine) | full | [#3](https://github.com/pedrobtz/zuray/issues/3) | | |
 | 2 | [Runtime and interrupts](#stage-2--runtime-and-interrupts) | full | [#4](https://github.com/pedrobtz/zuray/issues/4) | | |
 | 3 | [Tables and types](#stage-3--tables-and-types) | full | [#5](https://github.com/pedrobtz/zuray/issues/5) | | |
@@ -59,6 +59,20 @@ ready for compiled code.
 - No placeholder text is left in `DESCRIPTION`.
 
 **Design.** The header, and [§2](design.md#2-scope).
+
+**Deviation (2026-12-29).** `Suggests` gains no test-only package in this
+stage: nothing here uses one, and an unused `Suggests` slows CI. `callr` is
+added in Stage 2; `bit64`, `hms`, `tibble` and `data.table` in the stage
+whose tests first use them. Only `testthat` is raised, to 3.2.0, as the
+design asks. The shuffled runner itself needs `testthat` 3.3.0 for
+`shuffle`, which CI installs.
+
+**Note (2026-12-29).** The quick profile is close to the five-minute limit and
+can exceed it: the `clang23` job took 4m54s, 5m33s and 4m22s on three runs
+before the engine exists. Most of it installs dependencies from source, `sass`
+for the vignette's `rmarkdown` alone taking 2m on the slow run. No check was
+trimmed. Stage 1, which has to tune this job for the engine's compile time,
+takes it over.
 
 ## Stage 1 — Vendored engine
 
