@@ -347,7 +347,6 @@ test_that("a store that replaced another one at its path has its own symbols", {
   b <- data.frame(k = c("four", "one", "five", "two"), i = 1:4)
   ray_write_splayed(ray_table(a), dir)
   old <- ray_open(dir)
-  skip_on_os("windows") # files that are open cannot be deleted there
   unlink(dir, recursive = TRUE)
   ray_write_splayed(ray_table(b), dir)
   new <- ray_open(dir)
@@ -438,7 +437,9 @@ test_that("a table is replaced only when that is asked for", {
 
 test_that("an open table keeps its rows when it is replaced", {
   dir <- local_store()
-  df <- stored_trades()
+  # Columns of several pages: the engine keeps a copy of the first one, with the
+  # header, so a change of a small file would not show.
+  df <- stored_trades(20000)
   for (by in list(NULL, "date")) {
     path <- file.path(dir, if (is.null(by)) "splayed" else "parted")
     write_trades(path, df, partition_by = by)
@@ -465,7 +466,7 @@ test_that("an open table keeps its rows when it is replaced", {
   }
 })
 
-test_that("an open table outlives its files, except on Windows", {
+test_that("an open table outlives its files", {
   dir <- local_store()
   df <- stored_trades()
   for (by in list(NULL, "date")) {
@@ -473,17 +474,9 @@ test_that("an open table outlives its files, except on Windows", {
     write_trades(path, df, partition_by = by)
     rt <- ray_open(path)
     unlink(path, recursive = TRUE)
-    if (.Platform$OS.type == "windows") {
-      # The files that are open stay. Without a handle they can go.
-      expect_true(dir.exists(path))
-      expect_identical(as_written(rt), df)
-      rm(rt)
-      gc()
-      unlink(path, recursive = TRUE)
-    } else {
-      expect_identical(as_written(rt), df)
-      expect_identical(ray_collect(ray_filter(rt, size == 5))$size, 5L)
-    }
+    expect_identical(as_written(rt), df)
+    expect_identical(ray_collect(ray_filter(rt, size == 5))$size, 5L)
+    # An older Windows keeps them until no table has them open.
     expect_false(dir.exists(path))
     expect_error(ray_open(path), class = "zuray_store_error")
   }
@@ -492,13 +485,12 @@ test_that("an open table outlives its files, except on Windows", {
 test_that("a path that is too long is an error, and leaves no table", {
   skip_on_os("windows") # its own limit is 260
   root <- normalizePath(withr::local_tempdir())
-  # An absolute path of `n` bytes, which are too many for one name.
+  # An absolute path of `n` bytes, with names of 99 bytes.
   deep <- function(n) {
-    left <- n - nchar(root, "bytes")
-    whole <- left %/% 200 - 1
-    parts <- c(rep(strrep("d", 199), whole), strrep("d", 99))
-    rest <- left - whole * 200 - 100 - 1
-    paste(c(root, parts, strrep("e", rest)), collapse = "/")
+    rest <- rep("d", n - nchar(root, "bytes") - 1)
+    i <- seq_along(rest)
+    rest[i %% 100 == 0 & i < length(rest)] <- "/"
+    paste0(root, "/", paste(rest, collapse = ""))
   }
   df <- data.frame(date = as.Date("2024-01-02") + 0:1, k = c("a", "b"))
   rt <- ray_table(df)
@@ -527,7 +519,7 @@ test_that("a path that is too long is an error, and leaves no table", {
   withr::local_dir(root)
   dir <- substring(deep(1024), nchar(root) + 2)
   expect_error(ray_write_splayed(rt, dir), class = "zuray_argument_error")
-  expect_identical(list.files(root), strrep("d", 199))
+  expect_identical(list.files(root), strrep("d", 99))
 })
 
 test_that("a store moved to the place of another has its own symbols", {
@@ -540,14 +532,6 @@ test_that("a store moved to the place of another has its own symbols", {
     ray_write_splayed(ray_table(old), path, partition_by = by)
     held <- ray_open(path)
     unlink(path, recursive = TRUE)
-    # Windows can refuse that. Rtools' `rm` moves such files out of the way.
-    rm <- Sys.which("rm")
-    if (dir.exists(path) && nzchar(rm)) {
-      system2(rm, c("-rf", shQuote(path)))
-    }
-    if (dir.exists(path)) {
-      skip("files that are open cannot be deleted here")
-    }
     # As another process would leave it: a write from here starts afresh anyway.
     ray_write_splayed(ray_table(new), file.path(dir, "new"), partition_by = by)
     expect_true(file.rename(file.path(dir, "new"), path))
@@ -838,7 +822,10 @@ test_that("Ctrl-C leaves a whole table", {
   skip_if_not_installed("callr")
   for (by in list(NULL, "date")) {
     dir <- local_store()
-    result <- stop_writing(dir, by, send_ctrl_c)
+    result <- stop_writing(dir, by, function(process) {
+      wait_until(process, function() is_table(dir))
+      send_ctrl_c(process)
+    })
     expect_true("interrupt" %in% result$how)
     expect_lt(result$seconds, 5)
     expect_whole(dir)
@@ -848,6 +835,27 @@ test_that("Ctrl-C leaves a whole table", {
   }
 })
 
+test_that("Ctrl-C while the dates are moved in waits for the last one", {
+  df <- data.frame(date = as.Date("2024-01-01") + 0:3, k = letters[1:4])
+  dir <- local_store()
+  ray_write_splayed(ray_table(df), dir, partition_by = "date")
+  df$k <- LETTERS[1:4]
+  .Call(zuray_test_stop_held)
+  how <- tryCatch(
+    ray_write_splayed(
+      ray_table(df),
+      dir,
+      partition_by = "date",
+      overwrite = TRUE
+    ),
+    interrupt = class
+  )
+  expect_contains(how, "zuray_interrupt")
+  expect_identical(read_store(dir), df)
+  # The next call hears nothing of it.
+  expect_identical(ray_collect(ray_filter(ray_open(dir), k == "B"))$k, "B")
+})
+
 test_that("a process that is killed leaves a whole table, or one that is refused", {
   skip_on_cran() # it needs a machine that is not busy
   skip_if_not_installed("callr")
@@ -855,8 +863,9 @@ test_that("a process that is killed leaves a whole table, or one that is refused
     dir <- local_store()
     for (i in 1:3) {
       stop_writing(dir, by, function(process) {
-        wait_ready(process)
-        Sys.sleep(0.4 + i / 10)
+        # Before there is a table, a kill leaves none, which is no test.
+        wait_until(process, function() is_table(dir))
+        Sys.sleep(i / 10)
         process$kill()
         process$wait()
       })

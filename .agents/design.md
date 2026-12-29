@@ -841,8 +841,8 @@ Writing:
   engine's `.write.lock`. The second gets an error. Rayforce's own functions do
   not know the first lock.
 - **The files of an open table are never changed.** A new table has new files, so
-  a table that is open has its old rows until it is opened again. On Linux and
-  macOS its files can also be deleted. Windows refuses that while they are open.
+  a table that is open has its old rows until it is opened again. Its files can
+  also be deleted, on GitHub's Windows runners too. An older Windows refuses that.
   So what §9 says of overwriting on Windows does not come up here.
 - **The symbol file only grows**, for places in it are in the files of all
   partitions.

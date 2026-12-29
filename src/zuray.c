@@ -166,8 +166,17 @@ static void request_stop(void)
     if (!atomic_load(&stop_held)) ray_request_interrupt();
 }
 
+static int test_stop_held; /* for a test: Ctrl-C at the start of the next hold */
+
 /* For what must not end halfway. The call still counts as interrupted. */
-static void hold_stop(int on) { atomic_store(&stop_held, on); }
+static void hold_stop(int on)
+{
+    atomic_store(&stop_held, on);
+    if (on && test_stop_held) {
+        test_stop_held = 0;
+        request_stop();
+    }
+}
 
 #if defined(_WIN32)
 /* Windows calls this on a thread of its own. TRUE: R's handler does not see
@@ -1229,6 +1238,13 @@ static SEXP zuray_test_stop(void)
     return R_NilValue;
 }
 
+/* The same, as soon as a write may not be stopped any more. */
+static SEXP zuray_test_stop_held(void)
+{
+    test_stop_held = 1;
+    return R_NilValue;
+}
+
 /* A fatal error of the engine's. */
 static SEXP zuray_test_fatal(void)
 {
@@ -1285,6 +1301,7 @@ static const R_CallMethodDef call_methods[] = {
     {"zuray_value_type", (DL_FUNC)&zuray_value_type, 1},
     {"zuray_vector_out", (DL_FUNC)&zuray_vector_out, 3},
     {"zuray_test_stop", (DL_FUNC)&zuray_test_stop, 0},
+    {"zuray_test_stop_held", (DL_FUNC)&zuray_test_stop_held, 0},
     {"zuray_test_fatal", (DL_FUNC)&zuray_test_fatal, 0},
     {"zuray_test_lock", (DL_FUNC)&zuray_test_lock, 1},
     {"zuray_test_hear_ctrl_c", (DL_FUNC)&zuray_test_hear_ctrl_c, 1},

@@ -109,8 +109,11 @@ windows test/rfl/io/csv_parallel_scan.rfl:34 this sh drops the carriage returns 
 windows test/rfl/io/csv_quoted_trailing_cr.rfl:10 this sh drops the carriage returns of a command, so the file has none
 windows test/rfl/io/read_until_eof.rfl:112 a pipe from this mkfifo is a file to other programs
 windows test/rfl/journal/ops_journal_purge.rfl:40 the lock file stays, because Windows cannot remove an open file
+windows test/rfl/storage/compress_float.rfl:15 a column is called nul, which is a device on Windows
 windows test/rfl/storage/path_limit.rfl:52 Windows takes paths of 260 bytes at most
 windows test/rfl/storage/splay_coverage.rfl:107 Windows has no /proc, where nothing can be written
+windows test/rfl/storage/splay_from_parted.rfl:65 the codes of a text index go to a file that is mapped while it is open for writing, which Windows refuses
+windows test/rfl/storage/sym_remount.rfl:57 a symbol file changed in place is not noticed: Windows sets the times of a file late (patch 0014)
 windows test/rfl/store/parted_remount.rfl:49 Windows does not let a mapped file be overwritten
 windows test/rfl/system/error_messages_named.rfl:24 every user can create /nonexistent here
 windows test/rfl/system/parse_read_messages.rfl:33 to open a directory is another error here

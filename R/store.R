@@ -216,9 +216,9 @@ is_code <- function(x, code) inherits(x, "zuray_failure") && x$code == code
 #' old rows; open it again to see the new ones. A new table never changes files that
 #' are in place. The same holds for partitions that are added.
 #'
-#' Deleting the directory of an open table is safe on Linux and macOS, where the
-#' files are only gone when no table has them open. On Windows, files that are open
-#' cannot be deleted. Remove the table with [rm()] and call [gc()] first.
+#' Deleting the directory of an open table is safe: the files are only gone when no
+#' table has them open. An older Windows does not delete them until then. There,
+#' remove the table with [rm()] and call [gc()] first.
 #'
 #' Do not edit or cut the files of an open table in place, with any program. That can
 #' crash R.
@@ -412,9 +412,10 @@ with_record <- function(x, record, call) {
 #'
 #' @section When it fails:
 #' A write that fails, or that is stopped with Ctrl-C, leaves the table that was
-#' there, or none. This holds for all partitions of one call together. If R is
-#' killed just while the partitions are moved into their place, [ray_open()] refuses
-#' the table until these dates are written again.
+#' there, or none. This holds for all partitions of one call together. Once the
+#' partitions are being moved into their place, Ctrl-C waits until all of them are.
+#' If R is killed just then, [ray_open()] refuses the table until these dates are
+#' written again.
 #'
 #' Two processes cannot write to one table at a time: the second gets an error.
 #' Others can read it meanwhile.

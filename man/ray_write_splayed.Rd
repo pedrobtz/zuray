@@ -52,9 +52,10 @@ The rows of a date keep their order.
 \section{When it fails}{
 
 A write that fails, or that is stopped with Ctrl-C, leaves the table that was
-there, or none. This holds for all partitions of one call together. If R is
-killed just while the partitions are moved into their place, \code{\link[=ray_open]{ray_open()}} refuses
-the table until these dates are written again.
+there, or none. This holds for all partitions of one call together. Once the
+partitions are being moved into their place, Ctrl-C waits until all of them are.
+If R is killed just then, \code{\link[=ray_open]{ray_open()}} refuses the table until these dates are
+written again.
 
 Two processes cannot write to one table at a time: the second gets an error.
 Others can read it meanwhile.

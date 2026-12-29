@@ -58,9 +58,9 @@ replaces the table, on this or another system process, the open one still has th
 old rows; open it again to see the new ones. A new table never changes files that
 are in place. The same holds for partitions that are added.
 
-Deleting the directory of an open table is safe on Linux and macOS, where the
-files are only gone when no table has them open. On Windows, files that are open
-cannot be deleted. Remove the table with \code{\link[=rm]{rm()}} and call \code{\link[=gc]{gc()}} first.
+Deleting the directory of an open table is safe: the files are only gone when no
+table has them open. An older Windows does not delete them until then. There,
+remove the table with \code{\link[=rm]{rm()}} and call \code{\link[=gc]{gc()}} first.
 
 Do not edit or cut the files of an open table in place, with any program. That can
 crash R.

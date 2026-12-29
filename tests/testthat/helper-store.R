@@ -53,20 +53,17 @@ read_store <- function(dir, ...) as_written(ray_open(dir, ...))
 
 # A call that is refused, and leaves the store as it was.
 expect_store_error <- function(expr, dir = NULL) {
-  before <- tools::md5sum(list.files(
-    dir,
-    all.files = TRUE,
-    recursive = TRUE,
-    full.names = TRUE
-  ))
+  contents <- function() {
+    files <- list.files(dir, all.files = TRUE, recursive = TRUE)
+    # Windows lets no one read a file that is locked.
+    files <- files[basename(files) != ".zuray.lock"]
+    tools::md5sum(file.path(dir, files))
+  }
+  before <- if (!is.null(dir)) contents()
   e <- expect_error(expr, class = "zuray_store_error")
-  after <- tools::md5sum(list.files(
-    dir,
-    all.files = TRUE,
-    recursive = TRUE,
-    full.names = TRUE
-  ))
-  expect_identical(after, before)
+  if (!is.null(dir)) {
+    expect_identical(contents(), before)
+  }
   invisible(e)
 }
 
