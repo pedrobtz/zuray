@@ -14,6 +14,7 @@
 #define EPOCH_SECS INT64_C(946684800)
 #define NS_PER_SEC INT64_C(1000000000)
 #define NS_PER_MS INT64_C(1000000)
+#define MS_PER_DAY INT64_C(86400000)
 
 /* Rows between two looks for an interrupt. */
 #define CHUNK 65536
@@ -29,11 +30,35 @@ static double to_secs(int64_t s, int64_t ns)
     return (double)s + (double)ns / 1e9;
 }
 
+/* Whole seconds, and the nanoseconds after them: 0 to 10^9 - 1, also before
+ * zero. */
+static int64_t split_ns(int64_t ns, int64_t *part)
+{
+    int64_t s = ns / NS_PER_SEC;
+    *part = ns % NS_PER_SEC;
+    if (*part < 0) { *part += NS_PER_SEC; s--; }
+    return s;
+}
+
+/* The reverse, where `part` may be 10^9. 0 when out of range; the lowest int64_t
+ * is null. */
+static int join_ns(int64_t s, int64_t part, int64_t *ns)
+{
+    /* The range begins inside this second, `skip` ns after its start. */
+    const int64_t first = INT64_MIN / NS_PER_SEC - 1;
+    const int64_t skip = NS_PER_SEC + INT64_MIN % NS_PER_SEC;
+    if (s == first) {
+        if (part <= skip) return 0;
+        *ns = INT64_MIN + (part - skip);
+        return 1;
+    }
+    return !__builtin_mul_overflow(s, NS_PER_SEC, ns) && !__builtin_add_overflow(*ns, part, ns);
+}
+
 /* Nanoseconds since 2000 (or since zero) as seconds since `epoch`. */
 static double from_ns(int64_t ns, int64_t epoch)
 {
-    int64_t s = ns / NS_PER_SEC, part = ns % NS_PER_SEC;
-    if (part < 0) { part += NS_PER_SEC; s--; }
+    int64_t part, s = split_ns(ns, &part);
     return to_secs(s + epoch, part);
 }
 
@@ -54,16 +79,7 @@ static int to_ns(double secs, int64_t epoch, int64_t *ns)
     int64_t part = (int64_t)llround((secs - whole) * 1e9);
     int64_t us = (part + 500) / 1000 * 1000;
     if (us != part && to_secs((int64_t)whole, us) == secs) part = us;
-    int64_t s = (int64_t)whole - epoch;
-    /* The range begins inside this second, `skip` ns after its start. */
-    const int64_t first = INT64_MIN / NS_PER_SEC - 1;
-    const int64_t skip = NS_PER_SEC + INT64_MIN % NS_PER_SEC;
-    if (s == first) {
-        if (part <= skip) return 0;
-        *ns = INT64_MIN + (part - skip);
-        return 1;
-    }
-    return !__builtin_mul_overflow(s, NS_PER_SEC, ns) && !__builtin_add_overflow(*ns, part, ns);
+    return join_ns((int64_t)whole - epoch, part, ns);
 }
 
 static zuray_reason to_date(double days, int32_t *out)
@@ -88,15 +104,89 @@ static zuray_reason to_time(double secs, int32_t *out)
     return ZURAY_OK;
 }
 
+/* The four below read what zutempo stores, so they check that it is what they take
+ * it for. A missing value is NaN in any part, as is.na() has it, or for a duration
+ * in all of them. */
+
+/* Its plain_date: 100,000,000 days either side of 1970, and one before. */
+#define FIRST_PLAIN_DATE (-100000001)
+#define LAST_PLAIN_DATE 100000000
+
+static zuray_reason from_plain_date(int day, int32_t *out)
+{
+    if (day == INT_MIN) { *out = NULL_I32; return ZURAY_OK; }
+    if (day < FIRST_PLAIN_DATE || day > LAST_PLAIN_DATE) return ZURAY_INVALID;
+    *out = day - EPOCH_DAYS;
+    return ZURAY_OK;
+}
+
+static zuray_reason from_instant(const double x[2], int64_t *out)
+{
+    double s = x[0], part = x[1];
+    if (isnan(s) || isnan(part)) { *out = NULL_I64; return ZURAY_OK; }
+    if (isinf(s) || s != floor(s) || !(part >= 0 && part < 1e9) || part != floor(part))
+        return ZURAY_INVALID;
+    if (!(fabs(s) <= 1e11) || !join_ns((int64_t)s - EPOCH_SECS, (int64_t)part, out))
+        return ZURAY_RANGE;
+    return ZURAY_OK;
+}
+
+static zuray_reason from_plain_time(double ns, int32_t *out)
+{
+    if (isnan(ns)) { *out = NULL_I32; return ZURAY_OK; }
+    if (!(ns >= 0 && ns < (double)(MS_PER_DAY * NS_PER_MS)) || ns != floor(ns)) return ZURAY_INVALID;
+    if ((int64_t)ns % NS_PER_MS) return ZURAY_FRACTION;
+    *out = (int32_t)((int64_t)ns / NS_PER_MS);
+    return ZURAY_OK;
+}
+
+/* The nanoseconds of row `i`. A field may be past 2^53 and is still exact, but a
+ * sum in doubles would not be. All fields have one sign, so their sizes only add
+ * up: once past 64 bits, the sum is out of range whatever follows. */
+static zuray_reason from_duration(const double *const *fields, int64_t i, int64_t *out)
+{
+    static const int64_t unit[ZURAY_FIELDS] = {0, 0, 0, MS_PER_DAY * NS_PER_MS, 3600 * NS_PER_SEC,
+        60 * NS_PER_SEC, NS_PER_SEC, NS_PER_MS, 1000, 1};
+    uint64_t total = 0;
+    int missing = 0, positive = 0, negative = 0, calendar = 0, over = 0;
+    for (int f = 0; f < ZURAY_FIELDS; f++) {
+        double x = fields[f][i];
+        if (isnan(x)) { missing++; continue; }
+        if (isinf(x) || x != floor(x)) return ZURAY_INVALID;
+        positive |= x > 0;
+        negative |= x < 0;
+        uint64_t ns;
+        if (!unit[f])
+            calendar |= x != 0;
+        else if (fabs(x) >= 0x1p64 ||
+                 __builtin_mul_overflow((uint64_t)fabs(x), (uint64_t)unit[f], &ns) ||
+                 __builtin_add_overflow(total, ns, &total))
+            over = 1;
+    }
+    if (missing == ZURAY_FIELDS) { *out = NULL_I64; return ZURAY_OK; }
+    if (missing || (positive && negative)) return ZURAY_INVALID;
+    if (calendar) return ZURAY_CALENDAR;
+    if (over || total > INT64_MAX) return ZURAY_RANGE;
+    *out = negative ? -(int64_t)total : (int64_t)total;
+    return ZURAY_OK;
+}
+
 /* Convert `n` rows into `out`, cells of the engine's type, and stop at the
  * first that does not fit. Returns its place, or -1. `*nulls` is set when one
  * is written, and else left alone. */
 static int64_t convert(const zuray_source *src, int64_t from, int64_t n, void *out,
                        int *nulls, zuray_reason *why)
 {
+    *why = ZURAY_OK;
+    if (src->kind == ZURAY_ZT_DURATION) { /* the one kind without `data` */
+        for (int64_t i = 0; i < n; i++) {
+            if ((*why = from_duration(src->fields, from + i, (int64_t *)out + i))) return i;
+            *nulls |= ((int64_t *)out)[i] == NULL_I64;
+        }
+        return -1;
+    }
     const int *in_int = (const int *)src->data + from;
     const double *in_dbl = (const double *)src->data + from;
-    *why = ZURAY_OK;
 
     switch (src->kind) {
     case ZURAY_LOGICAL:
@@ -120,6 +210,26 @@ static int64_t convert(const zuray_source *src, int64_t from, int64_t n, void *o
         if (na) *nulls = 1;
         return -1;
     }
+    case ZURAY_ZT_DATE:
+        for (int64_t i = 0; i < n; i++) {
+            if ((*why = from_plain_date(in_int[i], (int32_t *)out + i))) return i;
+            *nulls |= ((int32_t *)out)[i] == NULL_I32;
+        }
+        return -1;
+    case ZURAY_ZT_INSTANT: {
+        const double (*in)[2] = (const double (*)[2])src->data + from;
+        for (int64_t i = 0; i < n; i++) {
+            if ((*why = from_instant(in[i], (int64_t *)out + i))) return i;
+            *nulls |= ((int64_t *)out)[i] == NULL_I64;
+        }
+        return -1;
+    }
+    case ZURAY_ZT_TIME:
+        for (int64_t i = 0; i < n; i++) {
+            if ((*why = from_plain_time(in_dbl[i], (int32_t *)out + i))) return i;
+            *nulls |= ((int32_t *)out)[i] == NULL_I32;
+        }
+        return -1;
     default: break;
     }
 
@@ -162,7 +272,8 @@ int8_t zuray_engine_type(zuray_kind kind)
         [ZURAY_LOGICAL] = RAY_BOOL, [ZURAY_INTEGER] = RAY_I32, [ZURAY_DOUBLE] = RAY_F64,
         [ZURAY_INTEGER64] = RAY_I64, [ZURAY_DATE] = RAY_DATE, [ZURAY_DATETIME] = RAY_TIMESTAMP,
         [ZURAY_DURATION] = RAY_TIMESPAN, [ZURAY_TIME] = RAY_TIME, [ZURAY_SYMBOL] = RAY_SYM,
-        [ZURAY_STRING] = RAY_STR};
+        [ZURAY_STRING] = RAY_STR, [ZURAY_ZT_DATE] = RAY_DATE, [ZURAY_ZT_INSTANT] = RAY_TIMESTAMP,
+        [ZURAY_ZT_TIME] = RAY_TIME, [ZURAY_ZT_DURATION] = RAY_TIMESPAN};
     return types[kind];
 }
 
@@ -412,6 +523,62 @@ ray_t *zuray_read(const zuray_view *w, void *out, int na_int, double na_double)
         if (storage == ZURAY_AS_DOUBLE) read_double(w, done, m, (double *)out + done, na_double);
         else if (storage == ZURAY_AS_INT64) read_int64(w, done, m, (int64_t *)out + done);
         else read_int(w, done, m, (int *)out + done, na_int);
+        done += m;
+        ray_t *stop = pause_work(done, w->n);
+        if (stop) return stop;
+    }
+    return NULL;
+}
+
+/* Rows [from, from + n) as zutempo's. Returns the first that its class cannot
+ * hold, or -1. */
+static int64_t read_exact(const zuray_view *w, int64_t from, int64_t n, const zuray_exact *out,
+                          int na_int, double na)
+{
+    const int32_t *in32 = w->data;
+    const int64_t *in64 = w->data;
+    for (int64_t i = from; i < from + n; i++) {
+        int narrow = w->type == RAY_DATE || w->type == RAY_TIME;
+        int null = w->is_null || (narrow ? in32[i] == NULL_I32 : in64[i] == NULL_I64);
+        switch (w->type) {
+        case RAY_DATE: {
+            int64_t day = null ? 0 : (int64_t)in32[i] + EPOCH_DAYS;
+            if (day < FIRST_PLAIN_DATE || day > LAST_PLAIN_DATE) return i;
+            out->days[i] = null ? na_int : (int)day;
+            break;
+        }
+        case RAY_TIME:
+            if (!null && (in32[i] < 0 || in32[i] >= MS_PER_DAY)) return i;
+            out->ns[i] = null ? na : (double)(in32[i] * NS_PER_MS);
+            break;
+        case RAY_TIMESTAMP: { /* its whole range is inside instant's */
+            int64_t part = 0, s = null ? 0 : split_ns(in64[i], &part);
+            out->instant[i][0] = null ? na : (double)(s + EPOCH_SECS);
+            out->instant[i][1] = null ? na : (double)part;
+            break;
+        }
+        default: { /* TIMESPAN: division leaves one sign on all parts, and no -0 */
+            static const int64_t per[ZURAY_FIELDS] = {[5] = 60, [6] = 60, [7] = 1000, [8] = 1000,
+                                                      [9] = 1000};
+            int64_t rest = null ? 0 : in64[i];
+            for (int f = ZURAY_FIELDS - 1; f >= 0; f--) {
+                int64_t x = f > 4 ? rest % per[f] : f == 4 ? rest : 0;
+                if (f > 4) rest /= per[f];
+                out->fields[f][i] = null ? na : (double)x;
+            }
+        }
+        }
+    }
+    return -1;
+}
+
+ray_t *zuray_read_exact(const zuray_view *w, const zuray_exact *out, int na_int, double na_double,
+                        int64_t *bad)
+{
+    *bad = -1;
+    for (int64_t done = 0; done < w->n;) {
+        int64_t m = w->n - done < CHUNK ? w->n - done : CHUNK;
+        if ((*bad = read_exact(w, done, m, out, na_int, na_double)) >= 0) return NULL;
         done += m;
         ray_t *stop = pause_work(done, w->n);
         if (stop) return stop;

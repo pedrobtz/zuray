@@ -26,8 +26,17 @@ typedef enum {
     ZURAY_DURATION,  /* `scale` seconds per unit -> TIMESPAN */
     ZURAY_TIME,      /* likewise, since midnight -> TIME */
     ZURAY_SYMBOL,    /* text                     -> SYM */
-    ZURAY_STRING     /* text                     -> STR */
+    ZURAY_STRING,    /* text                     -> STR */
+    /* zutempo's, which are whole nanoseconds. How it stores them is in its
+     * design, section 4.1. */
+    ZURAY_ZT_DATE,    /* int, days since 1970 -> DATE */
+    ZURAY_ZT_INSTANT, /* seconds since 1970, and the nanoseconds in that second
+                         (0 to 999,999,999), as a complex -> TIMESTAMP */
+    ZURAY_ZT_TIME,    /* nanoseconds since midnight -> TIME */
+    ZURAY_ZT_DURATION /* ten vectors, years to nanoseconds -> TIMESPAN */
 } zuray_kind;
+
+#define ZURAY_FIELDS 10 /* of a duration */
 
 /* Why the engine cannot hold a value. */
 typedef enum {
@@ -37,7 +46,9 @@ typedef enum {
     ZURAY_FRACTION, /* finer than the engine's type */
     ZURAY_RANGE,
     ZURAY_EMPTY,    /* "" */
-    ZURAY_ENCODING  /* not UTF-8 */
+    ZURAY_ENCODING, /* not UTF-8 */
+    ZURAY_CALENDAR, /* years, months or weeks */
+    ZURAY_INVALID   /* not a value of its class */
 } zuray_reason;
 
 /* A column of R's that is not text. */
@@ -47,6 +58,7 @@ typedef struct {
     int lossy;        /* an infinite value becomes a null */
     double scale;
     const void *data;
+    const double *fields[ZURAY_FIELDS]; /* a duration's, in place of `data` */
 } zuray_source;
 
 /* The engine's type for a kind. */
@@ -111,6 +123,19 @@ zuray_r_storage zuray_storage(int8_t type);
  * the `na` given, or INT64_MIN, zuint's NA and bit64's. NULL, or an owned error: "cancel"
  * when the engine was told to stop. */
 ray_t *zuray_read(const zuray_view *w, void *out, int na_int, double na_double);
+
+/* Where a type goes as zutempo's class for it. */
+typedef union {
+    int *days;                    /* DATE to plain_date */
+    double *ns;                   /* TIME to plain_time */
+    double (*instant)[2];         /* TIMESTAMP to instant */
+    double *fields[ZURAY_FIELDS]; /* TIMESPAN to duration: hours and below */
+} zuray_exact;
+
+/* As zuray_read(), for these four types and to the nanosecond. `*bad` is the
+ * first row that the class cannot hold, where the copy ends, or -1. */
+ray_t *zuray_read_exact(const zuray_view *w, const zuray_exact *out, int na_int, double na_double,
+                        int64_t *bad);
 
 /* A string of the engine's. `s` is NULL for a null, and lives as long as the
  * value does; a GUID's text is in `guid`. */
