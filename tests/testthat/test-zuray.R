@@ -1,3 +1,4 @@
-test_that("multiplication works", {
-  expect_equal(2 * 2, 4)
+test_that("native symbols are reached by registration only", {
+  dll <- getLoadedDLLs()[["zuray"]]
+  expect_false(dll[["dynamicLookup"]])
 })
