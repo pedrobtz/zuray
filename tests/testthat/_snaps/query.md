@@ -50,4 +50,14 @@
     Condition
       Error in `ray_filter()`:
       ! `expr` must be a condition on the columns
+    Code
+      ray_select(1:3, x)
+    Condition
+      Error in `ray_select()`:
+      ! `.rt` must be a table from `ray_table()`, or a query
+    Code
+      ray_filter(1:3, x)
+    Condition
+      Error in `ray_filter()`:
+      ! `.rt` must be a table from `ray_table()`, or a query
 

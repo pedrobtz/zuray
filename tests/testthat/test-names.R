@@ -76,3 +76,22 @@ test_that("a name in another encoding is the same name", {
     expect_named(ray_collect(q), "h\u00e9")
   }
 })
+
+test_that("a new column can have a name that starts like an argument", {
+  rt <- ray_table(data.frame(price = c(1, 2.5)))
+  # R matches the start of an argument's name when that comes before `...`.
+  for (name in c("r", "rt", "e", "expr", "x")) {
+    call <- as.call(list(quote(ray_select), quote(rt), quote(price * 2)))
+    names(call) <- c("", "", name)
+    want <- structure(data.frame(c(2, 5)), names = name)
+    expect_identical(ray_collect(eval(call)), want)
+  }
+  got <- ray_select(rt, r = price, rt = price * 2, e = -price, x = price > 1)
+  want <- data.frame(r = c(1, 2.5), rt = c(2, 5), e = c(-1, -2.5))
+  want$x <- c(FALSE, TRUE)
+  expect_identical(ray_collect(got), want)
+  # The names that are left start with a dot, and need the argument's own.
+  got <- ray_select(.rt = rt, .r = price, . = price * 2)
+  want <- structure(data.frame(c(1, 2.5), c(2, 5)), names = c(".r", "."))
+  expect_identical(ray_collect(got), want)
+})

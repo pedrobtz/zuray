@@ -21,6 +21,11 @@
       Error in `ray_arrange()`:
       ! a key to sort by takes no name: `k`
     Code
+      ray_arrange(rt, r = x)
+    Condition
+      Error in `ray_arrange()`:
+      ! a key to sort by takes no name: `r`
+    Code
       ray_arrange(rt, x, )
     Condition
       Error in `ray_arrange()`:
@@ -44,5 +49,5 @@
       ray_arrange(data.frame(x = 1), x)
     Condition
       Error in `ray_arrange()`:
-      ! `rt` must be a table from `ray_table()`, or a query
+      ! `.rt` must be a table from `ray_table()`, or a query
 

@@ -180,6 +180,8 @@ test_that("ray_select() refuses what gives no column, or two of one name", {
     ray_select(rt, y = s + 1)
     ray_filter(rt)
     ray_filter(rt, )
+    ray_select(1:3, x)
+    ray_filter(1:3, x)
   })
   wrong <- function(expr) expect_error(expr, class = "zuray_argument_error")
   wrong(ray_select(rt))

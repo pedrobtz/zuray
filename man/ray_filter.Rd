@@ -6,20 +6,22 @@
 \alias{ray_arrange}
 \title{Choose rows, columns and their order}
 \usage{
-ray_filter(rt, expr)
+ray_filter(.rt, expr)
 
-ray_select(rt, ...)
+ray_select(.rt, ...)
 
-ray_arrange(rt, ...)
+ray_arrange(.rt, ...)
 }
 \arguments{
-\item{rt}{A table from \code{\link[=ray_table]{ray_table()}}, or a query.}
+\item{.rt}{A table from \code{\link[=ray_table]{ray_table()}}, or a query. The dot leaves other names
+free for new columns. For one called \code{.}, \code{.r} or \code{.rt}, write \verb{.rt = } before
+the table.}
 
 \item{expr}{A condition on the columns. Rows where it is \code{NA} are dropped.}
 
 \item{...}{For \code{ray_select()}, columns to keep and \code{name = expression} for new
-ones, in the order of the result. All expressions see the columns of \code{rt},
-not each other.
+ones, in the order of the result. All expressions see the columns of
+\code{.rt}, not each other.
 
 For \code{ray_arrange()}, what to sort by: columns or expressions, the first the
 most important. \code{desc()} around one sorts from high to low. Rows with equal

@@ -117,7 +117,7 @@ new_query <- function(from, columns, ids) {
 }
 
 # What a verb is given, as a query.
-as_query <- function(x, call, arg = "rt") {
+as_query <- function(x, call, arg = ".rt") {
   if (inherits(x, "zuray_query")) {
     return(x)
   }

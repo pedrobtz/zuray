@@ -42,11 +42,13 @@
 #'   each kind of machine, so its last digits can differ. As in R, `%/%` is not
 #'   reliable where the quotient of two doubles is beyond 2^53.
 #'
-#' @param rt A table from [ray_table()], or a query.
+#' @param .rt A table from [ray_table()], or a query. The dot leaves other names
+#'   free for new columns. For one called `.`, `.r` or `.rt`, write `.rt = ` before
+#'   the table.
 #' @param expr A condition on the columns. Rows where it is `NA` are dropped.
 #' @param ... For `ray_select()`, columns to keep and `name = expression` for new
-#'   ones, in the order of the result. All expressions see the columns of `rt`,
-#'   not each other.
+#'   ones, in the order of the result. All expressions see the columns of
+#'   `.rt`, not each other.
 #'
 #'   For `ray_arrange()`, what to sort by: columns or expressions, the first the
 #'   most important. `desc()` around one sorts from high to low. Rows with equal
@@ -70,10 +72,10 @@
 #'
 #' try(ray_filter(rt, startsWith(sym, "A")))
 #' @export
-ray_filter <- function(rt, expr) {
+ray_filter <- function(.rt, expr) {
   call <- sys.call()
   env <- parent.frame()
-  q <- as_query(rt, call)
+  q <- as_query(.rt, call)
   if (missing(expr)) {
     zuray_abort("`expr` must be a condition on the columns", "argument", call)
   }
@@ -93,10 +95,10 @@ ray_filter <- function(rt, expr) {
 
 #' @rdname ray_filter
 #' @export
-ray_select <- function(rt, ...) {
+ray_select <- function(.rt, ...) {
   call <- sys.call()
   env <- parent.frame()
-  q <- as_query(rt, call)
+  q <- as_query(.rt, call)
   exprs <- captured(substitute(list(...)), call)
   if (length(exprs) == 0) {
     zuray_abort("`...` must name at least one column", "argument", call)
@@ -190,10 +192,10 @@ output <- function(node) {
 
 #' @rdname ray_filter
 #' @export
-ray_arrange <- function(rt, ...) {
+ray_arrange <- function(.rt, ...) {
   call <- sys.call()
   env <- parent.frame()
-  q <- nested(as_query(rt, call))
+  q <- nested(as_query(.rt, call))
   exprs <- captured(substitute(list(...)), call)
   if (length(exprs) == 0) {
     zuray_abort("`...` must have at least one key to sort by", "argument", call)
