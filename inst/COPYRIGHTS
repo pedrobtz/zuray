@@ -1,0 +1,15 @@
+Copyrights in zuray
+===================
+
+The R and C code of the package is copyright (c) 2026 Pedro Baltazar, under
+the MIT licence (see the file LICENSE).
+
+Rayforce
+--------
+
+The package is built to embed the Rayforce columnar analytics engine
+(https://github.com/RayforceDB/rayforce), which is distributed under the MIT
+licence, "Copyright (c) 2025 Anton Kundenko".
+
+This version of the package does not yet contain any Rayforce source code.
+The licence text is added here together with the sources.
