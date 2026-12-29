@@ -126,7 +126,7 @@ Fixed by the design. Add others when a stage establishes them.
   and `tools/ci-run-tests.R` as `native-run`.
 - `native-checks.yaml` calls the shared sanitizers, valgrind, lto, rchk,
   analyzers and cran-special, and `gctorture.yaml` the shared gctorture (step
-  100 daily).
+  100 daily). The analyzers skip the engine, which they do not finish.
 - `platforms.yaml` calls the shared one, which runs `tools/ci/platform.sh` on
   each system: the C tests and the symbol check, and under the full profile
   sanitizers, valgrind and, on macOS and Windows, upstream's tests.

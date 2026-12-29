@@ -29,6 +29,9 @@ call to r-actions.
 | fuzz          | gap #9  |                    |
 | fuzz-reach    | gap #9  |                    |
 
+`analyzers` covers the package's own C, not the engine: `-fanalyzer` does not
+finish on it (roadmap, Stage 1).
+
 ## Boundaries
 
 One row per boundary the package crosses. "Oracle" is what knows the

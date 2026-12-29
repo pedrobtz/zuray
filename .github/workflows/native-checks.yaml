@@ -79,9 +79,9 @@ jobs:
     with:
       fail-on-findings: true
 
-  # gcc -fanalyzer. Findings in the vendored tree are reported under their own
-  # heading and not gated on, so an ordinary pull request skips the tree: its
-  # analysis takes most of the job's time.
+  # gcc -fanalyzer, over the package's own C. It cannot do the engine: in 45
+  # minutes it finished 34 of 122 files, and the largest were still to come.
+  # `exclude` is for what it finds in the engine's headers.
   analyzers:
     if: >-
       github.event_name != 'pull_request'
@@ -92,13 +92,10 @@ jobs:
     uses: pedrobtz/r-actions/.github/workflows/analyzers.yml@v1
     with:
       fail-on-findings: true
-      timeout-minutes: 120
       exclude: |
         src/vendor
-      skip: >-
-        ${{ github.event_name == 'pull_request'
-        && !contains(github.event.pull_request.labels.*.name, 'full-ci')
-        && 'src/vendor' || '' }}
+      skip: |
+        src/vendor
 
   # CRAN's rcnst, rlibro and vnu checks. Full profile only.
   cran-special:

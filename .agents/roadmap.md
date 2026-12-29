@@ -139,14 +139,17 @@ sources anyone can reproduce, and passes upstream's own query tests.
   and coverage have none.
 - A file on the list of exceptions stops at its first failing line, so
   upstream's tests after that line do not run on this build.
+- The analyzers job skips the engine. In 45 minutes `-fanalyzer` finished 34 of
+  its 122 files. It reported three things there, all wrong: a spin lock and a
+  hash probe called infinite loops, and a null pointer that the byte count
+  rules out. The engine has ASan, UBSan and Valgrind instead.
 
-**Quick profile (2026-12-29).** Not under five minutes. Tuned: `-j4`, binaries
-of the dependencies on R-devel (`tools/ci-binaries.R`), and no analysis of the
-vendored tree on an ordinary pull request. `clang23` went from 6m47s to 3m05s.
-The time reached is 11m17s: UBSan, with gcc and with clang, compiles the engine
-twice. LTO takes 10m12s, because it compiles with one process, and R CMD check
-on Ubuntu 3m44s to 5m37s. Going lower means running UBSan or LTO under the full
-profile only, which was not done.
+**Quick profile (2026-12-29).** Not under five minutes. Tuned: `-j4`, and
+binaries of the dependencies on R-devel (`tools/ci-binaries.R`). `clang23` went
+from 6m47s to 2m59s. The time reached is 11m33s: UBSan, with gcc and with
+clang, compiles the engine twice. LTO takes 7m56s, because it compiles with one
+process, and R CMD check on Ubuntu 3m54s. Going lower means running UBSan or LTO
+under the full profile only, which was not done.
 
 **For Stage 7.** On Windows the engine cannot create a directory from an
 absolute path on another drive than the current one: `ray_mkdir_p()` starts
