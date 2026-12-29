@@ -113,6 +113,9 @@ time of day as a \code{plain_time}, a \code{POSIXct} as an \code{instant} and a 
 as a \code{duration}. An \code{instant} has no time zone.
 \item A \code{duration} keeps its length and not its fields. The engine stores one
 number, so \code{PT90M} comes back as \code{PT1H30M}, and \code{P1D} as \code{PT24H}.
+\item Where zutempo is not installed, zutempo's columns come back with a
+\code{zuray_zutempo_warning}. A tibble cannot hold a \code{duration} there, so
+\code{as_tibble()} stops with a \code{zuray_value_error}.
 \item The engine has times of day before midnight and after 24 hours, and dates
 outside the years -271,821 to 275,760. Read as zutempo's, they are a
 \code{zuray_value_error}.
