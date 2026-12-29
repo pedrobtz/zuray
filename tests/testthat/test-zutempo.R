@@ -532,6 +532,52 @@ test_that("without zutempo its times pass, with a warning, and `times` does not"
   expect_identical(result$ran, 0.5)
 })
 
+test_that("a zutempo from before 0.1.0 counts as none", {
+  skip_on_cran() # it installs a package, in a library of its own
+  skip_if_not_installed("callr")
+  dir <- withr::local_tempdir()
+  source <- file.path(dir, "zutempo")
+  dir.create(source)
+  file.create(file.path(source, "NAMESPACE"))
+  counts <- function(version) {
+    fields <- c(
+      "Package: zutempo",
+      paste("Version:", version),
+      "Title: An Empty Package",
+      "Description: It has a version and nothing else.",
+      "Author: Nobody",
+      "Maintainer: Nobody <nobody@example.org>",
+      "License: MIT"
+    )
+    writeLines(fields, file.path(source, "DESCRIPTION"))
+    lib <- file.path(dir, version)
+    dir.create(lib)
+    install.packages(source, lib, repos = NULL, type = "source", quiet = TRUE)
+    in_process(
+      function(lib) {
+        .libPaths(c(lib, .libPaths()))
+        c(
+          before = zuray:::has_zutempo(),
+          loaded = {
+            loadNamespace("zutempo")
+            zuray:::has_zutempo()
+          },
+          ours = dirname(getNamespaceInfo("zutempo", "path")) == .libPaths()[1]
+        )
+      },
+      list(lib)
+    )
+  }
+  expect_identical(
+    counts("0.0.9.9000"),
+    c(before = FALSE, loaded = FALSE, ours = TRUE)
+  )
+  expect_identical(
+    counts("0.1.0"),
+    c(before = TRUE, loaded = TRUE, ours = TRUE)
+  )
+})
+
 test_that("a refusal of zutempo's times says what to do", {
   skip_without_zutempo()
   expect_snapshot(error = TRUE, {

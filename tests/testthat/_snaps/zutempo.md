@@ -4,7 +4,7 @@
       ray_table(data.frame(x = zutempo::duration(c("PT1H", "P1M"))))
     Condition
       Error in `ray_table()`:
-      ! column `x` has years, months or weeks in row 2, which have no fixed length; `temporal_round()` with `relative_to` turns them into days
+      ! column `x` has years, months or weeks in row 2, which have no fixed length; `temporal_round()` with `largest_unit = "day"` and `relative_to` turns them into days
     Code
       ray_table(data.frame(x = zutempo::duration(hours = 3e+06)))
     Condition
