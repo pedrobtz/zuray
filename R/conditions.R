@@ -18,12 +18,16 @@
 #'   from another session, for example read from a file, or its engine has
 #'   stopped.
 #' * `zuray_argument_error`: an argument that is not what the function takes.
+#' * `zuray_value_error`: a value that the engine cannot hold, on the way in, or
+#'   that R cannot hold, on the way out. The condition's `column` names the
+#'   column and its `row` the first row with such a value; `row` is `NULL` when
+#'   the whole column is refused.
 #'
 #' A query stopped with Ctrl-C is not an error. It raises an R interrupt, a
 #' condition of the classes `zuray_interrupt` and `interrupt`, which goes to
 #' the top level unless something catches it.
 #'
-#' `zuray_bit64_warning` says that a result holds 64-bit integers and the bit64
+#' `zuray_zuint_warning` says that a result holds 64-bit integers and the zuint
 #' package, which R needs to show them, is not installed.
 #'
 #' @examples
@@ -52,8 +56,9 @@ zuray_interrupt <- function(message, call = NULL) {
 }
 
 # Every entry point in src/zuray.c returns through here. A failure comes back
-# as a value, because C may not jump over the engine, and is raised now.
-engine_value <- function(x, call = NULL) {
+# as a value, because C may not jump over the engine, and is raised now. `where`
+# goes before the engine's own message.
+engine_value <- function(x, call = NULL, where = "") {
   if (!inherits(x, "zuray_failure")) {
     return(x)
   }
@@ -71,5 +76,6 @@ engine_value <- function(x, call = NULL) {
   if (message == "") {
     message <- if (x$code == "oom") "out of memory" else "the query failed"
   }
-  zuray_abort(paste0(message, " [", x$code, "]"), "engine", call, code = x$code)
+  message <- paste0(where, message, " [", x$code, "]")
+  zuray_abort(message, "engine", call, code = x$code)
 }

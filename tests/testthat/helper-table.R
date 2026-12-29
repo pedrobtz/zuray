@@ -1,0 +1,94 @@
+# Into the engine and back. A factor comes back as one.
+round_trip <- function(df, ..., factors = FALSE) {
+  as.data.frame(ray_table(df, ...), stringsAsFactors = factors)
+}
+
+# What the engine prints for a vector.
+engine_text <- function(x) {
+  format(eval_handle("x", list(x = I(x))))
+}
+
+# A data frame with one column `x` of any type, as data.frame() would not make.
+one_column <- function(x) {
+  structure(
+    list(x = x),
+    class = "data.frame",
+    row.names = .set_row_names(length(x))
+  )
+}
+
+# A column of each type in design section 6, in every way R keeps it. The
+# missing value is last, where the type has one.
+column_types <- function() {
+  secs <- c(-1.5, 0, 951782400.25, 1709210096.123456, NA)
+  span <- function(x, units) structure(x, class = "difftime", units = units)
+  types <- list(
+    logical = c(TRUE, FALSE, TRUE),
+    integer = c(1L, 0L, -5L, .Machine$integer.max, NA),
+    double = c(1.5, -0.1, 1e300, 5e-324, NA),
+    character = c("a", "h\u00e9", "with space", "longer than twelve bytes", NA),
+    factor = factor(c("b", "a", "b", NA), levels = c("b", "a", "unused")),
+    ordered = factor(c("lo", "hi", NA), levels = c("lo", "hi"), ordered = TRUE),
+    date = .Date(c(-1, 0, 10956, 19782, NA)),
+    date_integer = .Date(c(-1L, 0L, 19782L, NA)),
+    datetime = .POSIXct(secs, tz = "Europe/Lisbon"),
+    datetime_local = .POSIXct(secs),
+    datetime_integer = .POSIXct(c(-1L, 1709210096L, NA), tz = "UTC"),
+    secs = span(c(-1.5, 0, 1e-9, 1e9, NA), "secs"),
+    mins = span(c(-1.5, 0.25, NA), "mins"),
+    hours = span(c(-1.5, 0.25, NA), "hours"),
+    days = span(c(-1.5, 0.25, 30000, NA), "days"),
+    weeks = span(c(-1.5, 0.25, NA), "weeks"),
+    days_integer = span(c(-1L, 30L, NA), "days"),
+    as_is = I(c("a", "b", NA)),
+    named = c(a = 1, b = 2, c = NA)
+  )
+  if (requireNamespace("zuint", quietly = TRUE)) {
+    text <- c("9223372036854775807", "-9223372036854775807", "0", NA)
+    types$int64 <- zuint::int64(text)
+  }
+  if (requireNamespace("hms", quietly = TRUE)) {
+    types$hms <- hms::hms(c(0, 0.001, 45296.789, 86399.999, 90000, -1.5, NA))
+    types$hms_integer <- structure(
+      c(0L, 86399L, NA),
+      units = "secs",
+      class = c("hms", "difftime")
+    )
+  }
+  types
+}
+
+# The error for a column `x` that ray_table() refuses. Nothing may stay in the
+# engine, not even the symbols of the good column before it.
+refused <- function(x, ..., lossy = "error") {
+  word <- basename(tempfile("zt_refuse_"))
+  df <- structure(
+    list(good = rep(word, length(x)), x = x),
+    class = "data.frame",
+    row.names = .set_row_names(length(x))
+  )
+  ray_eval("1.5")
+  before <- ray_runtime_info()
+  e <- expect_error(
+    ray_table(df, ..., lossy = lossy),
+    class = "zuray_value_error"
+  )
+  after <- ray_runtime_info()
+  expect_identical(after$symbols, before$symbols)
+  # It is less when R happens to collect a handle of an earlier test.
+  expect_lte(after$used_bytes, before$used_bytes)
+  expect_identical(e$column, "x")
+  expect_match(conditionMessage(e), "column `x`", fixed = TRUE)
+  e
+}
+
+# `good` everywhere but for `bad` at one row: the first, a middle and the last.
+expect_refused_rows <- function(good, bad, ...) {
+  for (row in c(1, 600, 1000)) {
+    x <- rep(good, 1000)
+    x[row] <- bad
+    # A later one is not the one reported.
+    x[1000] <- bad
+    expect_identical(refused(x, ...)$row, row)
+  }
+}

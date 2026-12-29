@@ -82,6 +82,12 @@ interrupt_query <- function(tables, query) {
     list(tables, query),
     start = callr::r_bg
   )
+  send_ctrl_c(process)
+}
+
+# Send Ctrl-C to a process from in_process() soon after it has printed "ready".
+# Its function returns a list with `stopped`, the time it had control again.
+send_ctrl_c <- function(process) {
   on.exit(process$kill())
   while (process$is_alive() && !"ready" %in% process$read_output_lines()) {
     process$poll_io(1000)
@@ -93,6 +99,64 @@ interrupt_query <- function(tables, query) {
   result <- process$get_result()
   result$seconds <- result$stopped - sent
   result
+}
+
+# Send Ctrl-C to a fresh R process while it copies a table again and again,
+# "in" to the engine or "out" of it. Returns what became of the copy, and what
+# the process still held and answered afterwards.
+interrupt_copy <- function(direction) {
+  process <- in_process(
+    function(direction) {
+      .Call(zuray:::zuray_test_hear_ctrl_c, TRUE)
+      n <- 2e6
+      df <- data.frame(
+        time = .POSIXct(1.7e9 + seq_len(n) / 1000, tz = "UTC"),
+        sym = rep_len(sprintf("s%d", 1:5000), n),
+        price = seq_len(n) / 4
+      )
+      rt <- ray_table(df)
+      copy <- list(
+        "in" = function() ray_table(df),
+        out = function() as.data.frame(rt)
+      )[[direction]]
+      # Twice, for what the engine keeps after its first.
+      copy()
+      copy()
+      gc()
+      before <- ray_runtime_info()
+      # On its own a copy is over too soon to be hit.
+      until <- Sys.time() + 10
+      cat("ready\n")
+      flush(stdout())
+      value <- "none"
+      how <- tryCatch(
+        {
+          while (Sys.time() < until) {
+            value <- NULL
+            value <- copy()
+          }
+          "returned"
+        },
+        interrupt = function(e) class(e)
+      )
+      stopped <- as.numeric(Sys.time())
+      whole <- is.null(value) || identical(as.data.frame(value), df)
+      value <- NULL
+      gc()
+      after <- ray_runtime_info()
+      list(
+        how = how,
+        stopped = stopped,
+        whole = whole,
+        bytes = after$used_bytes - before$used_bytes,
+        next_copy = identical(as.data.frame(ray_table(df)), df),
+        table = identical(as.data.frame(rt), df)
+      )
+    },
+    list(direction),
+    start = callr::r_bg
+  )
+  send_ctrl_c(process)
 }
 
 # `answer` gives the query's answer for a number of rows.

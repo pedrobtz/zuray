@@ -4,13 +4,13 @@ test_that("scalars equal base R's answer to the same arithmetic", {
   expect_identical(ray_eval("(/ 1.0 3.0)"), 1 / 3)
   expect_identical(ray_eval("(* 1e300 1e-300)"), 1e300 * 1e-300)
   expect_identical(ray_eval("(- 0.1 0.3)"), 0.1 - 0.3)
-  expect_identical(ray_eval("(* 6 7)"), int64(6L * 7L))
-  expect_identical(ray_eval("(sum (til 1000))"), int64(sum(0:999)))
   expect_identical(ray_eval("(as 'I32 -7)"), -7L)
   expect_identical(ray_eval("(< 1 2)"), 1 < 2)
   expect_identical(ray_eval("(< 2 1)"), 2 < 1)
   expect_identical(ray_eval("(concat \"as\" \"of\")"), paste0("as", "of"))
   expect_identical(ray_eval("'trade"), "trade")
+  expect_identical(ray_eval("(* 6 7)"), int64(6L * 7L))
+  expect_identical(ray_eval("(sum (til 1000))"), int64(sum(0:999)))
 })
 
 test_that("the ends of each number type come back whole", {
@@ -22,42 +22,81 @@ test_that("the ends of each number type come back whole", {
     ray_eval("(as 'I32 -2147483647)"),
     -.Machine$integer.max
   )
-  # Above 2^53 a double would lose the last digit.
-  expect_identical(
-    as.character(ray_eval("9223372036854775807")),
-    "9223372036854775807"
-  )
-  expect_identical(
-    as.character(ray_eval("-9223372036854775807")),
-    "-9223372036854775807"
-  )
   expect_identical(ray_eval("1.7976931348623157e308"), .Machine$double.xmax)
   expect_identical(1 / ray_eval("-0.0"), -Inf)
+  # Above 2^53 a double would lose the last digit.
+  skip_if_not_installed("zuint")
+  for (text in c("9223372036854775807", "-9223372036854775807")) {
+    expect_identical(as.character(ray_eval(text)), text)
+  }
 })
 
 test_that("a null is NA of the type, and the null object is NULL", {
-  expect_identical(ray_eval("0Nl"), bit64::NA_integer64_)
   expect_identical(ray_eval("0Ni"), NA_integer_)
   expect_identical(ray_eval("0Nf"), NA_real_)
   expect_identical(ray_eval("(as 'SYM \"\")"), NA_character_)
   expect_identical(ray_eval("\"\""), NA_character_)
   expect_null(ray_eval("null"))
+  expect_identical(ray_eval("0Nl"), int64(NA))
 })
 
-test_that("a 64-bit integer prints as one although nothing loaded bit64", {
-  skip_if_not_installed("bit64")
+test_that("a 64-bit integer prints as one although nothing loaded zuint", {
+  skip_if_not_installed("zuint")
   skip_if_not_installed("callr")
   seen <- in_process(function() {
-    before <- isNamespaceLoaded("bit64")
-    c(before, format(ray_eval("(* 6 7)")))
+    before <- isNamespaceLoaded("zuint")
+    x <- ray_eval("[9007199254740993 0Nl -9223372036854775807]")
+    list(before, format(x), capture.output(print(x)))
   })
-  expect_identical(seen, c("FALSE", "42"))
+  expect_false(seen[[1]])
+  # The first is 2^53 + 1, which no double holds.
+  text <- c("9007199254740993", "NA", "-9223372036854775807")
+  expect_identical(trimws(seen[[2]]), text)
+  printed <- strsplit(paste(seen[[3]], collapse = " "), " +")[[1]]
+  expect_identical(tail(printed, 3), text)
 })
 
-test_that("a 64-bit integer comes with a warning where bit64 is missing", {
-  local_mocked_bindings(has_bit64 = function() FALSE)
-  expect_warning(ray_eval("(* 6 7)"), class = "zuray_bit64_warning")
-  expect_no_warning(ray_eval("(* 1.5 2)"))
+test_that("without zuint a 64-bit integer warns, and is the same", {
+  skip_if_not_installed("callr")
+  # A broken zuint, found before any that works.
+  library <- withr::local_tempdir()
+  dir.create(file.path(library, "zuint"))
+  writeLines(
+    c("Package: zuint", "Version: 0.0"),
+    file.path(library, "zuint", "DESCRIPTION")
+  )
+  seen <- in_process(
+    function(library) {
+      .libPaths(c(library, .libPaths()))
+      stopifnot(!requireNamespace("zuint", quietly = TRUE))
+      warned <- list()
+      value <- withCallingHandlers(
+        ray_eval("[42 0Nl]"),
+        warning = function(w) {
+          warned[[length(warned) + 1]] <<- w
+          invokeRestart("muffleWarning")
+        }
+      )
+      list(
+        value = value,
+        warned = lapply(warned, class),
+        message = conditionMessage(warned[[1]]),
+        double = tryCatch(ray_eval("(* 1.5 2)"), warning = class)
+      )
+    },
+    list(library)
+  )
+  expect_length(seen$warned, 1)
+  expect_identical(seen$warned[[1]][1], "zuray_zuint_warning")
+  expect_match(seen$message, "zuint")
+  expect_identical(seen$double, 3)
+  # zuint need not be here either to say what it should be.
+  expect_identical(
+    attributes(seen$value),
+    list(class = c("zu_int64", "integer64"))
+  )
+  expect_identical(unclass(seen$value)[1], 42 * 2^-1074)
+  expect_true(identical(seen$value, ray_eval("[42 0Nl]") |> suppressWarnings()))
 })
 
 test_that("text arrives in the engine and comes back as UTF-8", {
@@ -71,15 +110,15 @@ test_that("text arrives in the engine and comes back as UTF-8", {
   expect_identical(ray_eval(latin1), "caf\u00e9")
 })
 
-test_that("anything but a scalar R can hold is a handle that shows it", {
-  h <- ray_eval("(* 2 (til 4))")
+test_that("what R has nothing for is a handle that shows it", {
+  h <- ray_eval("{a: 1}")
   expect_s3_class(h, "zuray_handle", exact = TRUE)
-  expect_identical(format(h), "[0 2 4 6]")
-  expect_identical(capture.output(print(h)), c("<zuray handle>", "[0 2 4 6]"))
-  # A date waits for Stage 3's conversions, and R's strings hold no NUL.
-  expect_identical(format(ray_eval("2024.02.29")), "2024.02.29")
-  expect_identical(format(ray_eval("\"a\\0b\"")), "\"a b\"")
-  expect_identical(format(ray_eval("{a: 1}")), "{a:1}")
+  expect_identical(format(h), "{a:1}")
+  expect_identical(capture.output(print(h)), c("<zuray handle>", "{a:1}"))
+  expect_identical(format(ray_eval("(list 1 'a)")), "(1 a)")
+  expect_s3_class(ray_eval("(fn [x] x)"), "zuray_handle", exact = TRUE)
+  # R's strings hold no NUL.
+  expect_identical(format(eval_handle("\"a\\0b\"")), "\"a b\"")
 })
 
 test_that("several expressions run in order, and variables stay", {
@@ -204,23 +243,28 @@ test_that("anything but one string is refused", {
     expect_error(ray_eval(x), class = "zuray_argument_error")
   }
   expect_error(ray_eval(), "src")
+  skip_on_os("windows") # its C locale is still a Windows code page
+  withr::local_locale(LC_CTYPE = "C")
+  expect_error(ray_eval("\xff"), class = "zuray_argument_error")
 })
 
 test_that("a fatal error refuses every later call, in one process", {
   skip_if_not_installed("callr")
   seen <- in_process(function() {
     class_of <- function(x) tryCatch(x, error = function(e) class(e)[1])
-    h <- ray_eval("(til 10)")
+    h <- ray_table(data.frame(x = 1:10))
     fatal <- function() .Call(zuray:::zuray_test_fatal)
     list(
       during = class_of(
-        zuray:::engine_value(zuray:::eval_text("(+ 1 2)", after = fatal))
+        zuray:::eval_handle("(+ 1 2)", after = fatal)
       ),
       after = c(
         class_of(ray_eval("1")),
         class_of(ray_runtime_info()),
         class_of(ray_set_threads(1)),
         class_of(format(h)),
+        class_of(as.data.frame(h)),
+        class_of(ray_table(data.frame(x = 1))),
         class_of(zuray:::handle_release(h))
       ),
       # The engine is left alone from here on.
@@ -236,7 +280,7 @@ test_that("a fatal error refuses every later call, in one process", {
     )
   })
   expect_identical(seen$during, "zuray_fatal_error")
-  expect_identical(seen$after, rep("zuray_fatal_error", 5))
+  expect_identical(seen$after, rep("zuray_fatal_error", 7))
   expect_identical(seen$gc, "alive")
   expect_identical(seen$unload, "alive")
 })

@@ -40,6 +40,65 @@ test_that("a query without memory is a classed error, and the next is right", {
   expect_identical(seen$r, 55L)
 })
 
+test_that("a copy without memory, on either side, is an error and no more", {
+  skip_unless_limits_work()
+  seen <- with_little_memory(
+    function() {
+      ray_set_threads(2)
+      # A copy takes 270 MB in the engine and 360 in R, most of it for `big`.
+      zt_df <<- data.frame(small = c(TRUE, FALSE), big = numeric(3e7))
+      zt_df$big[3e7] <<- 1.5
+      zt_rt <<- ray_table(zt_df)
+      ray_eval("(sum (at d 'big))", d = zt_rt)
+    },
+    function() {
+      # Copy and keep the copies, until one fails. The first may find memory
+      # that was used before.
+      until_full <- function(copy) {
+        kept <- list()
+        for (i in 1:5) {
+          gc()
+          before <- ray_runtime_info()$used_bytes
+          copied <- "none"
+          error <- tryCatch(
+            {
+              copied <- copy()
+              NULL
+            },
+            error = function(e) e
+          )
+          if (!is.null(error)) {
+            break
+          }
+          kept[[i]] <- copied
+        }
+        gc()
+        left <- ray_runtime_info()$used_bytes - before
+        list(error = error, copied = copied, left = left)
+      }
+      list(
+        into = until_full(function() ray_table(zt_df)),
+        out = until_full(function() as.data.frame(zt_rt)),
+        sum = ray_eval("(sum (at d 'big))", d = zt_rt),
+        small = ray_eval("(take (at d 'small) 3)", d = zt_rt)
+      )
+    },
+    spare = 200 * 1024^2
+  )
+  expect_s3_class(seen$into$error, "zuray_engine_error")
+  expect_identical(seen$into$error$code, "oom")
+  expect_match(conditionMessage(seen$into$error), "column `", fixed = TRUE)
+  # R has no class for its own.
+  expect_s3_class(seen$out$error, "error")
+  expect_false(inherits(seen$out$error, "zuray_error"))
+  for (side in seen[c("into", "out")]) {
+    expect_identical(side$copied, "none")
+    expect_lt(side$left, 1e5)
+  }
+  expect_identical(seen$sum, 1.5)
+  expect_identical(seen$small, c(TRUE, FALSE, TRUE))
+})
+
 test_that("an engine that cannot start is a classed error, and starts later", {
   skip_unless_limits_work()
   # Room for the engine, but not for the stacks of 256 threads.
@@ -74,7 +133,7 @@ test_that("a start that runs out of memory part of the way ends well too", {
       function() {
         outcome <- function() {
           tryCatch(
-            format(ray_eval("(til 3)")),
+            format(zuray:::eval_handle("(til 3)")),
             zuray_engine_error = function(e) e$code,
             zuray_fatal_error = function(e) "fatal"
           )

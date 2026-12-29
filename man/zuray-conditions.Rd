@@ -24,13 +24,17 @@ happens only to code that R runs meanwhile, such as an event handler.
 from another session, for example read from a file, or its engine has
 stopped.
 \item \code{zuray_argument_error}: an argument that is not what the function takes.
+\item \code{zuray_value_error}: a value that the engine cannot hold, on the way in, or
+that R cannot hold, on the way out. The condition's \code{column} names the
+column and its \code{row} the first row with such a value; \code{row} is \code{NULL} when
+the whole column is refused.
 }
 
 A query stopped with Ctrl-C is not an error. It raises an R interrupt, a
 condition of the classes \code{zuray_interrupt} and \code{interrupt}, which goes to
 the top level unless something catches it.
 
-\code{zuray_bit64_warning} says that a result holds 64-bit integers and the bit64
+\code{zuray_zuint_warning} says that a result holds 64-bit integers and the zuint
 package, which R needs to show them, is not installed.
 }
 \examples{

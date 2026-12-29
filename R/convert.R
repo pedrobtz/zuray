@@ -1,0 +1,245 @@
+# R values to engine vectors and back. The loops are in src/zuray_convert.c;
+# this file decides what a vector is, names what cannot be copied, and puts
+# classes back on.
+
+# ---- what messages call a value ----------------------------------------------
+
+# `label` is how a message names the value, `name` is the condition's `column`,
+# and `fix` says what to do about a value that has a lossy way in.
+subject <- function(label, name, fix, call) {
+  list(label = label, name = name, fix = fix, call = call)
+}
+
+refuse <- function(subject, problem, row = NULL) {
+  zuray_abort(
+    paste(subject$label, problem),
+    "value",
+    subject$call,
+    column = subject$name,
+    row = row
+  )
+}
+
+# ---- R to engine -------------------------------------------------------------
+
+seconds_per <- c(
+  secs = 1,
+  mins = 60,
+  hours = 3600,
+  days = 86400,
+  weeks = 604800
+)
+
+# How a vector goes into the engine: `kind`, one of those in src/zuray.c, the
+# plain `data`, and the `scale` in seconds of a unit of time. `template` is what
+# the engine does not keep.
+column_plan <- function(x, subject, as_string = FALSE) {
+  if (!is.null(attr(x, "dim", exact = TRUE))) {
+    refuse(subject, "is a matrix or an array, and the engine has only vectors")
+  }
+  class <- setdiff(oldClass(x), "AsIs")
+  kind <- if (length(class)) {
+    class_kind(x, class, subject)
+  } else {
+    plain_kind(x, subject)
+  }
+  template <- list(attributes = attributes(x), storage = typeof(x))
+  scale <- 1
+  if (kind == "factor") {
+    x <- factor_text(x, subject)
+    kind <- "symbol"
+  } else if (kind %in% c("duration", "time")) {
+    units <- attr(x, "units", exact = TRUE)
+    if (!is.character(units) || !isTRUE(units %in% names(seconds_per))) {
+      refuse(subject, "is a difftime without units that zuray knows")
+    }
+    scale <- seconds_per[[units]]
+  }
+  if (as_string) {
+    if (kind != "symbol") {
+      message <- sprintf("`strings` names %s, which is not text", subject$label)
+      zuray_abort(message, "argument", subject$call)
+    }
+    kind <- "string"
+  }
+  list(kind = kind, data = x, scale = scale, template = template)
+}
+
+plain_kind <- function(x, subject) {
+  switch(
+    typeof(x),
+    logical = "logical",
+    integer = "integer",
+    double = "double",
+    character = "symbol",
+    refuse(
+      subject,
+      sprintf("is of type %s, which has no engine type", typeof(x))
+    )
+  )
+}
+
+# `inherits()` rather than the first class, so that data.table's IDate is a Date.
+class_kind <- function(x, class, subject) {
+  number <- typeof(x) %in% c("integer", "double")
+  if (inherits(x, "factor")) {
+    "factor"
+  } else if (inherits(x, "Date") && number) {
+    "date"
+  } else if (inherits(x, "POSIXct") && number) {
+    "datetime"
+  } else if (inherits(x, "hms") && number) {
+    "time"
+  } else if (inherits(x, "difftime") && number) {
+    "duration"
+  } else if ("integer64" %in% class && typeof(x) == "double") {
+    # zuint's int64 is one, and bit64's. Another class on top, such as
+    # nanotime's, gives the integer another meaning.
+    if (!all(class %in% int64_class)) {
+      refuse_class(class, subject)
+    }
+    "integer64"
+  } else if (inherits(x, "POSIXlt")) {
+    refuse(subject, "is a POSIXlt; `as.POSIXct()` makes it one zuray can store")
+  } else {
+    refuse_class(class, subject)
+  }
+}
+
+refuse_class <- function(class, subject) {
+  problem <- "has the class \"%s\", which has no engine type; convert it first"
+  refuse(subject, sprintf(problem, class[1]))
+}
+
+# zuint's, as src/zuray.c sets it on every 64-bit result.
+int64_class <- c("zu_int64", "integer64")
+
+# The text of a factor. as.character() stops on a bad code without saying where.
+factor_text <- function(x, subject) {
+  levels <- attr(x, "levels", exact = TRUE)
+  codes <- as.vector(unclass(x))
+  ok <- is.integer(codes) && is.character(levels) && !anyDuplicated(levels)
+  if (!ok || any(codes < 1L | codes > length(levels), na.rm = TRUE)) {
+    refuse(subject, "is not a valid factor")
+  }
+  levels[codes]
+}
+
+# Raise an error for the first value the engine cannot hold, if there is one.
+check_column <- function(plan, lossy, subject) {
+  bad <- .Call(zuray_column_check, plan$data, plan$kind, plan$scale, lossy)
+  if (is.null(bad)) {
+    return(invisible())
+  }
+  where <- sprintf("in row %.0f", bad$row)
+  problem <- switch(
+    bad$reason,
+    na = missing_logical(plan$data, where),
+    infinite = sprintf("is infinite %s; %s", where, subject$fix),
+    empty = sprintf(
+      "has an empty string %s, which the engine cannot tell from NA; %s",
+      where,
+      subject$fix
+    ),
+    fraction = sprintf(
+      "has a %s %s",
+      if (plan$kind == "date") "part of a day" else "part of a millisecond",
+      where
+    ),
+    range = sprintf("is outside the range of the engine's type %s", where),
+    encoding = sprintf("has text %s that is not valid UTF-8", where)
+  )
+  refuse(subject, problem, bad$row)
+}
+
+missing_logical <- function(x, where) {
+  count <- sum(is.na(as.vector(unclass(x))))
+  sprintf(
+    "is logical and has %s %s, and the engine's logical type has none; %s",
+    if (count == 1) "a missing value" else paste(count, "missing values"),
+    if (count == 1) where else paste0("(the first ", where, ")"),
+    "`as.integer()` keeps them"
+  )
+}
+
+# A handle to the engine's copy of a checked column.
+copy_in <- function(plan, lossy, subject) {
+  handle <- .Call(zuray_column_in, plan$data, plan$kind, plan$scale, lossy)
+  engine_value(handle, subject$call, paste0(subject$label, ": "))
+}
+
+# ---- engine to R ------------------------------------------------------------
+
+# The engine's types that R has something for, by the engine's names.
+vector_types <- c(
+  c("B8", "U8", "I16", "I32", "I64", "F32", "F64"),
+  c("DATE", "TIME", "TIMESTAMP", "TIMESPAN"),
+  c("SYM", "STR", "GUID")
+)
+
+# The value a handle holds, or column number `column` of a table. `template` is
+# from column_plan(), when the column came from R.
+copy_out <- function(
+  handle,
+  column,
+  type,
+  subject,
+  template = NULL,
+  factors = FALSE
+) {
+  if (!type %in% vector_types) {
+    refuse(
+      subject,
+      sprintf("has the engine type %s, which R has nothing for", type)
+    )
+  }
+  x <- engine_value(.Call(zuray_vector_out, handle, column), subject$call)
+  if (inherits(x, "zuray_misfit")) {
+    row <- x$row
+    problem <- "has text in row %.0f with a NUL byte, which R cannot hold"
+    refuse(subject, sprintf(problem, row), row)
+  }
+  if (is.null(template)) {
+    return(with_class(x, type, factors))
+  }
+
+  attributes <- template$attributes
+  if ("factor" %in% attributes$class) {
+    if (!factors) {
+      names(x) <- attributes$names
+      return(x)
+    }
+    x <- match(x, attributes$levels)
+  } else if (type %in% c("TIME", "TIMESPAN") && attributes$units != "secs") {
+    x <- x / seconds_per[[attributes$units]]
+  } else if (type == "I64") {
+    # bit64's comes back as zuint's.
+    attributes$class <- c(intersect(attributes$class, "AsIs"), int64_class)
+  }
+  storage.mode(x) <- template$storage
+  attributes(x) <- attributes
+  if (factors && is.character(x) && !is.object(x)) factor(x) else x
+}
+
+# The class of a column that did not come from R.
+with_class <- function(x, type, factors) {
+  switch(
+    type,
+    DATE = structure(x, class = "Date"),
+    TIME = structure(x, units = "secs", class = c("hms", "difftime")),
+    TIMESTAMP = structure(x, class = c("POSIXct", "POSIXt"), tzone = "UTC"),
+    TIMESPAN = structure(x, units = "secs", class = "difftime"),
+    if (factors && is.character(x)) factor(x) else x
+  )
+}
+
+# Load the packages whose methods the results need. Without hms a time prints as
+# the difftime it also is.
+load_methods <- function(types, call) {
+  if ("I64" %in% types) {
+    need_zuint(call)
+  }
+  if ("TIME" %in% types) {
+    requireNamespace("hms", quietly = TRUE)
+  }
+}

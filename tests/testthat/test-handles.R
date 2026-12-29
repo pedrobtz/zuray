@@ -1,7 +1,7 @@
 test_that("a handle released twice gives its memory back once", {
   gc()
-  h <- ray_eval("(til 1000000)")
-  other <- ray_eval("(til 1000000)")
+  h <- eval_handle("(til 1000000)")
+  other <- eval_handle("(til 1000000)")
   before <- used_bytes()
   expect_true(handle_release(h))
   freed <- before - used_bytes()
@@ -17,7 +17,7 @@ test_that("a handle released twice gives its memory back once", {
 test_that("a handle R has collected is released", {
   gc()
   before <- used_bytes()
-  h <- ray_eval("(til 1000000)")
+  h <- eval_handle("(til 1000000)")
   expect_gte(used_bytes() - before, 8e6)
   rm(h)
   gc()
@@ -28,7 +28,7 @@ test_that("a handle collected during a query is released after it", {
   gc()
   before <- used_bytes()
   held <- new.env()
-  held$h <- ray_eval("(til 1000000)")
+  held$h <- eval_handle("(til 1000000)")
   seen <- numeric()
   collect <- function() {
     if (length(seen) == 0) {
@@ -47,7 +47,7 @@ test_that("a handle collected during a query is released after it", {
 })
 
 test_that("the engine is not entered while it runs a query", {
-  h <- ray_eval("(til 5)")
+  h <- eval_handle("(til 5)")
   threads <- ray_runtime_info()$threads
   seen <- list()
   enter <- function() {
@@ -69,7 +69,7 @@ test_that("the engine is not entered while it runs a query", {
 
 test_that("a handle from a file is refused", {
   path <- withr::local_tempfile(tmpdir = tempdir())
-  h <- ray_eval("(til 5)")
+  h <- eval_handle("(til 5)")
   saveRDS(h, path)
   stale <- readRDS(path)
   expect_error(format(stale), class = "zuray_handle_error")
@@ -89,10 +89,10 @@ test_that("a handle used after the package was unloaded is refused", {
         error = function(e) class(e)[1]
       )
     }
-    h <- ray_eval("(til 10)")
+    h <- zuray:::eval_handle("(til 10)")
     format_handle <- zuray:::format.zuray_handle
     release <- zuray:::handle_release
-    query <- ray_eval
+    query <- zuray:::eval_handle
     unloadNamespace("zuray")
     out <- c(stopped = kind(format_handle(h)), released = release(h))
     out["library_kept"] <- "zuray" %in% names(getLoadedDLLs())

@@ -4,21 +4,38 @@
 \alias{ray_eval}
 \title{Run Rayfall source}
 \usage{
-ray_eval(src)
+ray_eval(src, ...)
 }
 \arguments{
 \item{src}{Rayfall source text, one string.}
+
+\item{...}{Values for the text, each with a name.}
 }
 \value{
-A scalar comes back as an R vector of length one: \code{logical},
-\code{integer}, \code{double} or \code{character}, or \code{integer64} for the engine's 64-bit
-integers, which are what \verb{(+ 1 2)} gives. The bit64 package prints those
-and computes with them; without it R shows wrong numbers, and \code{ray_eval()}
-warns. A null is \code{NA}, and so is the empty string, which the engine does
-not tell from a null. The engine's null object is \code{NULL}.
+The value of the last expression, as an R object:
+\itemize{
+\item A table is a data frame, and a vector or a single value a vector. The
+types are those of \code{\link[=ray_table]{ray_table()}}, in the other direction. A \code{TIMESTAMP}
+has the time zone UTC, and a \code{TIMESPAN} the unit seconds.
+\item Types that only the engine makes: \code{U8} and \code{I16} are integers, \code{F32} is
+double, and \code{GUID} is text.
+\item A null is \code{NA}, and so is the empty string, which the engine does not
+tell from a null. The engine's null object is \code{NULL}.
+\item Text that is not UTF-8 is marked as bytes, see \code{\link[=Encoding]{Encoding()}}.
+}
 
-Anything else comes back as an engine handle. It keeps the value in the
-engine's memory until R collects the handle. Printing one shows the value.
+Rayfall's integers have 64 bits, and so has the result of \verb{(+ 1 2)}. In R
+these are the \code{int64} of the
+\href{https://pedrobtz.github.io/zuint/}{zuint} package, which is also an
+\code{integer64} to the packages that know bit64. zuint prints them and computes
+with them exactly. Without it R shows wrong numbers, and \code{ray_eval()} warns.
+
+Anything else, such as a dictionary or a list, comes back as an engine
+handle. It keeps the value in the engine's memory until R collects the
+handle. Printing one shows the value.
+
+A table with a column that R has nothing for, such as a list of vectors, is
+a \code{zuray_value_error}, as is text with a NUL byte.
 }
 \description{
 Rayfall is the query language of the Rayforce engine, a Lisp with prefix
@@ -32,11 +49,31 @@ gets an ordinary interrupt.
 Rayfall's \code{.sys.exec} and \code{.sys.cmd} do not run shell commands here; use
 \code{\link[=system2]{system2()}}. \code{exit} and \code{quit} are errors too. Other functions that touch
 files, such as \code{.csv.write}, do work, so do not run source you do not trust.
+\subsection{Values from R}{
+
+\code{...} gives up to 64 values names that the text can use. A data frame becomes a table,
+a vector becomes a vector, and a vector of length one becomes a single value;
+wrap it in \code{\link[=I]{I()}} to keep it a vector. \code{NULL} becomes the engine's null object.
+A table from \code{\link[=ray_table]{ray_table()}} is used as it is, without a copy, as is an engine
+handle. The types, and what is refused, are those of \code{\link[=ray_table]{ray_table()}}.
+
+A name has its value in this text only. A variable that Rayfall code has set
+under the same name keeps its own, also in the functions the text calls. A
+name cannot be that of one of the engine's functions, nor that of a column of
+a table in \code{...}: it would hide the column. A variable set with \code{let} ends
+with the call too; \code{set} makes one that stays.
+
+Text becomes a symbol. Where Rayfall wants a string, such as a pattern for
+\code{like}, convert it in the text: \verb{(as 'STR x)}.
+}
 }
 \examples{
 ray_eval("(+ 1.5 2)")
-ray_eval("(concat \"as\" \"of\")")
-ray_eval("(til 5)")
+ray_eval("(+ x 1)", x = c(1.5, NA, 3))
+ray_eval("{a: 1 b: 2}")
+
+trades <- data.frame(sym = c("a", "b", "a"), price = c(1, 2, 4))
+ray_eval("(select {high: (max price) from: t by: sym})", t = trades)
 }
 \seealso{
 \link{zuray-conditions} for the errors.

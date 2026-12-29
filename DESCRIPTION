@@ -23,12 +23,19 @@ Roxygen: list(markdown = TRUE)
 Suggests: 
     bit64,
     callr,
+    data.table,
+    hms,
     knitr,
     parallel,
     rmarkdown,
     testthat (>= 3.2.0),
+    tibble,
     tools,
-    withr
+    withr,
+    zuint
+Remotes: 
+    pedrobtz/zuint
+Additional_repositories: https://pedrobtz.r-universe.dev
 Config/testthat/edition: 3
 VignetteBuilder: knitr
 Config/roxygen2/version: 8.1.1

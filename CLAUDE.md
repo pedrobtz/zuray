@@ -32,16 +32,19 @@ is settled, as is D1 (build the package); the others are proposals.
 
 ## Current state
 
-Stages 0 to 2 of [.agents/roadmap.md](.agents/roadmap.md) are done: Rayforce
-is vendored, and R starts it, runs Rayfall text in it and stops it with
-Ctrl-C. Exported: `ray_eval()`, `ray_runtime_info()`, `ray_set_threads()`.
-`ray_eval()` returns scalars, and an engine handle for anything else until
-Stage 3.
+Stages 0 to 3 of [.agents/roadmap.md](.agents/roadmap.md) are done: Rayforce
+is vendored, R runs Rayfall text in it, and data frames go in and come back.
+Exported: `ray_table()` with `as.data.frame()` and `as_tibble()` methods,
+`ray_eval()`, `ray_runtime_info()`, `ray_set_threads()`. There are no verbs
+yet.
 
 ## Versions and dependents
 
 Open version issue:
 [v0.1.0 (#1)](https://github.com/pedrobtz/zuray/issues/1). Dependents: none.
+
+[zuint](https://github.com/pedrobtz/zuint), a sibling, is in `Suggests` and
+`Remotes`: 64-bit results are its `int64` (D18). It is not on CRAN yet.
 
 ## Commands
 
@@ -79,6 +82,12 @@ and run `kill` and `rm`. `tests/c/rfl-suite.sh` refuses outside CI.
   handle. After the engine has returned it prints the queue, then checks the
   fatal flag, the interrupt and the engine's error, in that order. A new
   entry point goes through it.
+- `src/zuray_convert.c`: the conversion loops, R's storage to the engine's and
+  back. No R, so that `tests/c` can build it. It says which value does not fit
+  and why; `R/convert.R` makes the error.
+- `R/convert.R`: what each R class is to the engine (`column_plan()`), the
+  refusals, and the classes put back on (`copy_out()`). `R/table.R` does it for
+  a data frame.
 - `R/conditions.R`: C returns a failure as a value, and `engine_value()`
   raises it. The error classes are in `?zuray-conditions`.
 - `R/eval.R`, `R/runtime.R`, `R/checks.R`: the exported functions, the load
@@ -110,6 +119,18 @@ Fixed by the design. Add others when a stage establishes them.
 - **No `-O`, `-f`, `-m` or `-std` flag in `src/Makevars*`.** R's checks flag
   them. Without upstream's strict floating-point flags, `var` and `dev` move by
   about 1e-13 (§4.2).
+- **A value is copied unchanged or refused**, by a `zuray_value_error` that
+  names the column. The one exception is a time finer than a nanosecond (§6). A
+  new type or class needs a rule there; an unknown class is refused, never read
+  by its storage (zuint's `uint64` is a double to `typeof()`).
+- **Check every column before copying the first.** Symbols stay in the engine
+  for good (§6).
+- **R strings and the engine take turns.** Making or translating one can
+  allocate and jump, so never inside `call_engine()`'s `fn` (§4.3).
+- **A 64-bit result has zuint's class always**, set in C. What is installed
+  changes only whether there is a warning (D18).
+- **A name in `ray_eval(src, ...)` is a parameter of the text**, not a variable:
+  the functions the text calls must not see it (§5).
 - **Verbs give R's answers, not the engine's**, on `NA` and integer overflow.
   Dropping a null guard changes results silently (§5.2).
 - **An untranslatable function in a verb is an error that names it**, never a
@@ -120,10 +141,16 @@ Fixed by the design. Add others when a stage establishes them.
 - `tests/testthat/`: the engine through R. Seconds. `eval_with(text, during,
   after)` calls R functions in the middle of a query, or before its result is
   returned. `in_process()` runs a function in a fresh R process with this build
-  of the package, `interrupt_query()` sends one Ctrl-C, and
-  `with_little_memory()` limits the memory of one (Linux).
-- `tests/c/test_host.c`: the host side, and every place a patch changed. One
-  process per case, because the fatal flag cannot be cleared. `domain_shim.c`
+  of the package, `interrupt_query()` and `interrupt_copy()` send one Ctrl-C,
+  and `with_little_memory()` limits the memory of one (Linux).
+- `helper-table.R`: `column_types()` has a column of every type, for loops over
+  them all; add a new type there. `engine_text()` is what the engine prints, the
+  oracle against two opposite errors. `refused()` also checks that nothing
+  stayed in the engine.
+- `tests/c/test_convert.c`: the conversion loops, at the limits of each type.
+- `tests/c/test_host.c`: the host side, and every place a patch changed. Both
+  programs run one process per case (`cases.h`), because the fatal flag cannot
+  be cleared. `domain_shim.c`
   and `eval_shim.c` include an engine file and make chosen calls in it fail.
 - `tests/c/rfl.c`: runs one of upstream's 1,417 `.rfl` files. CI runs them all
   on this build and on upstream's own; `tests/c/rfl-known.txt` lists, with

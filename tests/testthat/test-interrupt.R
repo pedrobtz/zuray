@@ -30,6 +30,22 @@ test_that("Ctrl-C stops an as-of join", {
   expect_interrupted(result, function(n) sum(as.numeric(seq_len(n) - 1)))
 })
 
+test_that("Ctrl-C stops a copy, and leaves nothing of it", {
+  skip_on_cran() # it needs a machine that is not busy
+  skip_if_not_installed("callr")
+  for (direction in c("in", "out")) {
+    result <- interrupt_copy(direction)
+    # R's own interrupt where a step of R's was running, which it also is.
+    expect_in("interrupt", result$how)
+    expect_lt(result$seconds, 1)
+    # What the loop held is a whole copy from before, or nothing.
+    expect_true(result$whole)
+    expect_lt(result$bytes, 1e5)
+    expect_true(result$next_copy)
+    expect_true(result$table)
+  }
+})
+
 test_that("a result the engine finished before the interrupt is discarded", {
   gc()
   before <- used_bytes()
@@ -69,7 +85,7 @@ test_that("SIGINT is the engine's during a query and R's again after it", {
       Sys.sleep(0.1)
     }
     query <- function(text, after = NULL) {
-      zuray:::engine_value(zuray:::eval_text(text, after = after))
+      zuray:::eval_handle(text, after = after)
     }
     kind <- function(expr) {
       tryCatch(
