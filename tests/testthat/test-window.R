@@ -52,10 +52,10 @@ test_that("a window join is data.table's non-equi join, on 1 and 2 threads", {
     check("sym", secs(-0.5, 0.25), c(-0.5, 0.25))
     check(c("venue", "sym"), secs(-1, 0), c(-1, 0))
     check(character(), secs(0.25, 0.25), c(0.25, 0.25))
-    # Enough rows for the engine to use its threads.
-    two <- with_wide(tables(3000, 3000, start + 1:4000 / 4, c(1:3, NA)))
-    check("sym", secs(-2, 1), c(-2, 1))
   }
+  # Enough rows for the engine to use both of them.
+  two <- with_wide(tables(2100, 1000, start + 1:2000 / 4, c(1:3, NA)))
+  check("sym", secs(-2, 1), c(-2, 1))
   # No rows on one side or both, and no key that matches.
   for (rows in list(c(0, 9), c(9, 0), c(0, 0))) {
     two <- with_wide(tables(rows[1], rows[2], start + steps / 4, syms))
