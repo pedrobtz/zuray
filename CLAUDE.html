@@ -44,17 +44,18 @@
 </div>
 <div class="section level2">
 <h2 id="what-this-is">What this is<a class="anchor" aria-label="anchor" href="#what-this-is"></a></h2>
-<p>zuray vendors <a href="https://github.com/RayforceDB/rayforce" class="external-link">Rayforce</a>, a columnar analytics engine in C, and compiles it into an R package. It copies data frames into the engine and back, runs Rayfall source (<code>ray_eval()</code>), and offers a few lazy verbs that are translated to Rayfall queries. The case for it is a kdb-style store (splayed and date-partitioned tables, opened with <code>mmap</code>) and as-of and window joins, not speed. Zero hard runtime dependencies.</p>
+<p>zuray vendors <a href="https://github.com/RayforceDB/rayforce" class="external-link">Rayforce</a>, a columnar analytics engine in C, and compiles it into an R package. It copies data frames into the engine and back, runs Rayfall source (<code><a href="reference/ray_eval.html">ray_eval()</a></code>), and offers a few lazy verbs that are translated to Rayfall queries. The case for it is a kdb-style store (splayed and date-partitioned tables, opened with <code>mmap</code>) and as-of and window joins, not speed. Zero hard runtime dependencies.</p>
 <p>It is not a SQL or DBI engine, not a dplyr backend in v0.1.0, and not a server: Rayforce’s IPC, RDMA, multicast and REPL code is not compiled.</p>
 <p><a href=".agents/design.html">.agents/design.md</a> is the specification and outranks this file; it records the RFC it came from. In §10, a decision marked “maintainer” is settled, as is D1 (build the package); the others are proposals.</p>
 </div>
 <div class="section level2">
 <h2 id="current-state">Current state<a class="anchor" aria-label="anchor" href="#current-state"></a></h2>
-<p>Stages 0 and 1 of <a href=".agents/roadmap.html">.agents/roadmap.md</a> are done: Rayforce is vendored and compiles on every platform. No R function is exported yet. <code>zuray_smoke</code>, an internal entry point, starts the engine, runs one text and stops it; Stage 2 replaces it.</p>
+<p>Stages 0 to 3 of <a href=".agents/roadmap.html">.agents/roadmap.md</a> are done: Rayforce is vendored, R runs Rayfall text in it, and data frames go in and come back. Exported: <code><a href="reference/ray_table.html">ray_table()</a></code> with <code><a href="https://rdrr.io/r/base/as.data.frame.html" class="external-link">as.data.frame()</a></code> and <code>as_tibble()</code> methods, <code><a href="reference/ray_eval.html">ray_eval()</a></code>, <code><a href="reference/ray_runtime_info.html">ray_runtime_info()</a></code>, <code><a href="reference/ray_runtime_info.html">ray_set_threads()</a></code>. There are no verbs yet.</p>
 </div>
 <div class="section level2">
 <h2 id="versions-and-dependents">Versions and dependents<a class="anchor" aria-label="anchor" href="#versions-and-dependents"></a></h2>
 <p>Open version issue: <a href="https://github.com/pedrobtz/zuray/issues/1" class="external-link">v0.1.0 (#1)</a>. Dependents: none.</p>
+<p><a href="https://github.com/pedrobtz/zuint" class="external-link">zuint</a>, a sibling, is in <code>Suggests</code> and <code>Remotes</code>: 64-bit results are its <code>int64</code> (D18). It is not on CRAN yet.</p>
 </div>
 <div class="section level2">
 <h2 id="commands">Commands<a class="anchor" aria-label="anchor" href="#commands"></a></h2>
@@ -79,9 +80,16 @@
 <li>
 <code>src/zuray_net.c</code>: answers for the networking and REPL functions that are not vendored.</li>
 <li>
-<code>src/zuray.c</code>: the only file that sees both R and the engine.</li>
-</ul><p>After every call into the engine, print the queue and check the fatal flag, in that order, with no engine call left on the stack.</p>
-</div>
+<code>src/zuray.c</code>: the only file that sees both R and the engine. <code>call_engine()</code> is the one way in: it starts the engine, refuses a fork or a call from within a query, listens for Ctrl-C, and puts the value in a handle. After the engine has returned it prints the queue, then checks the fatal flag, the interrupt and the engine’s error, in that order. A new entry point goes through it.</li>
+<li>
+<code>src/zuray_convert.c</code>: the conversion loops, R’s storage to the engine’s and back. No R, so that <code>tests/c</code> can build it. It says which value does not fit and why; <code>R/convert.R</code> makes the error.</li>
+<li>
+<code>R/convert.R</code>: what each R class is to the engine (<code>column_plan()</code>), the refusals, and the classes put back on (<code>copy_out()</code>). <code>R/table.R</code> does it for a data frame.</li>
+<li>
+<code>R/conditions.R</code>: C returns a failure as a value, and <code>engine_value()</code> raises it. The error classes are in <code>?zuray-conditions</code>.</li>
+<li>
+<code>R/eval.R</code>, <code>R/runtime.R</code>, <code>R/checks.R</code>: the exported functions, the load and unload hooks, and the argument checks.</li>
+</ul></div>
 <div class="section level2">
 <h2 id="invariants-that-are-easy-to-break">Invariants that are easy to break<a class="anchor" aria-label="anchor" href="#invariants-that-are-easy-to-break"></a></h2>
 <p>Fixed by the design. Add others when a stage establishes them.</p>
@@ -92,13 +100,25 @@
 <li>
 <strong>An interrupted query never returns a value</strong>, even when the engine hands back a table: a cancelled window join returned wrong rows (§4.5).</li>
 <li>
-<strong>The engine does not run in a forked child.</strong> Its threads do not survive the fork (§4.3).</li>
+<strong>The engine does not run in a forked child.</strong> Its threads do not survive the fork. Only the process that loaded the package may use it (§4.3).</li>
+<li>
+<strong>R code can run in the middle of a query</strong>, from the progress callback: event handlers, and finalisers when R collects. So an entry point refuses while <code>engine.busy</code>, and a handle dropped then is released after the query.</li>
 <li>
 <strong>One engine runtime per session</strong>, created on first use and kept until <code>.onUnload()</code>. The symbol table, thread pool and heap are process-global, so there is no per-object engine state to reset (§4.3).</li>
 <li>
 <strong>Every <code>ray_t*</code> held by R is an external pointer</strong> whose finaliser calls <code>ray_release()</code>. The memory is outside R’s heap, so a missed release is invisible to the garbage collector (§4.3).</li>
 <li>
 <strong>No <code>-O</code>, <code>-f</code>, <code>-m</code> or <code>-std</code> flag in <code>src/Makevars*</code>.</strong> R’s checks flag them. Without upstream’s strict floating-point flags, <code>var</code> and <code>dev</code> move by about 1e-13 (§4.2).</li>
+<li>
+<strong>A value is copied unchanged or refused</strong>, by a <code>zuray_value_error</code> that names the column. The one exception is a time finer than a nanosecond (§6). A new type or class needs a rule there; an unknown class is refused, never read by its storage (zuint’s <code>uint64</code> is a double to <code><a href="https://rdrr.io/r/base/typeof.html" class="external-link">typeof()</a></code>).</li>
+<li>
+<strong>Check every column before copying the first.</strong> Symbols stay in the engine for good (§6).</li>
+<li>
+<strong>R strings and the engine take turns.</strong> Making or translating one can allocate and jump, so never inside <code>call_engine()</code>’s <code>fn</code> (§4.3).</li>
+<li>
+<strong>A 64-bit result has zuint’s class always</strong>, set in C. What is installed changes only whether there is a warning (D18).</li>
+<li>
+<strong>A name in <code>ray_eval(src, ...)</code> is a parameter of the text</strong>, not a variable: the functions the text calls must not see it (§5).</li>
 <li>
 <strong>Verbs give R’s answers, not the engine’s</strong>, on <code>NA</code> and integer overflow. Dropping a null guard changes results silently (§5.2).</li>
 <li>
@@ -107,9 +127,13 @@
 <div class="section level2">
 <h2 id="testing">Testing<a class="anchor" aria-label="anchor" href="#testing"></a></h2>
 <ul><li>
-<code>tests/testthat/</code>: the engine through R. Seconds.</li>
+<code>tests/testthat/</code>: the engine through R. Seconds. <code>eval_with(text, during, after)</code> calls R functions in the middle of a query, or before its result is returned. <code>in_process()</code> runs a function in a fresh R process with this build of the package, <code>interrupt_query()</code> and <code>interrupt_copy()</code> send one Ctrl-C, and <code>with_little_memory()</code> limits the memory of one (Linux).</li>
 <li>
-<code>tests/c/test_host.c</code>: the host side, and every place a patch changed. One process per case, because the fatal flag cannot be cleared. <code>domain_shim.c</code> and <code>eval_shim.c</code> include an engine file and make chosen calls in it fail.</li>
+<code>helper-table.R</code>: <code>column_types()</code> has a column of every type, for loops over them all; add a new type there. <code>engine_text()</code> is what the engine prints, the oracle against two opposite errors. <code>refused()</code> also checks that nothing stayed in the engine.</li>
+<li>
+<code>tests/c/test_convert.c</code>: the conversion loops, at the limits of each type.</li>
+<li>
+<code>tests/c/test_host.c</code>: the host side, and every place a patch changed. Both programs run one process per case (<code>cases.h</code>), because the fatal flag cannot be cleared. <code>domain_shim.c</code> and <code>eval_shim.c</code> include an engine file and make chosen calls in it fail.</li>
 <li>
 <code>tests/c/rfl.c</code>: runs one of upstream’s 1,417 <code>.rfl</code> files. CI runs them all on this build and on upstream’s own; <code>tests/c/rfl-known.txt</code> lists, with reasons, the files that pass only there and the line where each stops, and must stay exact.</li>
 <li>Planned oracles: <code>data.table</code> and base R (§8).</li>
@@ -121,7 +145,7 @@
 <li>
 <code>coverage.yaml</code> calls the shared one, pinned to a commit, with <code>native: true</code> and <code>tools/ci-run-tests.R</code> as <code>native-run</code>.</li>
 <li>
-<code>native-checks.yaml</code> calls the shared sanitizers, valgrind, lto, rchk, analyzers and cran-special, and <code>gctorture.yaml</code> the shared gctorture (step 100 daily). The analyzers skip the engine, which they do not finish.</li>
+<code>native-checks.yaml</code> calls the shared sanitizers, valgrind, lto, rchk, analyzers, threadcheck and cran-special, and <code>gctorture.yaml</code> the shared gctorture (step 100 daily). The analyzers skip the engine, which they do not finish.</li>
 <li>
 <code>platforms.yaml</code> calls the shared one, which runs <code>tools/ci/platform.sh</code> on each system: the C tests and the symbol check, and under the full profile sanitizers, valgrind and, on macOS and Windows, upstream’s tests.</li>
 <li>
@@ -138,7 +162,7 @@
 <div class="section level2">
 <h2 id="vendored-native-code">Vendored native code<a class="anchor" aria-label="anchor" href="#vendored-native-code"></a></h2>
 <p>Rayforce v3.6.0 (commit <code>518d7d1</code>), MIT, Anton Kundenko, with no third-party code, in <code>src/vendor/rayforce/</code>. <code>src/vendor/PROVENANCE</code> records it, and <code>tools/rayforce-exclude.txt</code> lists the files left out (§4.1). The patches, each with its reason at the top, are in <code>tools/patches/</code>:</p>
-<table class="table"><thead><tr><th>Patch</th>
+<table class="table"><colgroup><col width="50%"><col width="50%"></colgroup><thead><tr><th>Patch</th>
 <th>What</th>
 </tr></thead><tbody><tr><td>0001</td>
 <td>compile on Windows</td>
@@ -155,7 +179,13 @@
 <code>RAY_NO_EXIT</code>: <code>exit</code> and <code>quit</code> are errors</td>
 </tr><tr><td>0006</td>
 <td>mark GNU extensions, which <code>-pedantic</code> warns about</td>
-</tr></tbody></table><p>Never open an issue or pull request on Rayforce’s repository without the maintainer’s word.</p>
+</tr><tr><td>0007</td>
+<td>
+<code>RAY_NO_SHELL</code>: <code>.sys.exec</code> and <code>.sys.cmd</code> run no shell command</td>
+</tr><tr><td>0008</td>
+<td>a builtin that cannot be allocated is a fatal error, not a bad one</td>
+</tr></tbody></table><p>The C test build keeps the shell (<code>-DZURAY_SHELL</code>), which upstream’s tests use.</p>
+<p>Never open an issue or pull request on Rayforce’s repository without the maintainer’s word.</p>
 </div>
 </div>
 

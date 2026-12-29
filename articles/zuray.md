@@ -2,8 +2,9 @@
 
 zuray runs the Rayforce columnar engine inside R. It is for time-stamped
 tables: matching each trade to the latest quote, and querying tables on
-disk without loading them. This page shows the planned interface on a
-few trades; the functions are not built yet.
+disk without loading them. This page shows the interface on a few
+trades. The verbs and the store are not built yet: code without output
+shows what is planned.
 
 ``` r
 
@@ -26,12 +27,57 @@ quotes <- data.frame(
 
 ## Put a table in the engine
 
-`ray_table()` copies a data frame into the engine once. Queries then run
-there, and `ray_collect()` brings the result back as R vectors.
+[`ray_table()`](https://pedrobtz.github.io/zuray/reference/ray_table.md)
+copies a data frame into the engine once.
+[`as.data.frame()`](https://rdrr.io/r/base/as.data.frame.html) brings it
+back as it was.
 
 ``` r
 
 rt <- ray_table(trades)
+rt
+#> <zuray table>
+#> ┌────────┬───────────────────────────────┬───────┬─────┐
+#> │ Symbol │             Time              │ Price │ Qty │
+#> │  SYM   │           TIMESTAMP           │  F64  │ I32 │
+#> ├────────┼───────────────────────────────┼───────┼─────┤
+#> │ AAA    │ 2026.01.05D09:30:01.000000000 │ 10.1  │ 100 │
+#> │ BBB    │ 2026.01.05D09:30:02.000000000 │ 20.3  │ 50  │
+#> │ AAA    │ 2026.01.05D09:30:05.000000000 │ 10.2  │ 200 │
+#> │ BBB    │ 2026.01.05D09:30:08.000000000 │ 20.1  │ 75  │
+#> ├────────┴───────────────────────────────┴───────┴─────┤
+#> │ 4 rows (4 shown) 4 columns (4 shown)                 │
+#> └──────────────────────────────────────────────────────┘
+
+identical(as.data.frame(rt), trades)
+#> [1] TRUE
+```
+
+A value that the engine cannot hold is an error that names the column.
+
+``` r
+
+ray_table(data.frame(Filled = c(TRUE, NA)))
+#> Error in `ray_table()`:
+#> ! column `Filled` is logical and has a missing value in row 2, and the engine's logical type has none; `as.integer()` keeps them
+```
+
+[`ray_eval()`](https://pedrobtz.github.io/zuray/reference/ray_eval.md)
+runs source in Rayfall, the engine’s own language. The names given after
+it are values from R.
+
+``` r
+
+ray_eval("(select {High: (max Price) from: t by: Symbol})", t = rt)
+#>   Symbol High
+#> 1    AAA 10.2
+#> 2    BBB 20.3
+```
+
+The verbs write that source for you. `ray_collect()` runs it and returns
+a data frame.
+
+``` r
 
 ray_group(rt, by = "Symbol", qty = sum(Qty), price = mean(Price)) |>
   ray_collect()
@@ -40,8 +86,7 @@ ray_group(rt, by = "Symbol", qty = sum(Qty), price = mean(Price)) |>
 ## Verbs are lazy R expressions
 
 A verb only adds a step to a query, so the engine can optimise the whole
-query before it runs. `ray_explain()` shows the query in Rayfall, the
-engine’s own language.
+query before it runs. `ray_explain()` shows the query in Rayfall.
 
 ``` r
 

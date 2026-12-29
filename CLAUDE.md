@@ -18,10 +18,11 @@ them.
 zuray vendors [Rayforce](https://github.com/RayforceDB/rayforce), a
 columnar analytics engine in C, and compiles it into an R package. It
 copies data frames into the engine and back, runs Rayfall source
-(`ray_eval()`), and offers a few lazy verbs that are translated to
-Rayfall queries. The case for it is a kdb-style store (splayed and
-date-partitioned tables, opened with `mmap`) and as-of and window joins,
-not speed. Zero hard runtime dependencies.
+([`ray_eval()`](https://pedrobtz.github.io/zuray/reference/ray_eval.md)),
+and offers a few lazy verbs that are translated to Rayfall queries. The
+case for it is a kdb-style store (splayed and date-partitioned tables,
+opened with `mmap`) and as-of and window joins, not speed. Zero hard
+runtime dependencies.
 
 It is not a SQL or DBI engine, not a dplyr backend in v0.1.0, and not a
 server: Rayforce’s IPC, RDMA, multicast and REPL code is not compiled.
@@ -33,16 +34,26 @@ the package); the others are proposals.
 
 ## Current state
 
-Stages 0 and 1 of
+Stages 0 to 3 of
 [.agents/roadmap.md](https://pedrobtz.github.io/zuray/.agents/roadmap.md)
-are done: Rayforce is vendored and compiles on every platform. No R
-function is exported yet. `zuray_smoke`, an internal entry point, starts
-the engine, runs one text and stops it; Stage 2 replaces it.
+are done: Rayforce is vendored, R runs Rayfall text in it, and data
+frames go in and come back. Exported:
+[`ray_table()`](https://pedrobtz.github.io/zuray/reference/ray_table.md)
+with [`as.data.frame()`](https://rdrr.io/r/base/as.data.frame.html) and
+`as_tibble()` methods,
+[`ray_eval()`](https://pedrobtz.github.io/zuray/reference/ray_eval.md),
+[`ray_runtime_info()`](https://pedrobtz.github.io/zuray/reference/ray_runtime_info.md),
+[`ray_set_threads()`](https://pedrobtz.github.io/zuray/reference/ray_runtime_info.md).
+There are no verbs yet.
 
 ## Versions and dependents
 
 Open version issue: [v0.1.0
 (#1)](https://github.com/pedrobtz/zuray/issues/1). Dependents: none.
+
+[zuint](https://github.com/pedrobtz/zuint), a sibling, is in `Suggests`
+and `Remotes`: 64-bit results are its `int64` (D18). It is not on CRAN
+yet.
 
 ## Commands
 
@@ -77,9 +88,21 @@ CI.
 - `src/zuray_net.c`: answers for the networking and REPL functions that
   are not vendored.
 - `src/zuray.c`: the only file that sees both R and the engine.
-
-After every call into the engine, print the queue and check the fatal
-flag, in that order, with no engine call left on the stack.
+  `call_engine()` is the one way in: it starts the engine, refuses a
+  fork or a call from within a query, listens for Ctrl-C, and puts the
+  value in a handle. After the engine has returned it prints the queue,
+  then checks the fatal flag, the interrupt and the engine’s error, in
+  that order. A new entry point goes through it.
+- `src/zuray_convert.c`: the conversion loops, R’s storage to the
+  engine’s and back. No R, so that `tests/c` can build it. It says which
+  value does not fit and why; `R/convert.R` makes the error.
+- `R/convert.R`: what each R class is to the engine (`column_plan()`),
+  the refusals, and the classes put back on (`copy_out()`). `R/table.R`
+  does it for a data frame.
+- `R/conditions.R`: C returns a failure as a value, and `engine_value()`
+  raises it. The error classes are in `?zuray-conditions`.
+- `R/eval.R`, `R/runtime.R`, `R/checks.R`: the exported functions, the
+  load and unload hooks, and the argument checks.
 
 ## Invariants that are easy to break
 
@@ -96,7 +119,12 @@ Fixed by the design. Add others when a stage establishes them.
   hands back a table: a cancelled window join returned wrong rows
   (§4.5).
 - **The engine does not run in a forked child.** Its threads do not
-  survive the fork (§4.3).
+  survive the fork. Only the process that loaded the package may use it
+  (§4.3).
+- **R code can run in the middle of a query**, from the progress
+  callback: event handlers, and finalisers when R collects. So an entry
+  point refuses while `engine.busy`, and a handle dropped then is
+  released after the query.
 - **One engine runtime per session**, created on first use and kept
   until `.onUnload()`. The symbol table, thread pool and heap are
   process-global, so there is no per-object engine state to reset
@@ -107,6 +135,19 @@ Fixed by the design. Add others when a stage establishes them.
 - **No `-O`, `-f`, `-m` or `-std` flag in `src/Makevars*`.** R’s checks
   flag them. Without upstream’s strict floating-point flags, `var` and
   `dev` move by about 1e-13 (§4.2).
+- **A value is copied unchanged or refused**, by a `zuray_value_error`
+  that names the column. The one exception is a time finer than a
+  nanosecond (§6). A new type or class needs a rule there; an unknown
+  class is refused, never read by its storage (zuint’s `uint64` is a
+  double to [`typeof()`](https://rdrr.io/r/base/typeof.html)).
+- **Check every column before copying the first.** Symbols stay in the
+  engine for good (§6).
+- **R strings and the engine take turns.** Making or translating one can
+  allocate and jump, so never inside `call_engine()`’s `fn` (§4.3).
+- **A 64-bit result has zuint’s class always**, set in C. What is
+  installed changes only whether there is a warning (D18).
+- **A name in `ray_eval(src, ...)` is a parameter of the text**, not a
+  variable: the functions the text calls must not see it (§5).
 - **Verbs give R’s answers, not the engine’s**, on `NA` and integer
   overflow. Dropping a null guard changes results silently (§5.2).
 - **An untranslatable function in a verb is an error that names it**,
@@ -115,10 +156,21 @@ Fixed by the design. Add others when a stage establishes them.
 ## Testing
 
 - `tests/testthat/`: the engine through R. Seconds.
+  `eval_with(text, during, after)` calls R functions in the middle of a
+  query, or before its result is returned. `in_process()` runs a
+  function in a fresh R process with this build of the package,
+  `interrupt_query()` and `interrupt_copy()` send one Ctrl-C, and
+  `with_little_memory()` limits the memory of one (Linux).
+- `helper-table.R`: `column_types()` has a column of every type, for
+  loops over them all; add a new type there. `engine_text()` is what the
+  engine prints, the oracle against two opposite errors. `refused()`
+  also checks that nothing stayed in the engine.
+- `tests/c/test_convert.c`: the conversion loops, at the limits of each
+  type.
 - `tests/c/test_host.c`: the host side, and every place a patch changed.
-  One process per case, because the fatal flag cannot be cleared.
-  `domain_shim.c` and `eval_shim.c` include an engine file and make
-  chosen calls in it fail.
+  Both programs run one process per case (`cases.h`), because the fatal
+  flag cannot be cleared. `domain_shim.c` and `eval_shim.c` include an
+  engine file and make chosen calls in it fail.
 - `tests/c/rfl.c`: runs one of upstream’s 1,417 `.rfl` files. CI runs
   them all on this build and on upstream’s own; `tests/c/rfl-known.txt`
   lists, with reasons, the files that pass only there and the line where
@@ -134,9 +186,9 @@ Fixed by the design. Add others when a stage establishes them.
 - `coverage.yaml` calls the shared one, pinned to a commit, with
   `native: true` and `tools/ci-run-tests.R` as `native-run`.
 - `native-checks.yaml` calls the shared sanitizers, valgrind, lto, rchk,
-  analyzers and cran-special, and `gctorture.yaml` the shared gctorture
-  (step 100 daily). The analyzers skip the engine, which they do not
-  finish.
+  analyzers, threadcheck and cran-special, and `gctorture.yaml` the
+  shared gctorture (step 100 daily). The analyzers skip the engine,
+  which they do not finish.
 - `platforms.yaml` calls the shared one, which runs
   `tools/ci/platform.sh` on each system: the C tests and the symbol
   check, and under the full profile sanitizers, valgrind and, on macOS
@@ -160,14 +212,19 @@ records it, and `tools/rayforce-exclude.txt` lists the files left out
 (§4.1). The patches, each with its reason at the top, are in
 `tools/patches/`:
 
-| Patch | What                                                      |
-|-------|-----------------------------------------------------------|
-| 0001  | compile on Windows                                        |
-| 0002  | rename a function that glibc also declares                |
-| 0003  | `RAY_FATAL()` in place of `abort()`                       |
-| 0004  | leak an array that cannot be retired, instead of aborting |
-| 0005  | `RAY_NO_EXIT`: `exit` and `quit` are errors               |
-| 0006  | mark GNU extensions, which `-pedantic` warns about        |
+| Patch | What                                                               |
+|-------|--------------------------------------------------------------------|
+| 0001  | compile on Windows                                                 |
+| 0002  | rename a function that glibc also declares                         |
+| 0003  | `RAY_FATAL()` in place of `abort()`                                |
+| 0004  | leak an array that cannot be retired, instead of aborting          |
+| 0005  | `RAY_NO_EXIT`: `exit` and `quit` are errors                        |
+| 0006  | mark GNU extensions, which `-pedantic` warns about                 |
+| 0007  | `RAY_NO_SHELL`: `.sys.exec` and `.sys.cmd` run no shell command    |
+| 0008  | a builtin that cannot be allocated is a fatal error, not a bad one |
+
+The C test build keeps the shell (`-DZURAY_SHELL`), which upstream’s
+tests use.
 
 Never open an issue or pull request on Rayforce’s repository without the
 maintainer’s word.

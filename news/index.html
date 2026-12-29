@@ -35,7 +35,10 @@
 
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="0.0.0.9000" id="zuray-0009000">zuray 0.0.0.9000<a class="anchor" aria-label="anchor" href="#zuray-0009000"></a></h2>
-<ul><li>Initial CRAN submission.</li>
+<ul><li><p>Initial CRAN submission.</p></li>
+<li><p><code><a href="../reference/ray_table.html">ray_table()</a></code> copies a data frame into the engine and <code><a href="https://rdrr.io/r/base/as.data.frame.html" class="external-link">as.data.frame()</a></code> copies it back. A value that the engine cannot hold is an error that names the column.</p></li>
+<li><p><code><a href="../reference/ray_eval.html">ray_eval()</a></code> runs Rayfall source in the engine. Ctrl-C stops it. R values can be given names for the source to use: <code>ray_eval("(sum x)", x = c(1.5, 2))</code>. Results come back as vectors and data frames, with 64-bit integers as zuint’s <code>int64</code>.</p></li>
+<li><p><code><a href="../reference/ray_runtime_info.html">ray_set_threads()</a></code> sets how many threads the engine uses, and <code><a href="../reference/ray_runtime_info.html">ray_runtime_info()</a></code> reports those, its version and its memory.</p></li>
 </ul></div>
   </main></div>
 
