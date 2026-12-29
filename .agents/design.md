@@ -280,8 +280,9 @@ a normal-looking table with almost every row wrong.
 
 A group-by, a sort and an as-of join on 5 million rows stopped within 0.3 s
 in every run of Stage 2, on Linux, macOS and Windows. The test allows one
-second and prints its times. The spike's 40-million-row sort took up to
-1.45 s.
+second and prints its times. It uses fewer rows on a build where one query
+takes over half a second, such as the one for coverage. The spike's
+40-million-row sort took up to 1.45 s.
 
 An interrupt is not an error. R code gets a condition of the classes
 `zuray_interrupt` and `interrupt`, and then the top level, as from R's own

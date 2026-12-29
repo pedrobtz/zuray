@@ -2,20 +2,20 @@ test_that("Ctrl-C stops a group-by", {
   skip_on_cran() # it needs a machine that is not busy
   skip_if_not_installed("callr")
   result <- interrupt_query(
-    interrupt_tables("(set g (table [k v] (list (% zt_i 1000000) zt_i)))"),
+    "(set g (table [k v] (list (% zt_i 1000000) zt_i)))",
     "(sum (at (select {s: (sum v) c: (count v) m: (max v) from: g by: k}) 's))"
   )
-  expect_interrupted(result, sum(as.numeric(seq_len(5e6) - 1)))
+  expect_interrupted(result, function(n) sum(as.numeric(seq_len(n) - 1)))
 })
 
 test_that("Ctrl-C stops a sort", {
   skip_on_cran() # it needs a machine that is not busy
   skip_if_not_installed("callr")
   result <- interrupt_query(
-    interrupt_tables("(set p (table [v] (list zt_i)))"),
+    "(set p (table [v] (list zt_i)))",
     "(sum (== (til n) (at (xasc p ['v]) 'v)))"
   )
-  expect_interrupted(result, 5e6)
+  expect_interrupted(result, function(n) n)
 })
 
 test_that("Ctrl-C stops an as-of join", {
@@ -23,13 +23,11 @@ test_that("Ctrl-C stops an as-of join", {
   skip_if_not_installed("callr")
   # Quotes at even times and trades just after, so trade i takes quote i.
   result <- interrupt_query(
-    interrupt_tables(
-      "(set q (table [s ts b] (list (take 'a n) (* 2 (til n)) (til n))))
-       (set r (table [s ts] (list (take 'a n) (+ 1 (* 2 (til n))))))"
-    ),
+    "(set q (table [s ts b] (list (take 'a n) (* 2 (til n)) (til n))))
+     (set r (table [s ts] (list (take 'a n) (+ 1 (* 2 (til n))))))",
     "(sum (at (asof-join [s ts] r q) 'b))"
   )
-  expect_interrupted(result, sum(as.numeric(seq_len(5e6) - 1)))
+  expect_interrupted(result, function(n) sum(as.numeric(seq_len(n) - 1)))
 })
 
 test_that("a result the engine finished before the interrupt is discarded", {

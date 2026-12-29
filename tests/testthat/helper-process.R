@@ -36,16 +36,29 @@ in_process <- function(
 # of the query there, the seconds until R had control again, and the answer to
 # the same query run once afterwards.
 #
+# `tables` is Rayfall that may use `n`, the number of rows, and `zt_i`, a
+# permutation of 0 to n - 1. There are five million rows, or fewer where one
+# query would take over half a second: a build for coverage is that slow, and
+# the engine does not look for an interrupt all the time.
+#
 # The query is repeated until it takes three seconds on this machine. So an
 # interrupt that the engine did not hear shows as a delay, even though the
 # result is discarded in the end.
-interrupt_query <- function(setup, query) {
+interrupt_query <- function(tables, query) {
   process <- in_process(
-    function(setup, query) {
+    function(tables, query) {
       .Call(zuray:::zuray_test_hear_ctrl_c, TRUE)
-      ray_eval(setup)
-      ray_eval(query)
-      took <- system.time(ray_eval(query))[["elapsed"]]
+      rows <- 1e7
+      repeat {
+        rows <- rows / 2
+        i <- sprintf("(set n %.0f) (set zt_i (%% (* (til n) 7919) n))", rows)
+        ray_eval(paste(i, tables))
+        ray_eval(query)
+        took <- system.time(ray_eval(query))[["elapsed"]]
+        if (took < 0.5 || rows < 2e5) {
+          break
+        }
+      }
       text <- strrep(paste0(query, "\n"), ceiling(3 / max(took, 1e-3)))
       cat("ready\n")
       flush(stdout())
@@ -59,13 +72,14 @@ interrupt_query <- function(setup, query) {
       )
       stopped <- as.numeric(Sys.time())
       list(
+        rows = rows,
         how = how,
         value = value,
         stopped = stopped,
         answer = ray_eval(query)
       )
     },
-    list(setup, query),
+    list(tables, query),
     start = callr::r_bg
   )
   on.exit(process$kill())
@@ -81,21 +95,20 @@ interrupt_query <- function(setup, query) {
   result
 }
 
-# Rayfall that defines `n`, five million, and `zt_i`, a permutation of the row
-# numbers 0 to n - 1, and then what `tables` says.
-interrupt_tables <- function(tables) {
-  sprintf("(set n 5000000) (set zt_i (%% (* (til n) 7919) n)) %s", tables)
-}
-
+# `answer` gives the query's answer for a number of rows.
 expect_interrupted <- function(result, answer) {
   cat(
-    sprintf("\n[Ctrl-C to R's control: %.2f s]\n", result$seconds),
+    sprintf(
+      "\n[Ctrl-C to R's control: %.2f s, %.1f million rows]\n",
+      result$seconds,
+      result$rows / 1e6
+    ),
     file = stderr()
   )
   expect_identical(result$how, c("zuray_interrupt", "interrupt", "condition"))
   expect_identical(result$value, "none")
   expect_lt(result$seconds, 1)
-  expect_identical(result$answer, int64(answer))
+  expect_identical(result$answer, int64(answer(result$rows)))
 }
 
 # Run `fun` in a process that may map only `spare` bytes more than it has when
@@ -145,6 +158,7 @@ skip_unless_limits_work <- function() {
   skip_on_os(c("windows", "mac", "solaris")) # no limit on the address space
   skip_if_not_installed("callr")
   skip_if_not(nzchar(Sys.which("prlimit")), "util-linux's prlimit")
-  # It ends a process that is refused memory. It also maps terabytes.
-  skip_if(address_space() > 2^40, "AddressSanitizer")
+  # ASan ends a process that is refused memory. It also maps terabytes. Its
+  # full name here would look like a report of its own in CI's log.
+  skip_if(address_space() > 2^40, "a build with ASan")
 }

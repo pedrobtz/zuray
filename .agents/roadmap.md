@@ -229,6 +229,10 @@ and survives errors and forks.
 **For Stage 3.** `scalar()` in `src/zuray.c` leaves dates, times and the
 narrower number types as handles.
 
+**For Stage 6.** For about two thirds of an as-of join the engine does not
+look for an interrupt: 0.10 s of a 0.15 s query on 5 million rows. That grows
+with the rows, so a much larger join stops late.
+
 **For Stage 7.** The engine starts one more thread on Linux, to write files
 back, when a store is first written. That happens during a query, where
 signals are not blocked, so it could run a signal handler of R's.
