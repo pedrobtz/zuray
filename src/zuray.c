@@ -380,26 +380,46 @@ static SEXP misfit(const char *reason, int64_t row)
 
 static const char *const reasons[] = {
     [ZURAY_NA] = "na", [ZURAY_INFINITE] = "infinite", [ZURAY_FRACTION] = "fraction",
-    [ZURAY_RANGE] = "range", [ZURAY_EMPTY] = "empty", [ZURAY_ENCODING] = "encoding"};
+    [ZURAY_RANGE] = "range", [ZURAY_EMPTY] = "empty", [ZURAY_ENCODING] = "encoding",
+    [ZURAY_CALENDAR] = "calendar", [ZURAY_INVALID] = "invalid"};
 
 /* The kinds as R/convert.R names them, in the order of zuray_kind. */
 static zuray_kind kind_of(SEXP kind)
 {
     static const char *const names[] = {"logical", "integer", "double", "integer64", "date",
-        "datetime", "duration", "time", "symbol", "string"};
+        "datetime", "duration", "time", "symbol", "string", "zt_date", "zt_instant", "zt_time",
+        "zt_duration"};
     const char *s = CHAR(STRING_ELT(kind, 0));
     for (int i = 0; i < (int)(sizeof names / sizeof *names); i++)
         if (strcmp(s, names[i]) == 0) return (zuray_kind)i;
     Rf_error("no kind '%s'", s); /* a mistake in this package */
 }
 
-/* The `_RO` pointers may allocate, for an ALTREP vector, and raise R errors. */
+/* The values in a column. Only a duration of zutempo's is a list. */
+static R_xlen_t rows_of(SEXP x)
+{
+    return TYPEOF(x) == VECSXP ? XLENGTH(VECTOR_ELT(x, 0)) : XLENGTH(x);
+}
+
+/* The `_RO` pointers may allocate, for an ALTREP vector, and raise R errors. What
+ * they allocate belongs to the vector, so it lasts as long as `x` does. */
 static zuray_source source_of(SEXP x, zuray_kind kind, SEXP scale, SEXP lossy)
 {
     zuray_source src = {.kind = kind, .is_int = TYPEOF(x) != REALSXP,
                         .lossy = Rf_asLogical(lossy) == TRUE, .scale = Rf_asReal(scale)};
-    src.data = TYPEOF(x) == REALSXP ? (const void *)REAL_RO(x)
-               : TYPEOF(x) == LGLSXP ? (const void *)LOGICAL_RO(x) : (const void *)INTEGER_RO(x);
+    switch (TYPEOF(x)) {
+    case REALSXP: src.data = REAL_RO(x); break;
+    case LGLSXP: src.data = LOGICAL_RO(x); break;
+    case CPLXSXP: src.data = COMPLEX_RO(x); break;
+    case VECSXP: /* R/convert.R has checked it: this is for a mistake there */
+        for (int f = 0; f < ZURAY_FIELDS; f++) {
+            SEXP field = VECTOR_ELT(x, f);
+            if (XLENGTH(field) != rows_of(x)) Rf_error("the fields of a duration differ in length");
+            src.fields[f] = REAL_RO(field);
+        }
+        break;
+    default: src.data = INTEGER_RO(x);
+    }
     return src;
 }
 
@@ -475,7 +495,7 @@ static SEXP zuray_column_check(SEXP x, SEXP kind, SEXP scale, SEXP lossy)
         return bad ? bad : R_NilValue;
     }
     zuray_source src = source_of(x, k, scale, lossy);
-    R_xlen_t n = XLENGTH(x);
+    R_xlen_t n = rows_of(x);
     for (R_xlen_t done = 0; done < n;) {
         R_xlen_t m = n - done < 1000000 ? n - done : 1000000;
         zuray_reason why;
@@ -513,7 +533,7 @@ static ray_t *copy_rows_in(void *data)
 static SEXP zuray_column_in(SEXP x, SEXP kind, SEXP scale, SEXP lossy)
 {
     SEXP v = PROTECT(new_handle());
-    copy_in job = {.kind = kind_of(kind), .total = XLENGTH(x)};
+    copy_in job = {.kind = kind_of(kind), .total = rows_of(x)};
     if (TYPEOF(x) != STRSXP) {
         zuray_source src = source_of(x, job.kind, scale, lossy);
         job.src = &src;
@@ -697,6 +717,14 @@ static ray_t *copy_rows_out(void *data)
     return zuray_read(job->w, job->out, NA_INTEGER, NA_REAL);
 }
 
+typedef struct { const zuray_view *w; zuray_exact out; int64_t bad; } copy_exact;
+
+static ray_t *copy_exact_rows(void *data)
+{
+    copy_exact *job = data;
+    return zuray_read_exact(job->w, &job->out, NA_INTEGER, NA_REAL, &job->bad);
+}
+
 typedef struct {
     const zuray_view *w;
     int64_t from, n;
@@ -752,10 +780,45 @@ static void set_int64_class(SEXP x)
     UNPROTECT(1);
 }
 
-/* The R vector of a value, or of a column of a table. Dates and times have no
- * class yet: that is for R/convert.R, which knows the type from
- * zuray_value_type() or zuray_table_info(). */
-static SEXP zuray_vector_out(SEXP x, SEXP column)
+/* The dates or times of a view as zutempo stores them (its design, section 4.1),
+ * without the class. Or a failure, or a misfit. */
+static SEXP read_exact(const zuray_view *w)
+{
+    static const char *fields[] = {"years", "months", "weeks", "days", "hours", "minutes",
+        "seconds", "milliseconds", "microseconds", "nanoseconds", ""};
+    R_xlen_t n = (R_xlen_t)w->n;
+    copy_exact job = {.w = w};
+    SEXP out;
+    switch (w->type) {
+    case RAY_DATE:
+        out = PROTECT(Rf_allocVector(INTSXP, n));
+        job.out.days = INTEGER(out);
+        break;
+    case RAY_TIME:
+        out = PROTECT(Rf_allocVector(REALSXP, n));
+        job.out.ns = REAL(out);
+        break;
+    case RAY_TIMESTAMP:
+        out = PROTECT(Rf_allocVector(CPLXSXP, n));
+        job.out.instant = (double (*)[2])COMPLEX(out);
+        break;
+    case RAY_TIMESPAN:
+        out = PROTECT(Rf_mkNamed(VECSXP, fields));
+        for (int f = 0; f < ZURAY_FIELDS; f++)
+            job.out.fields[f] = REAL(SET_VECTOR_ELT(out, f, Rf_allocVector(REALSXP, n)));
+        break;
+    default: Rf_error("zutempo has nothing for this type"); /* a mistake in this package */
+    }
+    SEXP no = run_engine(copy_exact_rows, &job, NULL);
+    if (!no && job.bad >= 0) no = misfit("range", job.bad);
+    UNPROTECT(1);
+    return no ? no : out;
+}
+
+/* The R vector of a value, or of a column of a table; with `exact`, dates and
+ * times are zutempo's. They have no class yet: that is for R/convert.R, which
+ * knows the type from zuray_value_type() or zuray_table_info(). */
+static SEXP zuray_vector_out(SEXP x, SEXP column, SEXP exact)
 {
     static const SEXPTYPE storage[] = {[ZURAY_AS_LOGICAL] = LGLSXP, [ZURAY_AS_INT] = INTSXP,
         [ZURAY_AS_DOUBLE] = REALSXP, [ZURAY_AS_INT64] = REALSXP, [ZURAY_AS_TEXT] = STRSXP};
@@ -771,6 +834,12 @@ static SEXP zuray_vector_out(SEXP x, SEXP column)
     if (no) {
         UNPROTECT(1);
         return no;
+    }
+    if (Rf_asLogical(exact) == TRUE) {
+        SEXP res = PROTECT(read_exact(&w));
+        drop_handle(v);
+        UNPROTECT(2);
+        return res;
     }
     zuray_r_storage as = zuray_storage(w.type);
     SEXP out = PROTECT(Rf_allocVector(storage[as], (R_xlen_t)w.n));
@@ -1029,7 +1098,7 @@ static const R_CallMethodDef call_methods[] = {
     {"zuray_table_info", (DL_FUNC)&zuray_table_info, 1},
     {"zuray_table_new", (DL_FUNC)&zuray_table_new, 3},
     {"zuray_value_type", (DL_FUNC)&zuray_value_type, 1},
-    {"zuray_vector_out", (DL_FUNC)&zuray_vector_out, 2},
+    {"zuray_vector_out", (DL_FUNC)&zuray_vector_out, 3},
     {"zuray_test_stop", (DL_FUNC)&zuray_test_stop, 0},
     {"zuray_test_fatal", (DL_FUNC)&zuray_test_fatal, 0},
     {"zuray_test_hear_ctrl_c", (DL_FUNC)&zuray_test_hear_ctrl_c, 1},

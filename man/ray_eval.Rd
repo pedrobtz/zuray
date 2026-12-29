@@ -4,19 +4,24 @@
 \alias{ray_eval}
 \title{Run Rayfall source}
 \usage{
-ray_eval(src, ...)
+ray_eval(src, ..., times = NULL)
 }
 \arguments{
 \item{src}{Rayfall source text, one string.}
 
 \item{...}{Values for the text, each with a name.}
+
+\item{times}{\code{NULL}, or \code{"zutempo"} to read all dates and times of the result
+as the types of the zutempo package, to the nanosecond: see "Exact times" in
+\code{\link[=ray_table]{ray_table()}}.}
 }
 \value{
 The value of the last expression, as an R object:
 \itemize{
 \item A table is a data frame, and a vector or a single value a vector. The
-types are those of \code{\link[=ray_table]{ray_table()}}, in the other direction. A \code{TIMESTAMP}
-has the time zone UTC, and a \code{TIMESPAN} the unit seconds.
+types are those of \code{\link[=ray_table]{ray_table()}}, in the other direction. A date or time
+is base R's or an \code{hms}, unless \code{times} says otherwise. A \code{TIMESTAMP} has
+the time zone UTC, and a \code{TIMESPAN} the unit seconds.
 \item Types that only the engine makes: \code{U8} and \code{I16} are integers, \code{F32} is
 double, and \code{GUID} is text.
 \item A null is \code{NA}, and so is the empty string, which the engine does not
@@ -61,7 +66,8 @@ A name has its value in this text only. A variable that Rayfall code has set
 under the same name keeps its own, also in the functions the text calls. A
 name cannot be that of one of the engine's functions, nor that of a column of
 a table in \code{...}: it would hide the column. A variable set with \code{let} ends
-with the call too; \code{set} makes one that stays.
+with the call too; \code{set} makes one that stays. \code{src} and \code{times} are arguments
+of \code{ray_eval()}, so a value needs another name than those.
 
 Text becomes a symbol. Where Rayfall wants a string, such as a pattern for
 \code{like}, convert it in the text: \verb{(as 'STR x)}.
@@ -74,6 +80,10 @@ ray_eval("{a: 1 b: 2}")
 
 trades <- data.frame(sym = c("a", "b", "a"), price = c(1, 2, 4))
 ray_eval("(select {high: (max price) from: t by: sym})", t = trades)
+
+\dontshow{if (requireNamespace("zutempo", quietly = TRUE)) withAutoprint(\{ # examplesIf}
+ray_eval("2024.02.29D09:30:00.123456789", times = "zutempo")
+\dontshow{\}) # examplesIf}
 }
 \seealso{
 \link{zuray-conditions} for the errors.

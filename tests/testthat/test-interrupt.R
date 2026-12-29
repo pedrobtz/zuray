@@ -33,8 +33,13 @@ test_that("Ctrl-C stops an as-of join", {
 test_that("Ctrl-C stops a copy, and leaves nothing of it", {
   skip_on_cran() # it needs a machine that is not busy
   skip_if_not_installed("callr")
-  for (direction in c("in", "out")) {
-    result <- interrupt_copy(direction)
+  copies <- expand.grid(
+    direction = c("in", "out"),
+    exact = c(FALSE, TRUE), # zutempo's times
+    stringsAsFactors = FALSE
+  )
+  for (i in seq_len(nrow(copies))) {
+    result <- interrupt_copy(copies$direction[i], copies$exact[i])
     # R's own interrupt where a step of R's was running, which it also is.
     expect_in("interrupt", result$how)
     expect_lt(result$seconds, 1)

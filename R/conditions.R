@@ -19,7 +19,7 @@
 #'   stopped.
 #' * `zuray_argument_error`: an argument that is not what the function takes.
 #' * `zuray_value_error`: a value that the engine cannot hold, on the way in, or
-#'   that R cannot hold, on the way out. The condition's `column` names the
+#'   that R or zutempo's type cannot hold, on the way out. The condition's `column` names the
 #'   column and its `row` the first row with such a value; `row` is `NULL` when
 #'   the whole column is refused.
 #'
@@ -29,6 +29,8 @@
 #'
 #' `zuray_zuint_warning` says that a result holds 64-bit integers and the zuint
 #' package, which R needs to show them, is not installed.
+#' `zuray_zutempo_warning` says the same of zutempo's times and the zutempo
+#' package.
 #'
 #' @examples
 #' tryCatch(ray_eval("(+ 1 'a)"), zuray_engine_error = function(e) e$code)

@@ -32,9 +32,11 @@ Suggests:
     tibble,
     tools,
     withr,
-    zuint
+    zuint,
+    zutempo (>= 0.1.0)
 Remotes: 
-    pedrobtz/zuint
+    pedrobtz/zuint,
+    pedrobtz/zutempo
 Additional_repositories: https://pedrobtz.r-universe.dev
 Config/testthat/edition: 3
 VignetteBuilder: knitr

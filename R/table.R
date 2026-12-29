@@ -19,6 +19,10 @@
 #' | [POSIXct] | `TIMESTAMP` | before 1707-09-22 or after 2292-04-10 |
 #' | [difftime] | `TIMESPAN` | more than 292 years |
 #' | `hms::hms` | `TIME` | a part of a millisecond, more than 24 days |
+#' | `instant` of zutempo | `TIMESTAMP` | as [POSIXct] |
+#' | `plain_date` of zutempo | `DATE` | |
+#' | `plain_time` of zutempo | `TIME` | a part of a millisecond |
+#' | `duration` of zutempo | `TIMESPAN` | years, months, weeks; more than 292 years |
 #'
 #' Text that is not valid in its encoding is refused, and so are all other
 #' types, such as lists, complex numbers, matrices and classes not in the table.
@@ -30,9 +34,9 @@
 #'   with it. `""` is refused because the engine cannot tell it from `NA`. With
 #'   `lossy = "null"` both are stored as `NA`.
 #'
-#' Times are stored to the nearest nanosecond. That is finer than a `POSIXct` of
-#' today, which comes back equal. A `difftime` in another unit than seconds is
-#' converted to seconds, and its last digit can change.
+#' Times of base R are stored to the nearest nanosecond. That is finer than a
+#' `POSIXct` of today, which comes back equal. A `difftime` in another unit than
+#' seconds is converted to seconds, and its last digit can change.
 #'
 #' A 64-bit integer column comes back as zuint's `int64`, also one that went in
 #' as bit64's `integer64`: the values are the same, the class is not. zuint's
@@ -47,6 +51,24 @@
 #' session. The engine joins on symbols only. Name columns of free text, with
 #' few repeats, in `strings`: the engine frees that text with the table.
 #'
+#' @section Exact times:
+#' Base R's times are doubles, and a double cannot hold a nanosecond of today.
+#' Those of the [zutempo](https://pedrobtz.github.io/zutempo/) package are whole
+#' nanoseconds, as the engine's are, so they pass without rounding.
+#'
+#' * A column that went in as one of zutempo's types comes back as that type.
+#'   `times = "zutempo"` reads the others so too: a date as a `plain_date`, a
+#'   time of day as a `plain_time`, a `POSIXct` as an `instant` and a `difftime`
+#'   as a `duration`. An `instant` has no time zone.
+#' * A `duration` keeps its length and not its fields. The engine stores one
+#'   number, so `PT90M` comes back as `PT1H30M`, and `P1D` as `PT24H`.
+#' * The engine has times of day before midnight and after 24 hours, and dates
+#'   outside the years -271,821 to 275,760. Read as zutempo's, they are a
+#'   `zuray_value_error`.
+#' * zutempo's `zoned_date_time` and `plain_date_time` are refused, because the
+#'   engine stores no time zone. Its `plain_year_month` and `plain_month_day` have
+#'   no engine type.
+#'
 #' @param df A data frame. Column names must be unique.
 #' @param strings The names of character or factor columns to store as `STR`.
 #' @param lossy `"error"`, or `"null"` to store `""` and infinite values as
@@ -58,6 +80,8 @@
 #'   tibble's method for data frames.
 #' @param stringsAsFactors Whether text comes back as factors. One that was a
 #'   factor gets its own levels.
+#' @param times `NULL`, or `"zutempo"` to read all dates and times as zutempo's
+#'   types, which needs that package. By default they come back as they went in.
 #' @return `ray_table()` returns an engine handle. It keeps the table in the
 #'   engine's memory until R collects it, and cannot be saved to a file.
 #'   `as.data.frame()` returns a data frame, and `as_tibble()` a tibble.
@@ -73,6 +97,12 @@
 #' identical(as.data.frame(rt), trades)
 #'
 #' try(ray_table(data.frame(ok = c(TRUE, NA))))
+#'
+#' @examplesIf requireNamespace("zutempo", quietly = TRUE)
+#' # To the nanosecond
+#' exact <- data.frame(at = zutempo::instant("2024-02-29T09:30:00.123456789Z"))
+#' as.data.frame(ray_table(exact))
+#' as.data.frame(rt, times = "zutempo")
 #' @export
 ray_table <- function(df, strings = NULL, lossy = "error") {
   call <- sys.call()
@@ -107,9 +137,10 @@ frame_in <- function(df, strings, lossy, call, of = "") {
   for (i in seq_along(names)) {
     x <- .subset2(df, i)
     plan <- column_plan(x, subjects[[i]], names[i] %in% strings)
-    if (length(plan$data) != rows) {
+    count <- count_values(plan$data)
+    if (count != rows) {
       problem <- "has %.0f values for %.0f rows"
-      refuse(subjects[[i]], sprintf(problem, length(plan$data), rows))
+      refuse(subjects[[i]], sprintf(problem, count, rows))
     }
     check_column(plan, lossy, subjects[[i]])
     plans[[i]] <- plan
@@ -134,10 +165,12 @@ as.data.frame.zuray_table <- function(
   row.names = NULL,
   optional = FALSE,
   ...,
-  stringsAsFactors = FALSE
+  stringsAsFactors = FALSE,
+  times = NULL
 ) {
-  factors <- isTRUE(stringsAsFactors)
-  df <- frame_out(x, sys.call(), factors)
+  call <- sys.call()
+  times <- check_times(times, call)
+  df <- frame_out(x, call, isTRUE(stringsAsFactors), times)
   if (!is.null(row.names)) {
     attr(df, "row.names") <- .set_row_names(nrow(df))
     row.names(df) <- row.names
@@ -147,8 +180,8 @@ as.data.frame.zuray_table <- function(
 
 #' @rdname ray_table
 #' @exportS3Method tibble::as_tibble
-as_tibble.zuray_table <- function(x, ...) {
-  tibble::as_tibble(as.data.frame(x), ...)
+as_tibble.zuray_table <- function(x, ..., times = NULL) {
+  tibble::as_tibble(as.data.frame(x, times = times), ...)
 }
 
 #' @export
@@ -172,20 +205,25 @@ table_info <- function(x, call = NULL) {
   info
 }
 
-# The data frame of a table's handle.
-frame_out <- function(x, call, factors = FALSE) {
+# The data frame of a table's handle. `times` is check_times()'s answer.
+frame_out <- function(x, call, factors = FALSE, times = FALSE) {
   info <- table_info(x, call)
   if (info$rows > .Machine$integer.max) {
     message <- "a data frame cannot have the %.0f rows of the table"
     zuray_abort(sprintf(message, info$rows), "value", call, column = NULL)
   }
+  templates <- info$template$columns
+  exact <- vapply(
+    seq_along(info$types),
+    function(i) is_exact(info$types[i], templates[[i]], times),
+    NA
+  )
   columns <- lapply(seq_along(info$names), function(i) {
     name <- info$names[i]
     subject <- subject(sprintf("column `%s`", name), name, "", call)
-    template <- info$template$columns[[i]]
-    copy_out(x, i, info$types[i], subject, template, factors)
+    copy_out(x, i, info$types[i], subject, templates[[i]], factors, exact[i])
   })
-  load_methods(info$types, call)
+  load_methods(info$types, exact, call)
   names(columns) <- info$names
   rows <- info$template$row_names
   attr(columns, "row.names") <- if (is.null(rows)) {

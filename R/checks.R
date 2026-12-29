@@ -29,6 +29,26 @@ check_choice <- function(x, choices, arg, call) {
   x
 }
 
+# Whether all times are to be zutempo's. Without zutempo that is refused here,
+# before anything runs. `note` ends the message.
+check_times <- function(times, call, note = "") {
+  if (is.null(times)) {
+    return(FALSE)
+  }
+  if (!identical(times, "zutempo")) {
+    message <- "`times` must be NULL or \"zutempo\""
+    zuray_abort(paste0(message, note), "argument", call)
+  }
+  if (!has_zutempo()) {
+    message <- paste(
+      "`times = \"zutempo\"` needs the zutempo package,",
+      "version 0.1.0 or later; install it"
+    )
+    zuray_abort(message, "argument", call)
+  }
+  TRUE
+}
+
 # Text in UTF-8, or NA. Not with enc2utf8() alone: in a session that has no
 # character for the byte ff, that gives the four characters "<ff>".
 to_utf8 <- function(x) {
