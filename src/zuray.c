@@ -328,12 +328,13 @@ static SEXP call_engine(engine_fn fn, void *data, SEXP x, SEXP during, SEXP afte
 
     /* R's functions from here on. */
     print_engine_text();
-    if (zuray_fatal_message()) no = fatal_failure();
+    int fatal = zuray_fatal_message() != NULL;
+    if (fatal || stopped || failed) drop_handle(x);
+    if (fatal) return fatal_failure();
     /* Whatever came back: a cancelled query can return a wrong table. */
-    else if (stopped) no = failure("interrupt", "", "the query was interrupted");
-    else if (failed) no = failure("engine", code, message);
-    if (no) drop_handle(x);
-    return no;
+    if (stopped) return failure("interrupt", "", "the query was interrupted");
+    if (failed) return failure("engine", code, message);
+    return NULL;
 }
 
 /* The R value of a scalar, or NULL when R has none for it. A 64-bit integer is
