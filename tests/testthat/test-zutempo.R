@@ -2,21 +2,6 @@
 # with values that zutempo's own functions make and read. "fields" is what
 # unclass() shows.
 
-instants <- function() {
-  zutempo::instant(c(
-    "1969-12-31T23:59:59.999999999Z",
-    "1970-01-01T00:00:00Z",
-    "1999-12-31T23:59:59.999999999Z",
-    "2000-01-01T00:00:00Z",
-    "1800-02-28T01:02:03.000000001Z",
-    "2024-02-29T12:34:56.123456789Z",
-    NA
-  ))
-}
-
-# A duration in the form in which one comes back: hours the largest unit.
-in_hours <- function(x) zutempo::temporal_round(x, largest_unit = "hour")
-
 test_that("zutempo stores its times as zuray reads them", {
   skip_without_zutempo()
   # If this fails, zutempo has changed its design, section 4.1, and zuray must

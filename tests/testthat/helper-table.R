@@ -20,6 +20,22 @@ one_column <- function(x) {
 # The first zutempo whose storage zuray knows. CI has it: see `Suggests`.
 skip_without_zutempo <- function() skip_if_not_installed("zutempo", "0.1.0")
 
+# Moments before and after 1970 and 2000.
+instants <- function() {
+  zutempo::instant(c(
+    "1969-12-31T23:59:59.999999999Z",
+    "1970-01-01T00:00:00Z",
+    "1999-12-31T23:59:59.999999999Z",
+    "2000-01-01T00:00:00Z",
+    "1800-02-28T01:02:03.000000001Z",
+    "2024-02-29T12:34:56.123456789Z",
+    NA
+  ))
+}
+
+# A duration in the form in which one comes back: hours the largest unit.
+in_hours <- function(x) zutempo::temporal_round(x, largest_unit = "hour")
+
 # A column of each type in design sections 6 and 6.1, in every way R keeps it. The
 # missing value is last, where the type has one.
 column_types <- function() {
