@@ -38,6 +38,19 @@ test_that("a column that verbs pass on comes back as from its table", {
   }
 })
 
+test_that("row names and names of elements do not go through a query", {
+  df <- data.frame(row.names = c("p", "q", "r"), i = 1:3)
+  df$x <- c(a = 1, b = 2, c = 3)
+  df$day <- c(a = .Date(1), b = .Date(2), c = .Date(3))
+  got <- ray_collect(ray_filter(ray_table(df), i > 1L))
+  expect_identical(got, data.frame(i = 2:3, x = c(2, 3), day = .Date(c(2, 3))))
+  expect_null(names(got$x))
+  # A value's name is not one of the column.
+  one <- c(a = 5)
+  got <- ray_collect(ray_select(ray_table(df), one = one))
+  expect_identical(got, data.frame(one = c(5, 5, 5)))
+})
+
 test_that("a computed column does not take the class of one it replaces", {
   df <- data.frame(day = as.Date("2026-01-05") + 0:1, x = 1:2)
   df$at <- as.POSIXct(c(0, 60), tz = "Europe/Lisbon")
