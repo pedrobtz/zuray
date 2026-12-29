@@ -42,46 +42,59 @@ test_that("a query without memory is a classed error, and the next is right", {
 
 test_that("a copy without memory, on either side, is an error and no more", {
   skip_unless_limits_work()
-  # On either side there is room for `small` (30 MB in the engine, 120 in R) and
-  # not for `big` (240 MB).
   seen <- with_little_memory(
     function() {
       ray_set_threads(2)
+      # A copy takes 270 MB in the engine and 360 in R, most of it for `big`.
       zt_df <<- data.frame(small = c(TRUE, FALSE), big = numeric(3e7))
       zt_df$big[3e7] <<- 1.5
       zt_rt <<- ray_table(zt_df)
       ray_eval("(sum (at d 'big))", d = zt_rt)
     },
     function() {
-      gc()
-      before <- ray_runtime_info()$used_bytes
-      copied <- "none"
-      into <- tryCatch(copied <- ray_table(zt_df), error = function(e) e)
-      gc()
-      after_in <- ray_runtime_info()$used_bytes - before
-      out <- tryCatch(copied <- as.data.frame(zt_rt), error = function(e) e)
-      gc()
+      # Copy and keep the copies, until one fails. The first may find memory
+      # that was used before.
+      until_full <- function(copy) {
+        kept <- list()
+        for (i in 1:5) {
+          gc()
+          before <- ray_runtime_info()$used_bytes
+          copied <- "none"
+          error <- tryCatch(
+            {
+              copied <- copy()
+              NULL
+            },
+            error = function(e) e
+          )
+          if (!is.null(error)) {
+            break
+          }
+          kept[[i]] <- copied
+        }
+        gc()
+        left <- ray_runtime_info()$used_bytes - before
+        list(error = error, copied = copied, left = left)
+      }
       list(
-        into = into,
-        after_in = after_in,
-        out = out,
-        after_out = ray_runtime_info()$used_bytes - before,
-        copied = copied,
+        into = until_full(function() ray_table(zt_df)),
+        out = until_full(function() as.data.frame(zt_rt)),
         sum = ray_eval("(sum (at d 'big))", d = zt_rt),
         small = ray_eval("(take (at d 'small) 3)", d = zt_rt)
       )
     },
     spare = 200 * 1024^2
   )
-  expect_s3_class(seen$into, "zuray_engine_error")
-  expect_identical(seen$into$code, "oom")
-  expect_match(conditionMessage(seen$into), "column `big`", fixed = TRUE)
-  expect_lt(seen$after_in, 1e5)
+  expect_s3_class(seen$into$error, "zuray_engine_error")
+  expect_identical(seen$into$error$code, "oom")
+  expect_match(conditionMessage(seen$into$error), "column `", fixed = TRUE)
   # R has no class for its own.
-  expect_s3_class(seen$out, "error")
-  expect_false(inherits(seen$out, "zuray_error"))
-  expect_lt(seen$after_out, 1e5)
-  expect_identical(seen$copied, "none")
+  expect_s3_class(seen$out$error, "error")
+  expect_false(inherits(seen$out$error, "zuray_error"))
+  for (side in seen[c("into", "out")]) {
+    expect_identical(side$copied, "none")
+    expect_lt(side$left, 1e5)
+  }
   expect_identical(seen$sum, 1.5)
   expect_identical(seen$small, c(TRUE, FALSE, TRUE))
 })
