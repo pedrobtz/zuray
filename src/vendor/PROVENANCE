@@ -15,6 +15,7 @@ Vendored dependency: Rayforce, a columnar analytics engine
                  0006-gnu-extensions.patch
                  0007-no-shell.patch
                  0008-register-oom.patch
+                 0009-text-aggregate.patch
 
 src/vendor/rayforce/ is every .c and .h file under src/ and include/ of the
 commit above, less the files named in tools/rayforce-exclude.txt, plus

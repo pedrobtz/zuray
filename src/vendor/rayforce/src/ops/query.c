@@ -60015,7 +60015,22 @@ by_dict_done:
                                     }
                                     agg_vec->len = out_groups;
                                 }
-                                store_typed_elem(agg_vec, gi, agg_val);
+                                /* A value that cannot be stored in a cell, a
+                                 * text or one of another type, leaves the cell
+                                 * as the memory was: collect the column as the
+                                 * other outputs are. */
+                                if (agg_val->type != -agg_vec->type ||
+                                    store_typed_elem(agg_vec, gi, agg_val) != 0) {
+                                    ray_release(agg_val);
+                                    ray_release(agg_vec);
+                                    agg_vec = nonagg_eval_per_group_taken(
+                                        val_expr_item, eval_tbl, groups, out_groups, n_groups);
+                                    if (!agg_vec || RAY_IS_ERR(agg_vec)) {
+                                        agg_err = agg_vec ? agg_vec : ray_error("oom", NULL);
+                                        agg_vec = NULL;
+                                    }
+                                    break;
+                                }
                                 ray_release(agg_val);
                             }
                         }
@@ -60716,7 +60731,19 @@ by_dict_done:
                             }
                             agg_vec->len = n_groups;
                         }
-                        store_typed_elem(agg_vec, gi, agg_val);
+                        /* one that no cell can hold: as on the route above */
+                        if (agg_val->type != -agg_vec->type ||
+                            store_typed_elem(agg_vec, gi, agg_val) != 0) {
+                            ray_release(agg_val);
+                            ray_release(agg_vec);
+                            agg_vec = nonagg_eval_per_group(val_expr_item, eval_tbl, groups,
+                                                            n_groups);
+                            if (!agg_vec || RAY_IS_ERR(agg_vec)) {
+                                agg_err = agg_vec ? agg_vec : ray_error("oom", NULL);
+                                agg_vec = NULL;
+                            }
+                            break;
+                        }
                         ray_release(agg_val);
                     }
                     if (!agg_err && !agg_vec && n_groups == 0) {

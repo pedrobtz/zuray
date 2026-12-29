@@ -248,6 +248,49 @@ test_that("anything but one string is refused", {
   expect_error(ray_eval("\xff"), class = "zuray_argument_error")
 })
 
+test_that("text is right where the engine takes the groups one by one", {
+  skip_if_not_installed("callr")
+  # In a process of its own: a wrong cell can end R (#27).
+  words <- c("b", "longer than twelve bytes", "B", "longer than twelve bytez")
+  df <- data.frame(g = c(1L, 1L, 2L, 2L, 3L), h = c("p", "q", "p", "p", "q"))
+  df$s <- c(words, NA)
+  df$i <- c(1L, 2L, 3L, 5L, 6L)
+  seen <- in_process(
+    function(df) {
+      rt <- ray_table(df, strings = c("h", "s"))
+      nested <- "b: (med (- i (min i)))"
+      group <- function(by, columns) {
+        # Of the columns only these: a value for each row makes a list.
+        text <- "(select {from: (select {from: t by: %s %s}) a: a z: z m: m})"
+        ray_eval(sprintf(text, by, paste(columns, collapse = " ")), t = rt)
+      }
+      a <- c("a: (min s)", "z: (max s)", "m: (mode s)")
+      list(
+        crash = ray_eval(
+          "(select {from: (select {from: t by: {g: g h: h} n: (sum (nil? s))
+             c: (min s) b: (med (- i (min i)))}) z: (if (== n 0) c \"\")})",
+          t = rt
+        ),
+        nested = group("{g: g h: h}", c(a, nested)),
+        rows = group("{g: g h: h}", c(a, "b: (reverse i)")),
+        one = group("h", c(a, nested)),
+        few = group("{g: g h: h}", c(a, nested, "take: 2"))
+      )
+    },
+    list(df)
+  )
+  expect_identical(seen$crash$z, c(words[1:3], NA))
+  for (got in seen[c("nested", "rows")]) {
+    expect_identical(got$a, c(words[1:3], NA))
+    expect_identical(got$z, c(words[c(1, 2, 4)], NA))
+    expect_identical(got$m, c(words[1:3], NA))
+  }
+  expect_identical(seen$one$a, words[c(3, 2)])
+  expect_identical(seen$one$z, words[c(4, 2)])
+  expect_identical(seen$one$m, words[c(1, 2)])
+  expect_identical(seen$few$a, words[1:2])
+})
+
 test_that("a fatal error refuses every later call, in one process", {
   skip_if_not_installed("callr")
   seen <- in_process(function() {

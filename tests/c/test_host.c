@@ -455,6 +455,57 @@ static void retire_extend(void)
     ray_runtime_destroy(rt);
 }
 
+/* ---- text in groups ------------------------------------------------------ */
+
+/* An aggregate that gives a text for each group, beside an output that makes
+ * the engine take the groups one by one: a value for each row, or an aggregate
+ * in the argument of another. The texts are on both sides of the 12 bytes that
+ * a cell holds itself, and one group has none. */
+static void text_aggregates(void)
+{
+    static const struct { const char *fn, *by_two, *by_text; } want[] = {
+        {"min", "[\"b\" \"longer than twelve bytes\" \"B\" \"\"]",
+         "[\"B\" \"longer than twelve bytes\"]"},
+        {"max", "[\"b\" \"longer than twelve bytes\" \"longer than twelve bytez\" \"\"]",
+         "[\"longer than twelve bytez\" \"longer than twelve bytes\"]"},
+        {"mode", "[\"b\" \"longer than twelve bytes\" \"B\" \"\"]",
+         "[\"b\" \"longer than twelve bytes\"]"},
+        {"first", "[\"b\" \"longer than twelve bytes\" \"B\" \"\"]",
+         "[\"b\" \"longer than twelve bytes\"]"},
+        {"last", "[\"b\" \"longer than twelve bytes\" \"longer than twelve bytez\" \"\"]",
+         "[\"longer than twelve bytez\" \"longer than twelve bytes\"]"}};
+    static const char *const beside[] = {
+        "", "o: (med (- i (min i)))", "o: (reverse i)", "o: i", "o: (sum (- i (max i)))"};
+    static const char *const keys[] = {"{g: g h: h}", "hs", "{hs: hs}"};
+    ray_runtime_t *rt = start();
+    drop(ray_eval_str(
+        "(set t (table [g h hs s i] (list [1 1 2 2 3] ['p 'q 'p 'p 'q] [\"p\" \"q\" \"p\" \"p\" \"q\"]"
+        " [\"b\" \"longer than twelve bytes\" \"B\" \"longer than twelve bytez\" \"\"] [1 2 3 5 6])))"));
+    for (size_t w = 0; w < sizeof want / sizeof *want; w++)
+        for (size_t b = 0; b < sizeof beside / sizeof *beside; b++)
+            for (size_t k = 0; k < sizeof keys / sizeof *keys; k++) {
+                char src[300];
+                snprintf(src, sizeof src, "(at (select {from: t by: %s a: (%s s) %s}) 'a)", keys[k],
+                         want[w].fn, beside[b]);
+                CHECK(gives(src, k == 0 ? want[w].by_two : want[w].by_text));
+            }
+
+    /* Each text is the result's own: it is right after the table has gone, and
+     * after others have used the memory. */
+    ray_t *a = ray_eval_str("(at (select {from: t by: {g: g h: h} a: (max s) o: (reverse i)}) 'a)");
+    drop(ray_eval_str("(set t 0)"));
+    drop(ray_eval_str("(set u (as 'STR (+ 1000000000000 (til 1000))))"));
+    CHECK(strcmp(shown(a), want[1].by_two) == 0);
+    drop(a);
+
+    /* Many groups, against the same aggregate alone. */
+    drop(ray_eval_str("(set v (table [g h s i] (list (% (til 60000) 5000) (% (til 60000) 3)"
+                      " (as 'STR (* 1000003 (% (* 7919 (til 60000)) 60000))) (til 60000))))"));
+    CHECK(gives("(sum (!= (at (select {from: v by: {g: g h: h} a: (min s) o: (reverse i)}) 'a)"
+                " (at (select {from: v by: {g: g h: h} a: (min s)}) 'a)))", "0"));
+    ray_runtime_destroy(rt);
+}
+
 /* ---- leaving, and what is left out -------------------------------------- */
 
 static void exit_refused(void)
@@ -510,6 +561,7 @@ static const test_case cases[] = {
     CASE(fatal_register_bind_flat), CASE(fatal_register_ilike), CASE(fatal_register_fn),
     CASE(fatal_start_no_memory), CASE(fatal_heap_merge),
     CASE(fatal_sym_audit), CASE(retire_append), CASE(retire_batch), CASE(retire_extend),
+    CASE(text_aggregates),
     CASE(exit_refused), CASE(networking_refused), CASE(version)};
 
 int main(int argc, char **argv)
