@@ -14,9 +14,14 @@ concurrency:
 
 jobs:
   coverage:
-    uses: pedrobtz/r-actions/.github/workflows/coverage.yml@v1
+    # Pinned to a commit because this job holds a write token (ci.md).
+    uses: pedrobtz/r-actions/.github/workflows/coverage.yml@9eb3e7a9ba03dfcccd1d4cdb0dcc2519221d3825 # v1.58.0
     with:
       badge-branch: gh-pages
       badge-path: badges/coverage.svg
+      # The C's own coverage, over the suite run shuffled by the package's
+      # runner. covr sees only the R code.
+      native: true
+      native-run: Rscript tools/ci-run-tests.R
     permissions:
       contents: write
