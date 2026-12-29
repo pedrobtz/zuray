@@ -1,0 +1,576 @@
+/* Tests of the host side (src/zuray_host.c, src/zuray_net.c) and of the places
+ * tools/patches changes, without R.
+ *
+ *   test_host --list    the names of the cases
+ *   test_host <case>    run one; exit 0 when it passes
+ *
+ * One process per case, because the fatal flag cannot be cleared. */
+#include <rayforce.h>
+
+#include "core/pool.h"
+#include "lang/syscmd.h"
+#include "mem/heap.h"
+#include "ops/hash.h"
+#include "table/domain.h"
+#include "table/sym.h"
+
+#include "shim.h"
+
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+/* ---- reporting ---------------------------------------------------------- */
+
+/* stdout and fprintf() are the engine's here, so report with write(). */
+static void say(const char *fmt, ...) ZURAY_PRINTF(1, 2);
+static void say(const char *fmt, ...)
+{
+    char buf[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    if (n > (int)sizeof buf - 1) n = (int)sizeof buf - 1;
+    if (n > 0 && write(1, buf, (unsigned)n) != n) exit(3);
+}
+
+static int failures;
+#define CHECK(cond) \
+    do { if (!(cond)) { failures++; say("  line %d: %s\n", __LINE__, #cond); } } while (0)
+
+/* ---- helpers ------------------------------------------------------------ */
+
+static ray_runtime_t *start(void)
+{
+    ray_runtime_t *rt = ray_runtime_create(0, NULL);
+    if (!rt) { say("  the engine did not start\n"); exit(1); }
+    ray_pool_init_total(2);
+    return rt;
+}
+
+static void drop(ray_t *v)
+{
+    if (v && RAY_IS_ERR(v)) ray_error_free(v); else ray_release(v);
+}
+
+/* The printed form of a value, in a static buffer. */
+static const char *shown(ray_t *v)
+{
+    static char buf[256];
+    ray_t *f = v ? ray_fmt(v, 0) : NULL;
+    size_t n = f && !RAY_IS_ERR(f) ? ray_str_len(f) : 0;
+    if (n >= sizeof buf) n = sizeof buf - 1;
+    if (n) memcpy(buf, ray_str_ptr(f), n);
+    buf[n] = '\0';
+    drop(f);
+    return buf;
+}
+
+/* Evaluate `src` and compare what it prints. */
+static int gives(const char *src, const char *want)
+{
+    ray_t *v = ray_eval_str(src);
+    int same = strcmp(shown(v), want) == 0;
+    if (!same) say("  %s gives %s, not %s\n", src, shown(v), want);
+    drop(v);
+    return same;
+}
+
+/* Everything queued for one stream, or for both (-1), joined; the queue is
+ * empty afterwards. The caller frees it. */
+static char *taken(int stream, size_t *len)
+{
+    char *all = calloc(1, 1);
+    *len = 0;
+    for (zuray_text *t; (t = zuray_text_take()); free(t)) {
+        if (stream >= 0 && t->is_stderr != stream) continue;
+        all = realloc(all, *len + t->len + 1);
+        if (!all) exit(3);
+        memcpy(all + *len, t->text, t->len);
+        *len += t->len;
+        all[*len] = '\0';
+    }
+    return all;
+}
+
+static int took(int stream, const char *want, size_t want_len)
+{
+    size_t len;
+    char *got = taken(stream, &len);
+    int same = len == want_len && memcmp(got, want, len) == 0;
+    if (!same) say("  took %d bytes: %.200s\n", (int)len, got);
+    free(got);
+    return same;
+}
+
+static const char *tmp_path(const char *name)
+{
+    static char buf[1024];
+    const char *dir = getenv("TMPDIR");
+    if (!dir) dir = getenv("TEMP");
+    snprintf(buf, sizeof buf, "%s/zuray_%ld_%s", dir ? dir : "/tmp", (long)getpid(), name);
+    return buf;
+}
+
+/* ---- text --------------------------------------------------------------- */
+
+/* Order is kept across the four functions and the two streams, and a NUL
+ * byte passes. */
+static void text_order(void)
+{
+    CHECK(fprintf(stdout, "%d-%s;", 7, "a") == 4);
+    CHECK(fputs("b;", stdout) >= 0);
+    CHECK(fputc('c', stderr) == 'c');
+    CHECK(fputc(0xe9, stderr) == 0xe9);
+    CHECK(fwrite("d\0e", 1, 3, stdout) == 3);
+    CHECK(fwrite("xyxy", 2, 2, stdout) == 2);
+    CHECK(fwrite("", 1, 0, stdout) == 0);
+    CHECK(fflush(stdout) == 0 && ferror(stderr) == 0 && fileno(stdout) == -1);
+
+    static const struct { int err; const char *s; size_t n; } want[] = {
+        {0, "7-a;b;", 6}, {1, "c\xe9", 2}, {0, "d\0exyxy", 7}};
+    for (int i = 0; i < 3; i++) {
+        zuray_text *t = zuray_text_take();
+        CHECK(t && t->is_stderr == want[i].err && t->len == want[i].n &&
+              memcmp(t->text, want[i].s, want[i].n) == 0);
+        free(t);
+    }
+    CHECK(zuray_text_take() == NULL);
+}
+
+/* No length is cut: around the 512-byte buffer in zuray_fprintf() and the
+ * 1,024 bytes of a new piece, in one call and spread over many. */
+static void text_lengths(void)
+{
+    static const int sizes[] = {1, 511, 512, 513, 1023, 1024, 1025, 100000};
+    for (size_t k = 0; k < sizeof sizes / sizeof *sizes; k++) {
+        int n = sizes[k];
+        char *s = malloc((size_t)n + 1);
+        if (!s) exit(3);
+        for (int i = 0; i < n; i++) s[i] = (char)('a' + i % 26);
+        s[n] = '\0';
+        CHECK(fprintf(stdout, "%s", s) == n && took(0, s, (size_t)n));
+        CHECK(fputs(s, stderr) >= 0 && took(1, s, (size_t)n));
+        for (int i = 0; i < n; i++) fputc(s[i], stdout);
+        CHECK(took(0, s, (size_t)n));
+        free(s);
+    }
+}
+
+/* A real file still gets its text, and the queue does not. */
+static void text_real_file(void)
+{
+    char buf[64] = "";
+    const char *path = tmp_path("file");
+    FILE *f = fopen(path, "wb+");
+    CHECK(f != NULL);
+    if (!f) return;
+    CHECK(fprintf(f, "%d,", 12) == 3 && fputs("ab,", f) >= 0 && fputc('c', f) == 'c');
+    CHECK(fwrite(",de", 1, 3, f) == 3 && fflush(f) == 0 && !ferror(f) && fileno(f) > 2);
+    rewind(f);
+    CHECK(fread(buf, 1, sizeof buf - 1, f) == 10 && strcmp(buf, "12,ab,c,de") == 0);
+    fclose(f);
+    remove(path);
+    CHECK(zuray_text_take() == NULL);
+}
+
+#define WORKER_TASKS 200
+static pthread_t main_thread;
+static atomic_int on_worker, on_main;
+
+static void write_from_task(void *ctx, uint32_t worker, int64_t lo, int64_t hi)
+{
+    (void)ctx; (void)worker; (void)hi;
+    atomic_int *here = pthread_equal(pthread_self(), main_thread) ? &on_main : &on_worker;
+    atomic_int *there = here == &on_main ? &on_worker : &on_main;
+    atomic_fetch_add(here, 1);
+    /* Wait for the other thread's first task, at most ten seconds, so that
+     * both do write. */
+    for (int i = 0; i < 10000 && atomic_load(there) == 0; i++) {
+        struct timespec ms = {0, 1000000};
+        nanosleep(&ms, NULL);
+    }
+    fprintf(stdout, "task %d of the worker test\n", (int)lo);
+}
+
+/* Text from a worker arrives once, whole, where the main thread takes it. */
+static void text_worker(void)
+{
+    ray_runtime_t *rt = start();
+    int seen[WORKER_TASKS] = {0};
+    size_t len;
+    main_thread = pthread_self();
+    ray_pool_dispatch_n(ray_pool_get(), write_from_task, NULL, WORKER_TASKS);
+    CHECK(atomic_load(&on_worker) > 0 && atomic_load(&on_main) > 0);
+    char *all = taken(-1, &len);
+    int lines = 0;
+    for (char *l = strtok(all, "\n"); l; l = strtok(NULL, "\n"), lines++) {
+        int id = -1, end = 0;
+        CHECK(sscanf(l, "task %d of the worker test%n", &id, &end) == 1 && l[end] == '\0');
+        if (id >= 0 && id < WORKER_TASKS) seen[id]++;
+    }
+    CHECK(lines == WORKER_TASKS);
+    for (int i = 0; i < WORKER_TASKS; i++) CHECK(seen[i] == 1);
+    free(all);
+    ray_runtime_destroy(rt);
+}
+
+/* A Rayfall program's own output. */
+static void text_println(void)
+{
+    ray_runtime_t *rt = start();
+    drop(ray_eval_str("(println \"one %\" 2)"));
+    CHECK(took(0, "one 2\n", 6));
+    ray_runtime_destroy(rt);
+}
+
+/* ---- fatal errors ------------------------------------------------------- */
+
+static int fatal_is(const char *want)
+{
+    const char *got = zuray_fatal_message();
+    if (got && strcmp(got, want) == 0) return 1;
+    say("  fatal message: %s\n", got ? got : "none");
+    return 0;
+}
+
+/* It returns, keeps the first message, and stops the running query. */
+static void fatal_hook(void)
+{
+    ray_runtime_t *rt = start();
+    CHECK(zuray_fatal_message() == NULL && !ray_interrupted());
+    zuray_fatal("first");
+    zuray_fatal("second");
+    CHECK(fatal_is("first") && ray_interrupted());
+    ray_clear_interrupt();
+    CHECK(fatal_is("first"));
+    ray_runtime_destroy(rt);
+    CHECK(fatal_is("first"));
+}
+
+/* Each check on registering a builtin, failing once and then for good. The
+ * engine comes back from the start, says so, and can still be stopped. */
+static void fatal_register(const char *call)
+{
+    static const int nth[] = {1, 2, 5};
+    for (int all = 0; all < 2; all++)
+        for (size_t k = 0; k < sizeof nth / sizeof *nth; k++) {
+            if (strcmp(call, "binary") == 0 && nth[k] > 1) continue; /* called once */
+            size_t len;
+            zt_fail_name = call;
+            zt_fail_at = nth[k];
+            zt_fail_times = all ? 1000000 : 1;
+            zt_fails = 0;
+            ray_runtime_t *rt = ray_runtime_create(0, NULL);
+            zt_fail_name = NULL;
+            CHECK(zt_fails > 0);
+            CHECK(fatal_is("cannot register a builtin"));
+            char *text = taken(1, &len);
+            CHECK(strstr(text, "cannot register builtin") != NULL);
+            free(text);
+            if (rt) ray_runtime_destroy(rt);
+        }
+}
+static void fatal_register_sym_vec(void) { fatal_register("sym_vec"); }
+static void fatal_register_list(void) { fatal_register("list"); }
+static void fatal_register_dict(void) { fatal_register("dict"); }
+static void fatal_register_bind(void) { fatal_register("bind"); }
+static void fatal_register_bind_flat(void) { fatal_register("bind_flat"); }
+static void fatal_register_binary(void) { fatal_register("binary"); }
+
+/* A heap merged into one whose pool table is full. */
+static void fatal_heap_merge(void)
+{
+    ray_runtime_t *rt = start();
+    ray_heap_t *a = ray_tl_heap;
+    ray_heap_set_tl(NULL);
+    ray_heap_init();
+    ray_heap_t *b = ray_tl_heap;
+    drop(ray_alloc(64));
+    CHECK(b != a && b->pool_count > 0);
+    ray_heap_set_tl(a);
+
+    uint32_t real = a->pool_count;
+    for (uint32_t i = real; i < RAY_MAX_POOLS; i++) a->pools[i] = a->pools[0];
+    a->pool_count = RAY_MAX_POOLS;
+    ray_heap_push_pending(b);
+    ray_heap_drain_pending();
+    CHECK(fatal_is("a heap merge overflowed the pool table"));
+    CHECK(ray_interrupted());
+    CHECK(a->pool_count == RAY_MAX_POOLS);
+    a->pool_count = real;
+    /* The engine is not stopped here: the pool that found no place is lost,
+     * and blocks of it are now on this heap's lists. */
+    (void)rt;
+}
+
+/* A symbol cell whose position its domain does not have. */
+static void fatal_sym_audit(void)
+{
+    size_t len;
+    ray_runtime_t *rt = start();
+    ray_t *v = ray_eval_str("['a 'b 'c]");
+    CHECK(v && !RAY_IS_ERR(v) && v->type == RAY_SYM);
+    ray_sym_audit_cell(v, 0, INT64_C(1) << 40, NULL);
+    CHECK(fatal_is("a symbol audit violation"));
+    char *text = taken(1, &len);
+    CHECK(strstr(text, "RAY_SYM_AUDIT violation") != NULL);
+    free(text);
+    drop(v);
+    ray_runtime_destroy(rt);
+}
+
+/* ---- arrays that cannot be retired -------------------------------------- */
+
+/* A symbol file as upstream's store writes it: magic, count, then a length and
+ * the bytes of each word. */
+static int write_symfile(const char *path, int words)
+{
+    ray_sym_domain_t *d;
+    char w[16];
+    remove(path);
+    d = ray_sym_domain_open_or_create(path);
+    if (!d) return 0;
+    for (int i = 1; i < words; i++) {
+        snprintf(w, sizeof w, "w%d", i);
+        if (ray_sym_domain_intern(d, w, strlen(w)) != i) return 0;
+    }
+    if (ray_sym_domain_flush(d, false) != RAY_OK) return 0;
+    ray_sym_domain_release(d);
+    return 1;
+}
+
+/* Replace `to`'s bytes with `from`'s, in place: to the engine, another process
+ * has appended to the file. */
+static int grow_file(const char *from, const char *to)
+{
+    char buf[4096];
+    size_t n = 0;
+    FILE *f = fopen(from, "rb");
+    if (f) { n = fread(buf, 1, sizeof buf, f); fclose(f); }
+    if (n == 0 || n == sizeof buf || !(f = fopen(to, "rb+"))) return 0;
+    size_t put = fwrite(buf, 1, n, f);
+    return fclose(f) == 0 && put == n;
+}
+
+/* The domain answers right for every word, by position, by text and through
+ * the table of runtime ids. */
+static int domain_holds(ray_sym_domain_t *d, int words)
+{
+    const int64_t *lut = ray_sym_domain_runtime_lut(d);
+    char w[16] = "";
+    if (!lut || ray_sym_domain_count(d) != words) return 0;
+    for (int i = 0; i < words; i++) {
+        if (i) snprintf(w, sizeof w, "w%d", i);
+        ray_t *s = ray_sym_domain_str(d, i);
+        if (!s || ray_str_len(s) != strlen(w) || memcmp(ray_str_ptr(s), w, strlen(w)) != 0 ||
+            ray_sym_domain_find(d, w, strlen(w)) != i ||
+            lut[i] != ray_sym_intern(w, strlen(w)))
+            return 0;
+    }
+    return 1;
+}
+
+/* A reader that took the old table before the change still reads it. */
+static int64_t sum(const int64_t *lut, int n)
+{
+    int64_t s = 0;
+    for (int i = 0; i < n; i++) s += lut[i];
+    return s;
+}
+
+static ray_sym_domain_t *open_words(const char *path, int words)
+{
+    CHECK(write_symfile(path, words));
+    ray_sym_domain_t *d = ray_sym_domain_open(path);
+    if (!d) { say("  cannot open %s\n", path); exit(1); }
+    CHECK(domain_holds(d, words));
+    return d;
+}
+
+static void retire_append(void)
+{
+    ray_runtime_t *rt = start();
+    ray_sym_intern("shift", 5); /* runtime ids differ from positions */
+    char path[1024];
+    snprintf(path, sizeof path, "%s", tmp_path("append"));
+    ray_sym_domain_t *d = open_words(path, 5);
+    const int64_t *old = ray_sym_domain_runtime_lut(d);
+    int64_t before = sum(old, 5);
+
+    zt_retire_failures = 0;
+    zt_retire_fail = 1;
+    CHECK(ray_sym_domain_intern(d, "w5", 2) == 5);
+    zt_retire_fail = 0;
+    CHECK(zt_retire_failures == 1);
+    CHECK(domain_holds(d, 6) && sum(old, 5) == before);
+    CHECK(zuray_fatal_message() == NULL);
+
+    ray_sym_domain_release(d);
+    remove(path);
+    ray_runtime_destroy(rt);
+}
+
+/* A batch retires several arrays: the directory of words and the reverse index
+ * as they grow, and last the table of runtime ids. Fail from each in turn. The
+ * batch either refuses, and the words it did not add are not there, or
+ * succeeds in full. The last one is the site that used to abort. */
+static void retire_batch(void)
+{
+    enum { N = 3000 };
+    static char text[N][16];
+    static const char *strs[N];
+    static size_t lens[N];
+    static uint32_t hashes[N];
+    static int64_t pos[N];
+    ray_runtime_t *rt = start();
+    ray_sym_intern("shift", 5);
+    char path[1024];
+    snprintf(path, sizeof path, "%s", tmp_path("batch"));
+    for (int i = 0; i < N; i++) {
+        lens[i] = (size_t)snprintf(text[i], sizeof text[i], "w%d", i + 5);
+        strs[i] = text[i];
+        hashes[i] = (uint32_t)ray_hash_bytes(strs[i], lens[i]);
+    }
+
+    int failed_and_done = 0, k = 1;
+    for (zt_retire_failures = 1; zt_retire_failures > 0 && k < 100; k++) {
+        ray_sym_domain_t *d = open_words(path, 5);
+        const int64_t *old = ray_sym_domain_runtime_lut(d);
+        int64_t before = sum(old, 5);
+        zt_retire_failures = 0;
+        zt_retire_fail = k;
+        int done = ray_sym_domain_intern_batch(d, N, strs, lens, hashes, pos);
+        zt_retire_fail = 0;
+        if (done) {
+            CHECK(pos[0] == 5 && pos[N - 1] == N + 4 && domain_holds(d, N + 5));
+            failed_and_done += zt_retire_failures > 0;
+        } else {
+            CHECK(zt_retire_failures > 0);
+            CHECK(domain_holds(d, (int)ray_sym_domain_count(d)));
+        }
+        CHECK(sum(old, 5) == before);
+        ray_sym_domain_release(d);
+    }
+    say("  %d retirements in a batch\n", k - 2);
+    CHECK(failed_and_done == 1);
+    CHECK(zuray_fatal_message() == NULL);
+    remove(path);
+    ray_runtime_destroy(rt);
+}
+
+/* Another process appended while a batch reads the reverse index and the
+ * table: neither can be freed, and here neither can be listed. */
+static void retire_extend(void)
+{
+    ray_runtime_t *rt = start();
+    ray_sym_intern("shift", 5);
+    char path[1024], longer[1024];
+    snprintf(path, sizeof path, "%s", tmp_path("extend"));
+    snprintf(longer, sizeof longer, "%s", tmp_path("longer"));
+    ray_sym_domain_t *d = open_words(path, 5);
+    const int64_t *old = ray_sym_domain_runtime_lut(d);
+    int64_t before = sum(old, 5);
+    CHECK(write_symfile(longer, 8) && grow_file(longer, path));
+
+    zt_domain_inflight(d, 1);
+    zt_retire_failures = 0;
+    zt_retire_fail = 1;
+    ray_sym_domain_t *again = ray_sym_domain_open(path);
+    zt_retire_fail = 0;
+    zt_domain_inflight(d, -1);
+    CHECK(again == d);
+    CHECK(zt_retire_failures >= 2);
+    CHECK(sum(old, 5) == before);
+    CHECK(domain_holds(d, 8));
+    CHECK(zuray_fatal_message() == NULL);
+
+    ray_sym_domain_release(again);
+    ray_sym_domain_release(d);
+    remove(path);
+    remove(longer);
+    ray_runtime_destroy(rt);
+}
+
+/* ---- leaving, and what is left out -------------------------------------- */
+
+static int refuses(ray_t *v, const char *code)
+{
+    char want[64];
+    snprintf(want, sizeof want, "error: %s", code);
+    int ok = v && RAY_IS_ERR(v) && strncmp(shown(v), want, strlen(want)) == 0;
+    if (!ok) say("  got %s, not %s\n", shown(v), want);
+    drop(v);
+    return ok;
+}
+
+static void exit_refused(void)
+{
+    ray_runtime_t *rt = start();
+    /* `quit` is refused outside the REPL anyway, so pretend to be it. */
+    ray_syscmd_ctx_t ctx = {.repl = (struct ray_repl *)(void *)&ctx};
+    CHECK(refuses(ray_eval_str("(exit 3)"), "restric"));
+    CHECK(refuses(ray_eval_str("(exit)"), ""));
+    CHECK(refuses(ray_syscmd_dispatch("quit", 4, &ctx, false), "restric"));
+    CHECK(refuses(ray_syscmd_dispatch("q", 1, &ctx, false), "restric"));
+    CHECK(gives("(+ 1 2)", "3"));
+    ray_runtime_destroy(rt);
+}
+
+/* Every stub in src/zuray_net.c a query can reach answers, and most with an
+ * error. */
+static void networking_refused(void)
+{
+    ray_runtime_t *rt = start();
+    CHECK(refuses(ray_eval_str("(.ipc.open \"localhost:5000\")"), "io"));
+    CHECK(refuses(ray_eval_str("(.ipc.open \"[::1]:5000\")"), "io"));
+    CHECK(refuses(ray_eval_str("(.ipc.open \"localhost\")"), "domain"));
+    CHECK(refuses(ray_eval_str("(.ipc.open \"[::1]\")"), "domain"));
+    CHECK(refuses(ray_eval_str("(.ipc.open \"localhost:5000\" {timeout: 10})"), "nyi"));
+    CHECK(refuses(ray_eval_str("(.ipc.send 1 \"x\")"), "nyi"));
+    CHECK(refuses(ray_eval_str("(.ipc.post 1 \"x\")"), "io"));
+    CHECK(refuses(ray_eval_str("(.sys.listen 0)"), ""));
+    CHECK(refuses(ray_eval_str("(.repl.connect \"localhost:5000\")"), "nyi"));
+    CHECK(refuses(ray_eval_str("(.repl.complete \"su\")"), "nyi"));
+    drop(ray_eval_str("(.ipc.close 1)"));
+    CHECK(gives("(+ 1 2)", "3"));
+    ray_runtime_destroy(rt);
+}
+
+/* The version macros reach the engine. */
+static void version(void)
+{
+    char want[64];
+    snprintf(want, sizeof want, "%d.%d.%d", ray_version_major(), ray_version_minor(),
+             ray_version_patch());
+    CHECK(strcmp(ray_version_string(), want) == 0);
+    CHECK(strcmp(want, RAYFORCE_VERSION) == 0);
+    CHECK(strcmp(ray_git_commit(), RAYFORCE_GIT_COMMIT) == 0);
+}
+
+/* ---- main --------------------------------------------------------------- */
+
+#define CASE(f) {#f, f}
+static const struct { const char *name; void (*run)(void); } cases[] = {
+    CASE(text_order), CASE(text_lengths), CASE(text_real_file), CASE(text_worker),
+    CASE(text_println), CASE(fatal_hook), CASE(fatal_register_sym_vec),
+    CASE(fatal_register_list), CASE(fatal_register_dict), CASE(fatal_register_bind),
+    CASE(fatal_register_bind_flat), CASE(fatal_register_binary), CASE(fatal_heap_merge),
+    CASE(fatal_sym_audit), CASE(retire_append), CASE(retire_batch), CASE(retire_extend),
+    CASE(exit_refused), CASE(networking_refused), CASE(version)};
+
+int main(int argc, char **argv)
+{
+    for (size_t i = 0; argc == 2 && i < sizeof cases / sizeof *cases; i++) {
+        if (strcmp(argv[1], "--list") == 0) { say("%s\n", cases[i].name); continue; }
+        if (strcmp(argv[1], cases[i].name) != 0) continue;
+        cases[i].run();
+        say("%s %s\n", failures ? "FAIL" : "ok  ", cases[i].name);
+        return failures ? 1 : 0;
+    }
+    return argc == 2 && strcmp(argv[1], "--list") == 0 ? 0 : 2;
+}

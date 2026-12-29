@@ -1,0 +1,13 @@
+# Upstream .rfl files that do not pass on the package's build of the engine.
+# <platform> <file> <reason>. The platform is all, linux, macos or windows.
+# tests/c/rfl-compare.R fails on a file missing here and on one that passes.
+#
+# The package leaves out networking and the REPL (design D4), so what these
+# files ask of them is an error.
+all test/rfl/system/ipc_open_opts.rfl no networking: .ipc.open with options
+all test/rfl/system/ipc_send_timeout.rfl no networking: .ipc.send
+all test/rfl/system/ipc_txlimit.rfl no networking: the limits of a connection
+all test/rfl/system/repl_complete.rfl no REPL: .repl.complete
+all test/rfl/system/reserved_namespace.rfl no networking: .ipc.handle
+all test/rfl/system/system_branch_cov2.rfl no networking: .ipc.open
+all test/rfl/system/usage_coverage.rfl no REPL: .repl.complete lists the names it checks
