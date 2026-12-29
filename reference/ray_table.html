@@ -145,6 +145,9 @@ time of day as a <code>plain_time</code>, a <code>POSIXct</code> as an <code>ins
 as a <code>duration</code>. An <code>instant</code> has no time zone.</p></li>
 <li><p>A <code>duration</code> keeps its length and not its fields. The engine stores one
 number, so <code>PT90M</code> comes back as <code>PT1H30M</code>, and <code>P1D</code> as <code>PT24H</code>.</p></li>
+<li><p>Where zutempo is not installed, zutempo's columns come back with a
+<code>zuray_zutempo_warning</code>. A tibble cannot hold a <code>duration</code> there, so
+<code>as_tibble()</code> stops with a <code>zuray_value_error</code>.</p></li>
 <li><p>The engine has times of day before midnight and after 24 hours, and dates
 outside the years -271,821 to 275,760. Read as zutempo's, they are a
 <code>zuray_value_error</code>.</p></li>

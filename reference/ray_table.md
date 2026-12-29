@@ -143,6 +143,10 @@ rounding.
 - A `duration` keeps its length and not its fields. The engine stores
   one number, so `PT90M` comes back as `PT1H30M`, and `P1D` as `PT24H`.
 
+- Where zutempo is not installed, zutempo's columns come back with a
+  `zuray_zutempo_warning`. A tibble cannot hold a `duration` there, so
+  `as_tibble()` stops with a `zuray_value_error`.
+
 - The engine has times of day before midnight and after 24 hours, and
   dates outside the years -271,821 to 275,760. Read as zutempo's, they
   are a `zuray_value_error`.
