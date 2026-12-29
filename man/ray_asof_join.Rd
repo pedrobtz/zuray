@@ -56,12 +56,11 @@ a key, and no text that \code{\link[=ray_table]{ray_table()}} has stored with \c
 
 \section{Speed and Ctrl-C}{
 
-The engine does not look for an interrupt while it does an as-of join. So Ctrl-C
-takes effect only when the join is done, and its result is then dropped. With ten
-million rows in each table, on one computer, that was after half a second for rows
-in the order of time, but ten seconds for rows in no order. \code{\link[=ray_arrange]{ray_arrange()}} sorts
-far faster than that, and Ctrl-C stops it: sort both tables by the time first if
-they are large and in no order.
+Where the times of \code{y} are in no order the join makes a sorted copy of it first. So
+there is no need to sort either table, but the engine takes memory for that copy.
+With ten million rows in each table, on one computer, a join took half a second for
+rows in the order of time and just over one second for rows in no order. Ctrl-C
+stops it at any point.
 }
 
 \examples{

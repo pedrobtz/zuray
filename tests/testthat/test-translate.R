@@ -605,6 +605,7 @@ test_that("a rebound function of the engine is an error that names it", {
           )
         )
         queries$window <- queries[["window-join1"]]
+        queries$xasc <- queries$deltas <- queries[["asof-join"]]
         queries$select <- queries[["<"]]
         queries[["nil?"]] <- queries[["<"]]
         q <- queries[[name]]
@@ -623,6 +624,8 @@ test_that("a rebound function of the engine is an error that names it", {
     `inner-join` = 5,
     first = 3,
     `asof-join` = 3,
+    xasc = 3,
+    deltas = 3,
     `window-join1` = 3,
     window = 3
   )

@@ -47,6 +47,39 @@ test_that("an as-of join is data.table's rolling join, on 1 and 2 threads", {
   }
 })
 
+test_that("the order of the second table does not change an as-of join", {
+  skip_if_not_installed("data.table")
+  withr::local_seed(13)
+  old <- ray_set_threads(1)
+  withr::defer(ray_set_threads(old))
+  # Ten rows of each time and key, of which the last one counts. The engine sorts
+  # and joins so many rows another way than a few.
+  n <- 7e4
+  days <- as.Date("2026-01-05") + c(1:140, NA)
+  a <- some_quotes(n, days, c(1:50, NA))
+  b <- some_quotes(n, days, c(1:50, NA))
+  b$row <- seq_len(n)
+  orders <- list(
+    none = seq_len(n),
+    time = order(b$at, na.last = FALSE),
+    keys = order(b$sym, b$at),
+    # In order within each key alone.
+    parts = order(b$sym %% 7, b$sym, b$at),
+    # And latest first, so that nothing is in order.
+    back = order(b$at, decreasing = TRUE)
+  )
+  for (threads in 1:2) {
+    ray_set_threads(threads)
+    for (name in names(orders)) {
+      sorted <- b[orders[[name]], c("sym", "at", "row")]
+      row.names(sorted) <- NULL
+      expect_asof_like_dt(a, sorted, "sym", "at")
+      expect_asof_like_dt(a["at"], sorted[-1], character(), "at")
+    }
+    expect_asof_like_dt(a[order(a$at), ], b[c("sym", "at", "row")], "sym", "at")
+  }
+})
+
 test_that("a row gets the last one at or before its time", {
   df <- data.frame(
     # In no order, with two quotes at 3 and one at no time.
