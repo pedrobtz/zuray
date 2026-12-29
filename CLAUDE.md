@@ -113,13 +113,15 @@ Fixed by the design. Add others when a stage establishes them.
   and `eval_shim.c` include an engine file and make chosen calls in it fail.
 - `tests/c/rfl.c`: runs one of upstream's 1,417 `.rfl` files. CI runs them all
   on this build and on upstream's own; `tests/c/rfl-known.txt` lists, with
-  reasons, the files that pass only there, and must stay exact.
+  reasons, the files that pass only there and the line where each stops, and
+  must stay exact.
 - Planned oracles: `data.table` and base R (§8).
 
 ## Continuous integration
 
 - `R-CMD-check.yaml` calls the shared r-actions workflow. Its `runners` add
-  Windows R-devel, which the full profile runs.
+  Windows R-devel, which the full profile runs. `tools/ci-binaries.R` gets
+  binaries of the dependencies on R-devel, here and for the sanitizers.
 - `coverage.yaml` calls the shared one, pinned to a commit, with `native: true`
   and `tools/ci-run-tests.R` as `native-run`.
 - `native-checks.yaml` calls the shared sanitizers, valgrind, lto, rchk,
@@ -151,6 +153,7 @@ with its reason at the top, are in `tools/patches/`:
 | 0003 | `RAY_FATAL()` in place of `abort()` |
 | 0004 | leak an array that cannot be retired, instead of aborting |
 | 0005 | `RAY_NO_EXIT`: `exit` and `quit` are errors |
+| 0006 | mark GNU extensions, which `-pedantic` warns about |
 
 Never open an issue or pull request on Rayforce's repository without the
 maintainer's word.

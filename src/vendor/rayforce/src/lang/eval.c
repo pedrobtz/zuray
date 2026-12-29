@@ -7119,7 +7119,7 @@ static ray_t* vm_exec_rows(ray_t* lambda, ray_t** call_args, int64_t argc,
     int32_t cf_at = 0;    /* and the offset of the call opcode it serves */
     int32_t c1_at = 0;    /* the offset of the OP_CALL1 or OP_CALL1R running */
 
-#define DISPATCH() goto *dispatch[code[ip++]]
+#define DISPATCH() __extension__ ({ goto *dispatch[code[ip++]]; })
 #define PUSH(v)    do { if (vm.sp >= VM_STACK_SIZE) goto vm_error_limit; vm.rows[vm.sp] = 0; vm.ps[vm.sp++] = (v); } while(0)
 #define PUSHR(v,r) do { if (vm.sp >= VM_STACK_SIZE) goto vm_error_limit; vm.rows[vm.sp] = (uint8_t)(r); vm.ps[vm.sp++] = (v); } while(0)
 #define POP()      (vm.ps[--vm.sp])

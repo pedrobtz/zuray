@@ -29,6 +29,7 @@
 #ifndef RAY_LANG_INTERNAL_H
 #define RAY_LANG_INTERNAL_H
 
+#include "core/int128.h"
 #include "lang/eval.h"
 #include "lang/format.h"
 #include "core/types.h"
@@ -142,8 +143,8 @@ static inline int64_t temporal_as_ns(ray_t* x) {
  * A product that fits and a sum that overflows is outside the range. */
 __attribute__((noinline, cold))
 static int64_t date_shift_ns_wide(int64_t days, bool date_neg, int64_t ns, bool ns_neg) {
-    __int128 d = (__int128)days * 86400000000000LL, v;
-    v = (date_neg ? -d : d) + (ns_neg ? -(__int128)ns : (__int128)ns);
+    ray_i128 d = (ray_i128)days * 86400000000000LL, v;
+    v = (date_neg ? -d : d) + (ns_neg ? -(ray_i128)ns : (ray_i128)ns);
     return v > INT64_MAX || v <= INT64_MIN ? NULL_I64 : (int64_t)v;
 }
 static inline int64_t date_shift_ns(int64_t days, bool date_neg, int64_t ns, bool ns_neg) {

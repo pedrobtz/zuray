@@ -21,6 +21,7 @@
  *   SOFTWARE.
  */
 
+#include "core/int128.h"
 #include "lang/internal.h"
 #include "ops/ops.h"   /* RAY_LAZY, ray_is_lazy, ray_lazy_materialize */
 #include "ops/internal.h" /* ray_table_col_value */
@@ -143,9 +144,9 @@ ray_t* ray_cmp_sym_text(uint16_t op, ray_t* a, ray_t* b) {
  * bits (a DATE's days times a day of nanoseconds is below 2^78): a date past
  * the TIMESTAMP range orders past every timestamp, the range's end included,
  * not on it as its saturating conversion (temporal_as_ns) puts it. */
-static inline __int128 temporal_ns_wide(ray_t* x) {
+static inline ray_i128 temporal_ns_wide(ray_t* x) {
     if (x->type == -RAY_TIMESTAMP) return x->i64;
-    return (__int128)x->i32 * (x->type == -RAY_DATE ? 86400000000000LL : 1000000LL);
+    return (ray_i128)x->i32 * (x->type == -RAY_DATE ? 86400000000000LL : 1000000LL);
 }
 
 static inline int temporal_cmp(ray_t* a, ray_t* b) {
@@ -154,7 +155,7 @@ static inline int temporal_cmp(ray_t* a, ray_t* b) {
         int64_t y = b->type == -RAY_TIMESTAMP ? b->i64 : b->i32;
         return (x > y) - (x < y);
     }
-    __int128 x = temporal_ns_wide(a), y = temporal_ns_wide(b);
+    ray_i128 x = temporal_ns_wide(a), y = temporal_ns_wide(b);
     return (x > y) - (x < y);
 }
 

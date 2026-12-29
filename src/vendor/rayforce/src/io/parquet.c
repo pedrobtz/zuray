@@ -6,6 +6,7 @@
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
+#include "core/int128.h"
 #include "core/termesc.h"   /* column names in traces printed escaped (#1935) */
 #include "parquet.h"
 #include "core/platform.h"
@@ -915,7 +916,7 @@ static bool pq_byte_decimal(const pq_schema* s) { return s->converted == 5 && (s
  * The conversion is exact up to 2^53; the division is correctly rounded as well
  * when 10^scale is exact, which holds up to scale 22. */
 static double pq_decimal_bytes(const uint8_t* p, size_t n, double div) {
-    unsigned __int128 u = n && (p[0]&0x80) ? ~(unsigned __int128)0 : 0;
+    ray_u128 u = n && (p[0]&0x80) ? ~(ray_u128)0 : 0;
     for (size_t i = 0; i < n; i++) u = u<<8 | p[i];     /* sign-extended to 128 bits */
     bool neg = n && (p[0]&0x80);
     if (neg) u = ~u+1;                                   /* the magnitude, 2^127 included */
@@ -925,7 +926,7 @@ static double pq_decimal_bytes(const uint8_t* p, size_t n, double div) {
         int bits = 128-(int)(u>>64 ? __builtin_clzll((uint64_t)(u>>64)) : 64+__builtin_clzll((uint64_t)u));
         int sh = bits-53;                                /* keep 53 bits, round to nearest even */
         uint64_t mant = (uint64_t)(u>>sh);
-        bool half = (u>>(sh-1))&1, sticky = (u & (((unsigned __int128)1<<(sh-1))-1)) != 0;
+        bool half = (u>>(sh-1))&1, sticky = (u & (((ray_u128)1<<(sh-1))-1)) != 0;
         if (half && (sticky || (mant&1))) mant++;
         m = ldexp((double)mant, sh);                     /* mant <= 2^53: exact */
     }

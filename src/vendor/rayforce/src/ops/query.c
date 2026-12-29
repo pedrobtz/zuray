@@ -25,6 +25,7 @@
  *   Extracted from eval.c.
  */
 
+#include "core/int128.h"
 #include "lang/internal.h"
 #include "io/json.h"     /* ray_json_get_fn, ray_json_parse_fn: json_rowwise */
 #include "io/parquet.h"
@@ -19036,7 +19037,7 @@ static inline const char* dk2_sc_key(const dk2_t* c, uint32_t sc, const char* v,
 
 /* pass A slot: any table size (no power of two to double into) */
 static inline uint64_t dk2_aslot(uint64_t h, int64_t cap) {
-    return (uint64_t)(((unsigned __int128)(h * 0x9E3779B97F4A7C15ull) * (uint64_t)cap) >> 64);
+    return (uint64_t)(((ray_u128)(h * 0x9E3779B97F4A7C15ull) * (uint64_t)cap) >> 64);
 }
 
 static void dk2_count_fn(void* vctx, uint32_t wid, int64_t t0, int64_t t1) {

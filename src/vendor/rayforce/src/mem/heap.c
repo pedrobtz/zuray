@@ -27,6 +27,7 @@
 #  define _GNU_SOURCE       /* ftruncate, MAP_SHARED, etc. */
 #endif
 
+#include "core/int128.h"
 #include "heap.h"
 #include "cow.h"
 #include "sys.h"
@@ -2258,7 +2259,7 @@ static __attribute__((noinline)) bool direct_huge_room(int64_t want) {
     int n = ray_vm_free_huge_bytes(free_b, RAY_VM_MAX_NODES);
     if (n <= 0 || want < 0) return false;
     for (int i = 0; i < n; i++)
-        if ((unsigned __int128)free_b[i] * 2u * (unsigned)n < (unsigned __int128)want * 3u)
+        if ((ray_u128)free_b[i] * 2u * (unsigned)n < (ray_u128)want * 3u)
             return false;
     return true;
 }

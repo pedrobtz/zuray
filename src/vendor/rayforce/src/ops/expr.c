@@ -21,6 +21,7 @@
  *   SOFTWARE.
  */
 
+#include "core/int128.h"
 #include "ops/internal.h"
 #include "core/platform.h"   /* ray_env_flag */
 #include "lang/internal.h"  /* sym_domain_rep (sym-domain Phase 2) */
@@ -382,12 +383,12 @@ typedef struct {
     int8_t    types[AGG_LINEAR_MAX_TERMS];
 } np_prog_t;
 
-typedef struct { __int128 lo, hi; } np_iv_t;
+typedef struct { ray_i128 lo, hi; } np_iv_t;
 
 /* |v| <= 2^63 stands for "no bound": clamping a wider interval there keeps
  * every narrow check that it fails failing, and keeps products in range. */
-#define NP_BIG ((__int128)1 << 63)
-static inline __int128 np_clamp(__int128 v) { return v > NP_BIG ? NP_BIG : v < -NP_BIG ? -NP_BIG : v; }
+#define NP_BIG ((ray_i128)1 << 63)
+static inline ray_i128 np_clamp(ray_i128 v) { return v > NP_BIG ? NP_BIG : v < -NP_BIG ? -NP_BIG : v; }
 
 /* The values a node of type t may hold without wrapping or reading as null;
  * false for a type that is not narrow. */
@@ -479,7 +480,7 @@ static bool np_eval(const np_prog_t* p, const np_iv_t* terms, np_iv_t* root) {
             if (n->op == OP_ADD)      r = (np_iv_t){ a.lo + b.lo, a.hi + b.hi };
             else if (n->op == OP_SUB) r = (np_iv_t){ a.lo - b.hi, a.hi - b.lo };
             else {
-                __int128 c1 = a.lo * b.lo, c2 = a.lo * b.hi, c3 = a.hi * b.lo, c4 = a.hi * b.hi;
+                ray_i128 c1 = a.lo * b.lo, c2 = a.lo * b.hi, c3 = a.hi * b.lo, c4 = a.hi * b.hi;
                 r.lo = c1 < c2 ? c1 : c2; if (c3 < r.lo) r.lo = c3; if (c4 < r.lo) r.lo = c4;
                 r.hi = c1 > c2 ? c1 : c2; if (c3 > r.hi) r.hi = c3; if (c4 > r.hi) r.hi = c4;
             }
@@ -518,7 +519,7 @@ static bool np_meta_bounds(ray_col_src_t* src, np_iv_t* out) {
     }
     /* a generation-2 column: its chunks' directory statistics */
     ray_enc_chunk_stat_t st;
-    __int128 lo = NP_BIG, hi = -NP_BIG;
+    ray_i128 lo = NP_BIG, hi = -NP_BIG;
     int64_t c = 0;
     for (; ray_col_src_chunk_stat(src, c, &st); c++) {
         if (st.has_minmax) {
@@ -666,8 +667,8 @@ static void np_scan_i64_hi(const int64_t* restrict d, int64_t n, np_iv_t* iv, in
         mx = h > mx ? h : mx;
         s += (uint64_t)v;
     }
-    *iv = (np_iv_t){ (__int128)mn * ((__int128)1 << 32),
-                     (__int128)mx * ((__int128)1 << 32) + (((__int128)1 << 32) - 1) };
+    *iv = (np_iv_t){ (ray_i128)mn * ((ray_i128)1 << 32),
+                     (ray_i128)mx * ((ray_i128)1 << 32) + (((ray_i128)1 << 32) - 1) };
     *sum = (int64_t)s;
 }
 
@@ -735,8 +736,8 @@ static void np_scan_fn(void* ctx, uint32_t wid, int64_t start, int64_t end) {
             uint64_t lo = (uint64_t)x->wide->bias_i64 * n;
             for (uint8_t t = 0; t < x->prog->n_terms; t++)
                 lo += (uint64_t)sums[t] * x->coeff[t];
-            __int128 lower = root.lo * n;
-            __int128 exact = lower + (uint64_t)(lo - (uint64_t)lower);
+            ray_i128 lower = root.lo * n;
+            ray_i128 exact = lower + (uint64_t)(lo - (uint64_t)lower);
             uint64_t old = atomic_fetch_add_explicit(&x->low, lo, memory_order_relaxed);
             atomic_fetch_add_explicit(&x->high, (uint64_t)(exact >> 64) + (old > UINT64_MAX - lo), memory_order_relaxed);
         }
@@ -863,10 +864,10 @@ static np_res_t np_prove(ray_graph_t* g, ray_t* tbl, ray_op_t* root, int64_t nro
      * slice they bound, so those take the exact scan from the start. */
     x.coarse = !x.capture;
     if (x.wide) {
-        __int128 w = 0;
+        ray_i128 w = 0;
         for (uint8_t t = 0; t < p->n_terms; t++)
-            w += x.coeff[t] < 0 ? -(__int128)x.coeff[t] : (__int128)x.coeff[t];
-        if (w * ((__int128)1 << 32) * NP_SLICE > (__int128)UINT64_MAX) x.coarse = false;
+            w += x.coeff[t] < 0 ? -(ray_i128)x.coeff[t] : (ray_i128)x.coeff[t];
+        if (w * ((ray_i128)1 << 32) * NP_SLICE > (ray_i128)UINT64_MAX) x.coarse = false;
     }
 #else
     /* The high-word bounds are arm64 only, as parity_sum_slice's bound
@@ -1047,7 +1048,7 @@ static bool parity_shape(ray_graph_t* g, ray_op_t* root, parity_sum_ctx_t* q) {
  * is v mod M: the least such v at or above b.lo is b.lo + (t - b.lo) mod M. */
 static bool parity_may_hit(np_iv_t b, uint64_t m, uint64_t t) {
     if (t > m) return false;
-    __int128 M = (__int128)m + 1, r = ((__int128)t - b.lo) % M;
+    ray_i128 M = (ray_i128)m + 1, r = ((ray_i128)t - b.lo) % M;
     if (r < 0) r += M;
     return b.lo + r <= b.hi;
 }
@@ -2376,7 +2377,7 @@ bool expr_compile(ray_graph_t* g, ray_t* tbl, ray_op_t* root, ray_expr_t* out, r
                             if (op == OP_ADD)      res = (np_iv_t){ a.lo + b.lo, a.hi + b.hi };
                             else if (op == OP_SUB) res = (np_iv_t){ a.lo - b.hi, a.hi - b.lo };
                             else {
-                                __int128 c1 = a.lo * b.lo, c2 = a.lo * b.hi, c3 = a.hi * b.lo, c4 = a.hi * b.hi;
+                                ray_i128 c1 = a.lo * b.lo, c2 = a.lo * b.hi, c3 = a.hi * b.lo, c4 = a.hi * b.hi;
                                 res.lo = c1 < c2 ? c1 : c2; if (c3 < res.lo) res.lo = c3; if (c4 < res.lo) res.lo = c4;
                                 res.hi = c1 > c2 ? c1 : c2; if (c3 > res.hi) res.hi = c3; if (c4 > res.hi) res.hi = c4;
                             }

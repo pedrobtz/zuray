@@ -21,6 +21,7 @@
  *   SOFTWARE.
  */
 
+#include "core/int128.h"
 #include <sched.h>        /* sched_yield: a settling lazy handle */
 #include "core/platform.h"   /* RAY_CPU_RELAX */
 #include "ops/colbind.h"
@@ -714,9 +715,9 @@ static ray_t* cmp_temporal_rewrite(ray_t* lit, int8_t ct, uint16_t* op) {
     int64_t lo = ct == RAY_TIMESTAMP ? INT64_MIN + 1 : (int64_t)INT32_MIN + 1;
     int64_t v = lt == RAY_TIMESTAMP ? lit->i64 : (int64_t)lit->i32;
     /* below 2^78 for any of the three types: exact in 128 bits */
-    __int128 ns = (__int128)v * cmp_temporal_unit(lt);
-    __int128 u = cmp_temporal_unit(ct);
-    __int128 q = ns / u, r = ns % u;
+    ray_i128 ns = (ray_i128)v * cmp_temporal_unit(lt);
+    ray_i128 u = cmp_temporal_unit(ct);
+    ray_i128 q = ns / u, r = ns % u;
     if (r != 0) {
         switch (opcode) {
         case OP_GT: case OP_LE: if (r < 0) q--; break;       /* floor */

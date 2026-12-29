@@ -2391,7 +2391,7 @@ ray_t* distinct_radix_first_ids(ray_t* input) {
  *                       fetch-add into `odata[gid]`.
  * ════════════════════════════════════════════════════════════════════ */
 
-#define CDPG_HASH(GID_P1, VAL) ({                                       \
+#define CDPG_HASH(GID_P1, VAL) __extension__ ({                         \
     uint64_t _h_ = (uint64_t)(VAL) * 0x9E3779B97F4A7C15ULL;             \
     _h_ ^= (uint64_t)(GID_P1) * 0xBF58476D1CE4E5B9ULL;                  \
     _h_ ^= _h_ >> 33;                                                    \
@@ -2405,7 +2405,7 @@ ray_t* distinct_radix_first_ids(ray_t* input) {
  * exactly one task.  Independent of CDPG_HASH (which keys on the
  * full (gid, val) pair so the per-partition open-addressing HT spreads
  * evenly across slots). */
-#define CDPG_PART_HASH(GID_P1) ({                                       \
+#define CDPG_PART_HASH(GID_P1) __extension__ ({                         \
     uint64_t _h_ = (uint64_t)(GID_P1) * 0xBF58476D1CE4E5B9ULL;          \
     _h_ ^= _h_ >> 33;                                                    \
     _h_ *= 0xC4CEB9FE1A85EC53ULL;                                        \

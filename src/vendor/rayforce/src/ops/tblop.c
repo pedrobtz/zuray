@@ -804,7 +804,7 @@ static ray_t* pivot_fn_impl(ray_t* tbl, ray_t* index_arg, ray_t* pivot_col_name,
     for (int64_t i = 0; i < n_idx; i++)
         if (icols[i]->type == RAY_LIST) fb_spans |= ray_key_spans(icols[i]);
     #define FB_CELL_HASH(c, rid)                                              \
-        ({                                                                    \
+        __extension__ ({                                                      \
             ray_t* _cc = (c);                                                 \
             int64_t _r = (rid);                                               \
             uint64_t _ch;                                                     \
@@ -822,7 +822,7 @@ static ray_t* pivot_fn_impl(ray_t* tbl, ray_t* index_arg, ray_t* pivot_col_name,
             _ch;                                                              \
         })
     #define FB_ROW_HASH(cols, ncols, pv, rid)                                \
-        ({                                                                    \
+        __extension__ ({                                                      \
             uint64_t _h = 0;                                                  \
             for (int64_t _k = 0; _k < (ncols); _k++) {                        \
                 uint64_t _kh = FB_CELL_HASH((cols)[_k], (rid));               \

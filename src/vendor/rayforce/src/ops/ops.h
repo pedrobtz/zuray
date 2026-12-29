@@ -24,6 +24,7 @@
 #ifndef RAY_OPS_H
 #define RAY_OPS_H
 
+#include "core/int128.h"
 #include <rayforce.h>
 #include "store/hnsw.h"  /* ray_hnsw_metric_t, ray_hnsw_t */
 
@@ -476,7 +477,7 @@ static inline int64_t ray_comom_pivot_iv(double k) {
 static inline double ray_comom_d_i(int64_t x, double kslot) {
     int64_t k = ray_comom_pivot_iv(kslot), d;
     if (__builtin_expect(!__builtin_sub_overflow(x, k, &d), 1)) return (double)d;
-    return (double)((__int128)x - (__int128)k);
+    return (double)((ray_i128)x - (ray_i128)k);
 }
 
 /* One pair's differences into the sums (sxx, syy NULL for cov). */

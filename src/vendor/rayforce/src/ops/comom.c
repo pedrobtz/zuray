@@ -47,6 +47,7 @@
  * bound of a sum of n such terms does not depend on the order of the
  * additions. */
 
+#include "core/int128.h"
 #include "ops/ops.h"
 
 #if defined(__FAST_MATH__) || \
@@ -86,10 +87,10 @@ static void comom_diff2(double b, double a, double* hi, double* lo) {
 }
 
 /* An int128 exactly as hi + lo doubles. */
-static void comom_i128_2(__int128 d, double* hi, double* lo) {
+static void comom_i128_2(ray_i128 d, double* hi, double* lo) {
     double h = (double)d;
     *hi = h;
-    *lo = (double)(d - (__int128)h);
+    *lo = (double)(d - (ray_i128)h);
 }
 
 /* One side's pivot slot moved by about m; its exact move as hi + lo.  An
@@ -107,14 +108,14 @@ static void comom_move_side(bool im, double* k, double m, double* hi, double* lo
             *hi = r;
             return;
         }
-        __int128 t = (__int128)kv + (__int128)r;
-        if (t > (__int128)INT64_MAX || t < (__int128)INT64_MIN) {
-            __int128 lim = t > (__int128)INT64_MAX ? (__int128)INT64_MAX : (__int128)INT64_MIN;
-            r = (double)(lim - (__int128)kv);
-            while ((__int128)kv + (__int128)r > (__int128)INT64_MAX ||
-                   (__int128)kv + (__int128)r < (__int128)INT64_MIN)
+        ray_i128 t = (ray_i128)kv + (ray_i128)r;
+        if (t > (ray_i128)INT64_MAX || t < (ray_i128)INT64_MIN) {
+            ray_i128 lim = t > (ray_i128)INT64_MAX ? (ray_i128)INT64_MAX : (ray_i128)INT64_MIN;
+            r = (double)(lim - (ray_i128)kv);
+            while ((ray_i128)kv + (ray_i128)r > (ray_i128)INT64_MAX ||
+                   (ray_i128)kv + (ray_i128)r < (ray_i128)INT64_MIN)
                 r = __builtin_nextafter(r, 0.0);
-            t = (__int128)kv + (__int128)r;
+            t = (ray_i128)kv + (ray_i128)r;
         }
         *k = ray_comom_pivot_i((int64_t)t);
         *hi = r;
@@ -149,7 +150,7 @@ static void comom_kdiff(bool im, double b, double a, double* hi, double* lo) {
             *hi = (double)d; *lo = 0.0;   /* exact in one double */
             return;
         }
-        comom_i128_2((__int128)ray_comom_pivot_iv(b) - (__int128)ray_comom_pivot_iv(a), hi, lo);
+        comom_i128_2((ray_i128)ray_comom_pivot_iv(b) - (ray_i128)ray_comom_pivot_iv(a), hi, lo);
     } else
         comom_diff2(b, a, hi, lo);
 }

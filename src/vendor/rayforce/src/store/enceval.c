@@ -21,6 +21,7 @@
  *   SOFTWARE.
  */
 
+#include "core/int128.h"
 #include "store/enceval.h"
 #include <math.h>
 #include <string.h>
@@ -94,8 +95,8 @@ static void eval_for(const ray_enc_vview_t* v, uint16_t op, int64_t c, uint8_t* 
      * whose ids (and so its base) are below 2^32, where logical(base) is
      * the base itself; a negative c then lands in t < 0, which is right
      * for EQ / NE, the only operators SYM reaches */
-    const __int128 t = (__int128)c - (__int128)ray_enc_logical(v->base, v->k);
-    if (t < 0 || t > (__int128)umax) {
+    const ray_i128 t = (ray_i128)c - (ray_i128)ray_enc_logical(v->base, v->k);
+    if (t < 0 || t > (ray_i128)umax) {
         memset(bits, cmp_one(t < 0 ? 1 : -1, op, 0), (size_t)v->n);   /* x > c, or x < c, for every row */
         return;
     }
@@ -382,17 +383,17 @@ bool ray_enc_vec_sum(const ray_enc_vview_t* v, int64_t* hi, uint64_t* lo, int64_
     case RAY_BOOL: case RAY_U8: if (v->n_nulls) return false; break;
     default: return false;
     }
-    __int128 s = 0;
+    ray_i128 s = 0;
     const int64_t n_nonnull = (int64_t)v->n - v->n_nulls;
     switch (v->enc) {
     case RAY_ENC_CONST:
-        if (n_nonnull) s = (__int128)n_nonnull * ray_enc_logical(v->cbits, v->k);
+        if (n_nonnull) s = (ray_i128)n_nonnull * ray_enc_logical(v->cbits, v->k);
         break;
     case RAY_ENC_FOR_BP: {
         _Alignas(64) ray_enc_lanes_t u;                      /* the residuals, on the stack */
         ray_enccol_unpack_resid(v, &u);
         const uint8_t* nm = v->n_nulls ? v->nullmap : NULL;
-        __int128 r = 0;
+        ray_i128 r = 0;
         if (v->k.T == 64) {
             if (nm) { for (int i = 0; i < v->n; i++) if (!((nm[i >> 3] >> (i & 7)) & 1)) r += u.q[i]; }
             else    { for (int i = 0; i < v->n; i++) r += u.q[i]; }
@@ -406,14 +407,14 @@ bool ray_enc_vec_sum(const ray_enc_vview_t* v, int64_t* hi, uint64_t* lo, int64_
             }
             r = r64;
         }
-        s = (__int128)n_nonnull * ray_enc_logical(v->base, v->k) + r;
+        s = (ray_i128)n_nonnull * ray_enc_logical(v->base, v->k) + r;
         break;
     }
     case RAY_ENC_RLE: {
         if (v->n_nulls) return false;                        /* nullable RLE decodes */
         uint32_t prev = 0;
         for (uint32_t r = 0; r < v->n_runs; r++) {
-            s += (__int128)ray_enc_logical(lane(&v->run_vals, v->k.T, r), v->k) * (int64_t)(v->run_ends.h[r] - prev);
+            s += (ray_i128)ray_enc_logical(lane(&v->run_vals, v->k.T, r), v->k) * (int64_t)(v->run_ends.h[r] - prev);
             prev = v->run_ends.h[r];
         }
         break;
@@ -436,8 +437,8 @@ bool ray_enc_vec_sum(const ray_enc_vview_t* v, int64_t* hi, uint64_t* lo, int64_
  * into a lane buffer and counting it). */
 static int64_t count_for(const ray_enc_vview_t* v, uint16_t op, int64_t c) {
     const uint64_t umax = v->width >= 64 ? ~0ull : ((1ull << v->width) - 1);
-    const __int128 t = (__int128)c - (__int128)ray_enc_logical(v->base, v->k);
-    if (t < 0 || t > (__int128)umax) return cmp_one(t < 0 ? 1 : -1, op, 0) ? v->n : 0;
+    const ray_i128 t = (ray_i128)c - (ray_i128)ray_enc_logical(v->base, v->k);
+    if (t < 0 || t > (ray_i128)umax) return cmp_one(t < 0 ? 1 : -1, op, 0) ? v->n : 0;
     return ray_enccol_count_resid(v, op, (uint64_t)t);
 }
 
