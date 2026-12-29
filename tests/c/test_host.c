@@ -587,6 +587,12 @@ static void cancel_asof(void)
     cancel_join("(asof-join [k s t] x p)", "(asof-join [k s t] x y)", 5);
     cancel_join("(asof-join [k s t] x by_k)", "(asof-join [k s t] x y)", 5);
     cancel_join("(asof-join [k s t] few p)", "(asof-join [k s t] few y)", 5);
+    /* symbols are looked for in each part in turn: 211 in 211 */
+    drop(ray_eval_str("(set a (table [k s t] (list (as 'SYM (% (* i 7) 211)) (at x 's) (at x 't))))"
+                      "(set b (table [k s t v] (list (as 'SYM (% (* i 5) 211)) (at y 's) (at y 't) i)))"
+                      "(set b_k (xasc b ['k 't]))"));
+    cancel_join("(asof-join [k t] a b_k)", "(asof-join [k t] a b)", 45);
+    cancel_join("(asof-join [k s t] a b_k)", "(asof-join [k s t] a b)", 45);
     ray_runtime_destroy(rt);
 }
 

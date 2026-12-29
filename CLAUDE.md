@@ -101,7 +101,7 @@ and run `kill` and `rm`. `tests/c/rfl-suite.sh` refuses outside CI.
 - `R/join.R`: `ray_join()`. `join_sides()` prepares two queries for any of the
   engine's joins: new ids for `y`, keys of one type, which `type_of` chooses.
 - `R/asof.R`: `ray_asof_join()`, and `time_keys()`, the keys of both joins by time.
-  `in_order()` sorts `y` first, for speed alone: the answer is the same without it.
+  `in_order()` sorts `y` by time first, for speed alone: the answer is the same without.
 - `R/window.R`: `ray_window_join()`. `window_ends()` makes the window's width digits,
   and `window_bounds()` each row's first and last time. `window_node()` takes the
   place of `aggregate_node()` where the engine is wrong in a window.

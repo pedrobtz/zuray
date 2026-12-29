@@ -59,8 +59,8 @@ a key, and no text that \code{\link[=ray_table]{ray_table()}} has stored with \c
 Where the times of \code{y} are in no order the join makes a sorted copy of it first. So
 there is no need to sort either table, but the engine takes memory for that copy.
 With ten million rows in each table, on one computer, a join took half a second for
-rows in the order of time and just over one second for rows in no order. Ctrl-C
-stops it at any point.
+rows in the order of time and two seconds for rows in no order. Ctrl-C stops it at
+any point.
 }
 
 \examples{

@@ -78,6 +78,10 @@ test_that("the order of the second table does not change an as-of join", {
     }
     expect_asof_like_dt(a[order(a$at), ], b[c("sym", "at", "row")], "sym", "at")
   }
+  # Nearly as many keys as rows, as text.
+  a$sym <- sprintf("K%d", sample.int(5e4, n, TRUE))
+  b$sym <- sprintf("K%d", sample.int(5e4, n, TRUE))
+  expect_asof_like_dt(a, b[c("sym", "at", "row")], "sym", "at")
 })
 
 test_that("a row gets the last one at or before its time", {

@@ -3643,6 +3643,13 @@ static int asof_index_group(ray_t* col, int64_t key, asof_idx_slice_t* out, ray_
     return -1;
 }
 
+/* How many keys asof_index_group() can read for one: it looks for a symbol in
+ * each part in turn, so for many symbols the search needs a look for a cancel. */
+static int64_t asof_index_steps(ray_t* col) {
+    return ray_index_kind(col) == RAY_IDX_PART && col->type == RAY_SYM
+        ? ray_index_payload(col->index)->u.part.n_parts : 1;
+}
+
 static bool asof_index_ordered_by(ray_t* col, int64_t sym) {
     if (!col || RAY_IS_ERR(col) || sym < 0 || !ray_index_has(col))
         return false;
@@ -3965,7 +3972,12 @@ static bool asof_hash_group_match(uint32_t n_eq,
             bool idx_ordered = asof_index_ordered_by(rt_eq[0], rt_time_sym);
             /* counts the route decision, not a served use (the variant may still bail) */
             if (idx_ordered) ray_idx_consults[IDX_SITE_ASOF_ORDERED]++;
+            int64_t unseen = 0, steps = asof_index_steps(rt_eq[0]);
             for (int32_t g = 0; g < n_groups && served; g++) {
+                if ((unseen += steps) >= RAY_CANCEL_ROWS) {
+                    unseen = 0;
+                    if (ray_row_poll_now(g, n_groups)) { ok = served = false; break; }
+                }
                 int hit = asof_index_group(rt_eq[0], gkeys[g], &gsl[g], &gsl_hold);
                 if (hit < 0) { served = false; break; }  /* ineligible */
                 verify_rows += gsl[g].n;
@@ -4084,7 +4096,12 @@ static bool asof_hash_group_match(uint32_t n_eq,
             bool idx_ordered = asof_index_ordered_by(rt_eq[0], rt_time_sym);
             /* counts the route decision, not a served use (the variant may still bail) */
             if (idx_ordered) ray_idx_consults[IDX_SITE_ASOF_ORDERED]++;
+            int64_t unseen = 0, probe = asof_index_steps(rt_eq[0]);
             for (int32_t f = 0; f < n_fk && served; f++) {
+                if ((unseen += probe) >= RAY_CANCEL_ROWS) {
+                    unseen = 0;
+                    if (ray_row_poll_now(f, n_fk)) { ok = served = false; break; }
+                }
                 int32_t rep = fk_head[f];
                 int hit = asof_index_group(rt_eq[0],
                                            gkeys[(int64_t)rep * n_eq],

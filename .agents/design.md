@@ -299,7 +299,8 @@ runs with 10 million rows in no order on an M-series Mac a Ctrl-C was heard afte
 19 s, and in the sort after up to 5 s. Patch 0010 looks once in 65,536 rows, as the
 engine's other serial loops do, and there also calls the progress callback, on the main
 thread alone. In the same runs it is now heard within 0.02 s. The cost is about 1% for
-the sort in an as-of join, and none that could be measured elsewhere. To the engine too
+the sort in an as-of join, and none that could be measured elsewhere. It looks too
+where the join searches an index of parts for each symbol (§5). To the engine too
 a cancelled join is now an error, which has freed what it held.
 
 An interrupt is not an error. R code gets a condition of the classes
@@ -433,13 +434,17 @@ Decided in Stage 6, for as-of and window joins (2026-12-29):
   `mult = "last"`. The time in the result is that of `x`.
 - **`NULL` in place of keys makes all rows candidates**, in `on` and `.on`. They have
   no default, so that nobody forgets them.
-- **`ray_asof_join()` sorts `y` by its keys and time first, unless its times are in
-  order** (2026-12-29, #30). Otherwise the engine sorts both tables, on one thread.
-  `xasc` keeps the order of equal rows, so the matches are the same. With 5 million
-  rows in each table, on an M-series Mac, a join in no order took 0.6 s instead of
-  8.9 s, and with nine more columns in `y` 1.0 s instead of 9.2 s. In order of time it
-  took 0.27 s both ways, and with the nine columns 0.36 s. Without the test for order
-  that last one would take up to twice as long. The sorted copy takes memory.
+- **`ray_asof_join()` sorts `y` by its time first, unless it is in order** (2026-12-29,
+  #30). Otherwise the engine sorts both tables, on one thread. `xasc` keeps the order
+  of equal rows, so the matches are the same. With 5 million rows in each table, on an
+  M-series Mac, a join in no order took 0.9 s instead of 8.9 s, and with eight more
+  columns in `y` 1.9 s instead of 9.2 s. In order of time it took 0.27 s both ways, and
+  with the eight columns 0.37 s instead of 0.36 s. The sorted copy takes memory.
+- **It does not sort by the keys as well** (2026-12-29, #30). For 1,000 keys that took
+  0.6 s. But `xasc` by several columns leaves an index of parts on the first, in which
+  the engine looks for a symbol from the first part on: with 100,000 symbols in a
+  million rows the join took 16 s, and 0.7 s without any sort. The engine's own text
+  can still meet this, and so could a table from a store.
 - **A time is a date-time, a date, a time of day, a duration, an integer or an
   `int64`.** The two times match in type as keys do. A double is refused, as a time and
   as a key, and so is text in `STR`: the engine takes neither.

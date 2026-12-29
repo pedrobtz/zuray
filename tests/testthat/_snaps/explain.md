@@ -150,7 +150,7 @@
                                                           c2: c2
                                                           c3: c3
                                                           c4: c4})
-                                         (if (>= (min (deltas (as 'I64 (at y 'k2)))) 0) y (xasc y ['c1 'k2]))))
+                                         (if (>= (min (deltas (as 'I64 (at y 'k2)))) 0) y (xasc y 'k2))))
                       (select {from: (xcol (select {from: (xcol t2 [c1 c2])
                                                     c1: c1
                                                     c3: (if true 1i 1i)}) [c1 c3])

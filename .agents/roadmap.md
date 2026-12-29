@@ -565,7 +565,10 @@ and missing times.
 **For Stage 7.** Neither join has been tried on a table from a store, mapped or
 partitioned. `ray_asof_join()` sorts a copy of `y` in memory unless its times are in
 order from the first row to the last. A store in order within each symbol or day alone
-is not, although the engine could join it as it is (`in_order()` in `R/asof.R`; #30). A window join reads `y` more than once, by the name `y` in its text. Two
+is not, although the engine could join it as it is (`in_order()` in `R/asof.R`; #30).
+But a table parted by symbol has the engine's index of parts, and an as-of join searches
+that from the start for each symbol: 16 s for 100,000 of them. Time it before joining
+such a table as it is. A window join reads `y` more than once, by the name `y` in its text. Two
 rules for new queries: `every_row()` in `R/window.R` keeps the type of a constant where
 there are no rows; and a column made from another new one in the same `select` loses its
 type there, so make it in a `select` around that one, as `with_later()` does.
