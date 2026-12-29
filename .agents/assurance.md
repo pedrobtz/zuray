@@ -41,7 +41,7 @@ not an oracle.
 <!-- markdownlint-disable MD013 -->
 | Boundary | Oracle | Carried by |
 | --- | --- | --- |
-| Rayfall source run by `ray_eval()` | base R's answer to the same arithmetic | gap #4 |
+| Rayfall source run by `ray_eval()` | base R's answer to the same arithmetic and grouped sums | `test-eval.R`, `test-runtime.R`; upstream's own `.rfl` files in upstream-suite.yaml |
 | Values copied between R and the engine | round trip, and the engine's printed form of known dates and times | gap #5 |
 | Splayed and partitioned store, written | unpatched upstream Rayforce reads it | gap #9 |
 | Splayed and partitioned store, opened | round trip through a new R process, and upstream's own files | gap #9 |
@@ -58,8 +58,8 @@ cannot apply.
 <!-- markdownlint-disable MD013 -->
 | Object | Sequences | Fork | Unwind | Owner |
 | --- | --- | --- | --- | --- |
-| Engine runtime | gap #4 | gap #4 | gap #4 | gap #4 |
-| Engine handle | gap #4 | gap #4 | gap #4 | gap #4 |
+| Engine runtime | `test-runtime.R`: threads set before the start, unload and start again; `test-handles.R`: entered during a query; `test-eval.R`: every call after a fatal error; `test-memory.R`: a start that fails, then succeeds | `test-fork.R`: every entry point in a child, with and without an engine in the parent | `test-eval.R`: printing jumps out; `test-interrupt.R`: the interrupt handler is R's again after a result, an error and an interrupt | one per process, in static memory; the process that loaded the package owns it (`test-fork.R`) |
+| Engine handle | `test-handles.R`: released twice, used after release, collected during a query, used after unload and with a second engine, read from a file | `test-fork.R`: used, released and collected in a child, then right in the parent | `test-eval.R`: a value is freed when printing jumps; `test-interrupt.R`: a discarded result is freed at once | R's external pointer; the count of the runtime it came from refuses it in a later one (`test-handles.R`) |
 | Engine table | gap #5 | gap #5 | gap #5 | gap #5 |
 | Lazy query | gap #6 | gap #6 | gap #6 | gap #6 |
 | Opened store | gap #9 | gap #9 | gap #9 | gap #9 |
@@ -67,5 +67,18 @@ cannot apply.
 
 ## Limits
 
-The package enforces no limit yet. A stage that adds one adds a table row
-with its unit and the test of `limit - 1`, `limit` and `limit + 1`.
+<!-- markdownlint-disable MD013 -->
+| Limit | Unit | Test |
+| --- | --- | --- |
+| `ray_set_threads(n)`, 1 to 256 | threads, the caller's included | `test-runtime.R`: 0, 1, 2, 255, 256 and 257 |
+<!-- markdownlint-enable MD013 -->
+
+The engine's own limits on how deep source may nest and how far a function
+may recurse end in a classed error (`test-eval.R`).
+
+## Interrupts
+
+`test-interrupt.R` sends a fresh R process a real Ctrl-C during a group-by, a
+sort and an as-of join, on Linux, macOS and Windows. Not tested: the stop
+button of a graphical console. It is heard where R hears a time limit, which
+is tested.

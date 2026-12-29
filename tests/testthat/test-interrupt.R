@@ -1,0 +1,117 @@
+test_that("Ctrl-C stops a group-by", {
+  skip_on_cran() # it needs a machine that is not busy
+  skip_if_not_installed("callr")
+  result <- interrupt_query(
+    "(set g (table [k v] (list (% zt_i 1000000) zt_i)))",
+    "(sum (at (select {s: (sum v) c: (count v) m: (max v) from: g by: k}) 's))"
+  )
+  expect_interrupted(result, function(n) sum(as.numeric(seq_len(n) - 1)))
+})
+
+test_that("Ctrl-C stops a sort", {
+  skip_on_cran() # it needs a machine that is not busy
+  skip_if_not_installed("callr")
+  result <- interrupt_query(
+    "(set p (table [v] (list zt_i)))",
+    "(sum (== (til n) (at (xasc p ['v]) 'v)))"
+  )
+  expect_interrupted(result, function(n) n)
+})
+
+test_that("Ctrl-C stops an as-of join", {
+  skip_on_cran() # it needs a machine that is not busy
+  skip_if_not_installed("callr")
+  # Quotes at even times and trades just after, so trade i takes quote i.
+  result <- interrupt_query(
+    "(set q (table [s ts b] (list (take 'a n) (* 2 (til n)) (til n))))
+     (set r (table [s ts] (list (take 'a n) (+ 1 (* 2 (til n))))))",
+    "(sum (at (asof-join [s ts] r q) 'b))"
+  )
+  expect_interrupted(result, function(n) sum(as.numeric(seq_len(n) - 1)))
+})
+
+test_that("a result the engine finished before the interrupt is discarded", {
+  gc()
+  before <- used_bytes()
+  value <- "none"
+  stop_now <- function() .Call(zuray_test_stop)
+  for (src in c("(til 1000000)", "(+ 1 2)", "zt_no_such_name")) {
+    kind <- raised(value <- eval_with(src, after = stop_now))
+    expect_identical(kind, "zuray_interrupt")
+  }
+  expect_identical(value, "none")
+  # It is freed at once, not when R collects.
+  expect_lt(used_bytes() - before, 1e6)
+  expect_identical(ray_eval("(+ 1 2)"), int64(3))
+})
+
+test_that("an interrupt is not an error, and carries the class", {
+  how <- tryCatch(
+    eval_with("1", after = function() .Call(zuray_test_stop)),
+    error = function(e) "error",
+    interrupt = class
+  )
+  expect_identical(how, c("zuray_interrupt", "interrupt", "condition"))
+})
+
+test_that("an interrupt between queries does not stop the next", {
+  .Call(zuray_test_stop)
+  expect_identical(ray_eval("(+ 1 2)"), int64(3))
+})
+
+test_that("SIGINT is the engine's during a query and R's again after it", {
+  skip_on_os("windows") # pskill() ends the process there
+  skip_if_not_installed("callr")
+  # In a new process: this one may ignore SIGINT, as a background job does.
+  seen <- in_process(function() {
+    signal <- function() {
+      tools::pskill(Sys.getpid(), tools::SIGINT)
+      Sys.sleep(0.1)
+    }
+    query <- function(text, after = NULL) {
+      zuray:::engine_value(zuray:::eval_text(text, after = after))
+    }
+    kind <- function(expr) {
+      tryCatch(
+        {
+          expr
+          "none"
+        },
+        condition = function(e) class(e)[1]
+      )
+    }
+    heard <- c(
+      during = kind(query("1", signal)),
+      then = kind(signal()),
+      failed = kind(query("zt_no_such_name")),
+      then = kind(signal())
+    )
+    .Call(zuray:::zuray_test_hear_ctrl_c, FALSE)
+    ignored <- c(during = kind(query("1", signal)), then = kind(signal()))
+    list(heard = heard, ignored = ignored)
+  })
+  expect_identical(
+    seen$heard,
+    c(
+      during = "zuray_interrupt",
+      then = "interrupt",
+      failed = "zuray_engine_error",
+      then = "interrupt"
+    )
+  )
+  # What R was told to ignore, a query ignores.
+  expect_identical(seen$ignored, c(during = "none", then = "none"))
+})
+
+test_that("what R itself would stop for stops the query too", {
+  # R looks at a time limit where it looks for the stop button of a graphical
+  # console, which sends no signal. The error is lost to the engine's frames.
+  limited <- function() {
+    setTimeLimit(elapsed = 0.2, transient = TRUE)
+    on.exit(setTimeLimit())
+    ray_eval(slow_query())
+  }
+  capture.output(kind <- raised(limited()), type = "message")
+  expect_identical(kind, "zuray_interrupt")
+  expect_identical(ray_eval(slow_query(1)), int64(slow_answer))
+})

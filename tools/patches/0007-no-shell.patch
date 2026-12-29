@@ -1,0 +1,75 @@
+Subject: Add RAY_NO_SHELL, which makes shell commands errors
+Files: src/lang/syscmd.c, src/ops/system.c
+
+A Rayfall expression must not be a second way to run shell commands from R
+(design D15). `.sys.exec` runs one, and `.sys.cmd` passes a name it does not
+know to the shell. Upstream already turns both into errors in its fuzzing
+build; this gives an embedding host the same switch without the rest of
+RAY_FUZZING.
+
+diff --git a/src/lang/syscmd.c b/src/lang/syscmd.c
+--- a/src/lang/syscmd.c
++++ b/src/lang/syscmd.c
+@@ -525,10 +525,10 @@ ray_t* ray_syscmd_dispatch(const char* str, size_t len,
+ 
+     const ray_syscmd_t* e = ray_syscmd_lookup(str + name_start, name_len);
+     if (!e) {
+-#ifdef RAY_FUZZING
+-        /* No shell escape under fuzzing. */
+-        return ray_error("restricted", "shell disabled under fuzzing");
+-#endif
++#if defined(RAY_FUZZING) || defined(RAY_NO_SHELL)
++        /* No shell escape under fuzzing, nor in a host that refuses it. */
++        return ray_error("restricted", "shell commands are disabled in this build");
++#else
+         if (!allow_shell)
+             return ray_error("domain", "unknown command");
+         /* Shell fallback — pass the entire original string verbatim
+@@ -555,6 +555,7 @@ ray_t* ray_syscmd_dispatch(const char* str, size_t len,
+         /* the shell's exit code, as .sys.exec gives it, not the wait
+          * status system() returns ("exit 3" was 768, #1740) */
+         return ray_i64(ray_shell_exit_code(rc));
++#endif
+     }
+ 
+     if (!e->fn) return ray_error("nyi", "command has no handler");
+diff --git a/src/ops/system.c b/src/ops/system.c
+--- a/src/ops/system.c
++++ b/src/ops/system.c
+@@ -1118,9 +1118,9 @@ ray_t* ray_gc_fn(ray_t** args, int64_t n) {
+ 
+ /* (system cmd) -- run shell command, return exit code */
+ /* Both helpers exist only for the live .sys.exec path, which RAY_FUZZING
+- * compiles out — guard them so the fuzz build does not trip
++ * and RAY_NO_SHELL compile out — guard them so those builds do not trip
+  * -Werror,-Wunused-function. */
+-#ifndef RAY_FUZZING
++#if !defined(RAY_FUZZING) && !defined(RAY_NO_SHELL)
+ /* Read everything the child writes to stdout.  Grows geometrically rather
+  * than sizing from any stat(), so output from a pipe — which has no size to
+  * ask for — comes back whole (cf. #572). */
+@@ -1165,7 +1165,7 @@ static ray_t* exec_capture(const char* cmd, int64_t* code_out) {
+     return out;
+ }
+ 
+-#endif /* !RAY_FUZZING */
++#endif /* !RAY_FUZZING && !RAY_NO_SHELL */
+ 
+ /* (.sys.exec cmd)      -> exit code
+  * (.sys.exec cmd 'out) -> {code: <exit code> out: <stdout>}
+@@ -1179,11 +1179,12 @@ static ray_t* exec_capture(const char* cmd, int64_t* code_out) {
+  * command's diagnostics belong in the log, and merging them into the
+  * captured value would corrupt anything parsing that value (#573). */
+ ray_t* ray_system_fn(ray_t** args, int64_t n) {
+-#ifdef RAY_FUZZING
++#if defined(RAY_FUZZING) || defined(RAY_NO_SHELL)
+     /* Shell escape — disabled under fuzzing so untrusted input can't run
+-     * arbitrary commands in the fuzzer process. */
++     * arbitrary commands in the fuzzer process, and in a host that has its
++     * own way to run a command (RAY_NO_SHELL). */
+     (void)args; (void)n;
+-    return ray_error("restricted", "shell disabled under fuzzing");
++    return ray_error("restricted", "shell commands are disabled in this build");
+ #else
+     if (n != 1 && n != 2) return ray_error("domain", ".sys.exec expects 1 or 2 arguments");
+     ray_t* x = args[0];

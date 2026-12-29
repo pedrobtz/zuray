@@ -97,6 +97,20 @@ jobs:
       skip: |
         src/vendor
 
+  # The suite under an R that ends when any thread but the main one calls its
+  # memory manager. The engine's own threads must never call R.
+  threadcheck:
+    if: >-
+      github.event_name != 'pull_request'
+      || contains(github.event.pull_request.labels.*.name, 'full-ci')
+      || !(contains(github.event.pull_request.labels.*.name, 'ci:docs')
+        || contains(github.event.pull_request.labels.*.name, 'ci:minimal')
+        || contains(github.event.pull_request.labels.*.name, 'skip-ci:threadcheck'))
+    uses: pedrobtz/r-actions/.github/workflows/threadcheck.yml@v1
+    with:
+      env: |
+        MAKEFLAGS=-j4
+
   # CRAN's rcnst, rlibro and vnu checks. Full profile only.
   cran-special:
     if: >-

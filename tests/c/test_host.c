@@ -256,10 +256,10 @@ static void fatal_hook(void)
  * engine comes back from the start, says so, and can still be stopped. */
 static void fatal_register(const char *call)
 {
-    static const int nth[] = {1, 2, 5};
+    static const int nth[] = {1, 2, 5, 13, 14}; /* the 13th is variadic, the 14th unary */
     for (int all = 0; all < 2; all++)
         for (size_t k = 0; k < sizeof nth / sizeof *nth; k++) {
-            if (strcmp(call, "binary") == 0 && nth[k] > 1) continue; /* called once */
+            if (strcmp(call, "ilike") == 0 && nth[k] > 1) continue; /* called once */
             size_t len;
             zt_fail_name = call;
             zt_fail_at = nth[k];
@@ -280,7 +280,25 @@ static void fatal_register_list(void) { fatal_register("list"); }
 static void fatal_register_dict(void) { fatal_register("dict"); }
 static void fatal_register_bind(void) { fatal_register("bind"); }
 static void fatal_register_bind_flat(void) { fatal_register("bind_flat"); }
-static void fatal_register_binary(void) { fatal_register("binary"); }
+static void fatal_register_ilike(void) { fatal_register("ilike"); }
+static void fatal_register_fn(void) { fatal_register("fn"); }
+
+/* No memory for anything: the heap may not map one pool. The start comes back
+ * and says so, and the engine can still be stopped. */
+static void fatal_start_no_memory(void)
+{
+    size_t len;
+    ray_heap_init();
+    ray_tl_heap->pool_count = RAY_MAX_POOLS;
+    ray_runtime_t *rt = ray_runtime_create(0, NULL);
+    CHECK(ray_alloc(64) == NULL);
+    CHECK(fatal_is("cannot register a builtin"));
+    char *text = taken(1, &len);
+    CHECK(strstr(text, "cannot register builtin +: out of memory") != NULL);
+    free(text);
+    ray_tl_heap->pool_count = 0;
+    if (rt) ray_runtime_destroy(rt);
+}
 
 /* A heap merged into one whose pool table is full. */
 static void fatal_heap_merge(void)
@@ -559,7 +577,8 @@ static const struct { const char *name; void (*run)(void); } cases[] = {
     CASE(text_order), CASE(text_lengths), CASE(text_real_file), CASE(text_worker),
     CASE(text_println), CASE(fatal_hook), CASE(fatal_register_sym_vec),
     CASE(fatal_register_list), CASE(fatal_register_dict), CASE(fatal_register_bind),
-    CASE(fatal_register_bind_flat), CASE(fatal_register_binary), CASE(fatal_heap_merge),
+    CASE(fatal_register_bind_flat), CASE(fatal_register_ilike), CASE(fatal_register_fn),
+    CASE(fatal_start_no_memory), CASE(fatal_heap_merge),
     CASE(fatal_sym_audit), CASE(retire_append), CASE(retire_batch), CASE(retire_extend),
     CASE(exit_refused), CASE(networking_refused), CASE(version)};
 

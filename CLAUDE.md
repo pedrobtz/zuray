@@ -32,10 +32,11 @@ is settled, as is D1 (build the package); the others are proposals.
 
 ## Current state
 
-Stages 0 and 1 of [.agents/roadmap.md](.agents/roadmap.md) are done: Rayforce
-is vendored and compiles on every platform. No R function is exported yet.
-`zuray_smoke`, an internal entry point, starts the engine, runs one text and
-stops it; Stage 2 replaces it.
+Stages 0 to 2 of [.agents/roadmap.md](.agents/roadmap.md) are done: Rayforce
+is vendored, and R starts it, runs Rayfall text in it and stops it with
+Ctrl-C. Exported: `ray_eval()`, `ray_runtime_info()`, `ray_set_threads()`.
+`ray_eval()` returns scalars, and an engine handle for anything else until
+Stage 3.
 
 ## Versions and dependents
 
@@ -73,9 +74,15 @@ and run `kill` and `rm`. `tests/c/rfl-suite.sh` refuses outside CI.
 - `src/zuray_net.c`: answers for the networking and REPL functions that are
   not vendored.
 - `src/zuray.c`: the only file that sees both R and the engine.
-
-After every call into the engine, print the queue and check the fatal flag, in
-that order, with no engine call left on the stack.
+  `call_engine()` is the one way in: it starts the engine, refuses a fork or
+  a call from within a query, listens for Ctrl-C, and puts the value in a
+  handle. After the engine has returned it prints the queue, then checks the
+  fatal flag, the interrupt and the engine's error, in that order. A new
+  entry point goes through it.
+- `R/conditions.R`: C returns a failure as a value, and `engine_value()`
+  raises it. The error classes are in `?zuray-conditions`.
+- `R/eval.R`, `R/runtime.R`, `R/checks.R`: the exported functions, the load
+  and unload hooks, and the argument checks.
 
 ## Invariants that are easy to break
 
@@ -90,7 +97,10 @@ Fixed by the design. Add others when a stage establishes them.
 - **An interrupted query never returns a value**, even when the engine hands
   back a table: a cancelled window join returned wrong rows (§4.5).
 - **The engine does not run in a forked child.** Its threads do not survive the
-  fork (§4.3).
+  fork. Only the process that loaded the package may use it (§4.3).
+- **R code can run in the middle of a query**, from the progress callback:
+  event handlers, and finalisers when R collects. So an entry point refuses
+  while `engine.busy`, and a handle dropped then is released after the query.
 - **One engine runtime per session**, created on first use and kept until
   `.onUnload()`. The symbol table, thread pool and heap are process-global,
   so there is no per-object engine state to reset (§4.3).
@@ -107,7 +117,11 @@ Fixed by the design. Add others when a stage establishes them.
 
 ## Testing
 
-- `tests/testthat/`: the engine through R. Seconds.
+- `tests/testthat/`: the engine through R. Seconds. `eval_with(text, during,
+  after)` calls R functions in the middle of a query, or before its result is
+  returned. `in_process()` runs a function in a fresh R process with this build
+  of the package, `interrupt_query()` sends one Ctrl-C, and
+  `with_little_memory()` limits the memory of one (Linux).
 - `tests/c/test_host.c`: the host side, and every place a patch changed. One
   process per case, because the fatal flag cannot be cleared. `domain_shim.c`
   and `eval_shim.c` include an engine file and make chosen calls in it fail.
@@ -125,8 +139,9 @@ Fixed by the design. Add others when a stage establishes them.
 - `coverage.yaml` calls the shared one, pinned to a commit, with `native: true`
   and `tools/ci-run-tests.R` as `native-run`.
 - `native-checks.yaml` calls the shared sanitizers, valgrind, lto, rchk,
-  analyzers and cran-special, and `gctorture.yaml` the shared gctorture (step
-  100 daily). The analyzers skip the engine, which they do not finish.
+  analyzers, threadcheck and cran-special, and `gctorture.yaml` the shared
+  gctorture (step 100 daily). The analyzers skip the engine, which they do not
+  finish.
 - `platforms.yaml` calls the shared one, which runs `tools/ci/platform.sh` on
   each system: the C tests and the symbol check, and under the full profile
   sanitizers, valgrind and, on macOS and Windows, upstream's tests.
@@ -154,6 +169,10 @@ with its reason at the top, are in `tools/patches/`:
 | 0004 | leak an array that cannot be retired, instead of aborting |
 | 0005 | `RAY_NO_EXIT`: `exit` and `quit` are errors |
 | 0006 | mark GNU extensions, which `-pedantic` warns about |
+| 0007 | `RAY_NO_SHELL`: `.sys.exec` and `.sys.cmd` run no shell command |
+| 0008 | a builtin that cannot be allocated is a fatal error, not a bad one |
+
+The C test build keeps the shell (`-DZURAY_SHELL`), which upstream's tests use.
 
 Never open an issue or pull request on Rayforce's repository without the
 maintainer's word.

@@ -8676,6 +8676,7 @@ static void reg_bind(const char* name, ray_t* obj) {
 
 static void register_binary(const char* name, uint32_t attrs, ray_binary_fn fn) {
     ray_t* obj = ray_fn_binary(name, (uint8_t)attrs, fn);   /* registered: reg_bind names it */
+    if (!reg_check(obj && !RAY_IS_ERR(obj), name, "out of memory")) return;
     reg_set_flags(name, obj, attrs);
     reg_bind(name, obj);
     ray_release(obj);
@@ -8684,6 +8685,7 @@ static void register_binary(const char* name, uint32_t attrs, ray_binary_fn fn) 
 /* Register binary with a DAG opcode for vectorized execution */
 static void register_binary_op(const char* name, uint32_t attrs, ray_binary_fn fn, uint16_t opcode) {
     ray_t* obj = ray_fn_binary(name, (uint8_t)attrs, fn);   /* registered: reg_bind names it */
+    if (!reg_check(obj && !RAY_IS_ERR(obj), name, "out of memory")) return;
     RAY_FN_SET_OPCODE(obj, opcode);
     reg_set_flags(name, obj, attrs);
     reg_bind(name, obj);
@@ -8692,6 +8694,7 @@ static void register_binary_op(const char* name, uint32_t attrs, ray_binary_fn f
 
 static void register_unary(const char* name, uint32_t attrs, ray_unary_fn fn) {
     ray_t* obj = ray_fn_unary(name, (uint8_t)attrs, fn);   /* registered: reg_bind names it */
+    if (!reg_check(obj && !RAY_IS_ERR(obj), name, "out of memory")) return;
     reg_set_flags(name, obj, attrs);
     reg_bind(name, obj);
     ray_release(obj);
@@ -8699,6 +8702,7 @@ static void register_unary(const char* name, uint32_t attrs, ray_unary_fn fn) {
 
 static void register_unary_op(const char* name, uint32_t attrs, ray_unary_fn fn, uint16_t opcode) {
     ray_t* obj = ray_fn_unary(name, (uint8_t)attrs, fn);   /* registered: reg_bind names it */
+    if (!reg_check(obj && !RAY_IS_ERR(obj), name, "out of memory")) return;
     RAY_FN_SET_OPCODE(obj, opcode);
     reg_set_flags(name, obj, attrs);
     reg_bind(name, obj);
@@ -8707,6 +8711,7 @@ static void register_unary_op(const char* name, uint32_t attrs, ray_unary_fn fn,
 
 static void register_vary(const char* name, uint32_t attrs, ray_vary_fn fn) {
     ray_t* obj = ray_fn_vary(name, (uint8_t)attrs, fn);   /* registered: reg_bind names it */
+    if (!reg_check(obj && !RAY_IS_ERR(obj), name, "out of memory")) return;
     reg_set_flags(name, obj, attrs);
     reg_bind(name, obj);
     ray_release(obj);

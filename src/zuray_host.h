@@ -40,6 +40,13 @@
 /* `exit` and `quit` are errors (tools/patches/0005-no-exit.patch). */
 #define RAY_NO_EXIT 1
 
+/* `.sys.exec` and `.sys.cmd` run no shell command
+ * (tools/patches/0007-no-shell.patch). tests/c/Makefile defines ZURAY_SHELL,
+ * because upstream's own tests need one. */
+#if !defined(ZURAY_SHELL)
+#define RAY_NO_SHELL 1
+#endif
+
 /* ---- fatal errors ------------------------------------------------------- */
 
 /* Replaces abort() (tools/patches/0003-fatal-hook.patch). Records `what`, a

@@ -13,7 +13,8 @@ struct ray_sym_domain_s;
 void zt_domain_inflight(struct ray_sym_domain_s *dom, int by);
 
 /* eval_shim.c. The call of this name fails from its `zt_fail_at`-th on, once
- * per runtime start: "sym_vec", "list", "dict", "bind", "bind_flat", "binary".
+ * per runtime start: "sym_vec", "list", "dict", "bind", "bind_flat", "ilike",
+ * and "fn" for any builtin's function object.
  * zt_fails counts the failures. */
 extern const char *zt_fail_name;
 extern int zt_fail_at, zt_fail_times, zt_fails;
