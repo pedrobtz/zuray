@@ -50,12 +50,12 @@
 </div>
 <div class="section level2">
 <h2 id="current-state">Current state<a class="anchor" aria-label="anchor" href="#current-state"></a></h2>
-<p>Stages 0 to 3 of <a href=".agents/roadmap.html">.agents/roadmap.md</a> are done: Rayforce is vendored, R runs Rayfall text in it, and data frames go in and come back. Exported: <code><a href="reference/ray_table.html">ray_table()</a></code> with <code><a href="https://rdrr.io/r/base/as.data.frame.html" class="external-link">as.data.frame()</a></code> and <code>as_tibble()</code> methods, <code><a href="reference/ray_eval.html">ray_eval()</a></code>, <code><a href="reference/ray_runtime_info.html">ray_runtime_info()</a></code>, <code><a href="reference/ray_runtime_info.html">ray_set_threads()</a></code>. There are no verbs yet.</p>
+<p>Stages 0 to 3b of <a href=".agents/roadmap.html">.agents/roadmap.md</a> are done: Rayforce is vendored, R runs Rayfall text in it, and data frames go in and come back, with zutempo’s times to the nanosecond. Exported: <code><a href="reference/ray_table.html">ray_table()</a></code> with <code><a href="https://rdrr.io/r/base/as.data.frame.html" class="external-link">as.data.frame()</a></code> and <code>as_tibble()</code> methods, <code><a href="reference/ray_eval.html">ray_eval()</a></code>, <code><a href="reference/ray_runtime_info.html">ray_runtime_info()</a></code>, <code><a href="reference/ray_runtime_info.html">ray_set_threads()</a></code>. There are no verbs yet.</p>
 </div>
 <div class="section level2">
 <h2 id="versions-and-dependents">Versions and dependents<a class="anchor" aria-label="anchor" href="#versions-and-dependents"></a></h2>
 <p>Open version issue: <a href="https://github.com/pedrobtz/zuray/issues/1" class="external-link">v0.1.0 (#1)</a>. Dependents: none.</p>
-<p><a href="https://github.com/pedrobtz/zuint" class="external-link">zuint</a>, a sibling, is in <code>Suggests</code> and <code>Remotes</code>: 64-bit results are its <code>int64</code> (D18). It is not on CRAN yet.</p>
+<p><a href="https://github.com/pedrobtz/zuint" class="external-link">zuint</a>, a sibling, is in <code>Suggests</code> and <code>Remotes</code>: 64-bit results are its <code>int64</code> (D18). So is <a href="https://github.com/pedrobtz/zutempo" class="external-link">zutempo</a>, 0.1.0 or later: its times pass exactly (D19). Neither is on CRAN yet.</p>
 </div>
 <div class="section level2">
 <h2 id="commands">Commands<a class="anchor" aria-label="anchor" href="#commands"></a></h2>
@@ -118,6 +118,10 @@
 <li>
 <strong>A 64-bit result has zuint’s class always</strong>, set in C. What is installed changes only whether there is a warning (D18).</li>
 <li>
+<strong>zutempo’s classes are read and made by their storage</strong> (its design §4.1), in C, so they need no zutempo. Check what is read; <code>test-zutempo.R</code> compares with what zutempo makes (§6.1).</li>
+<li>
+<strong><code>times = "zutempo"</code> is checked before the text runs</strong>, by <code>check_times()</code>. <code>is_exact()</code> alone decides which columns are zutempo’s (§6.1).</li>
+<li>
 <strong>A name in <code>ray_eval(src, ...)</code> is a parameter of the text</strong>, not a variable: the functions the text calls must not see it (§5).</li>
 <li>
 <strong>Verbs give R’s answers, not the engine’s</strong>, on <code>NA</code> and integer overflow. Dropping a null guard changes results silently (§5.2).</li>
@@ -129,7 +133,7 @@
 <ul><li>
 <code>tests/testthat/</code>: the engine through R. Seconds. <code>eval_with(text, during, after)</code> calls R functions in the middle of a query, or before its result is returned. <code>in_process()</code> runs a function in a fresh R process with this build of the package, <code>interrupt_query()</code> and <code>interrupt_copy()</code> send one Ctrl-C, and <code>with_little_memory()</code> limits the memory of one (Linux).</li>
 <li>
-<code>helper-table.R</code>: <code>column_types()</code> has a column of every type, for loops over them all; add a new type there. <code>engine_text()</code> is what the engine prints, the oracle against two opposite errors. <code>refused()</code> also checks that nothing stayed in the engine.</li>
+<code>helper-table.R</code>: <code>column_types()</code> has a column of every type, for loops over them all; add a new type there. A test that needs zutempo begins with <code>skip_without_zutempo()</code>. <code>engine_text()</code> is what the engine prints, the oracle against two opposite errors. <code>refused()</code> also checks that nothing stayed in the engine.</li>
 <li>
 <code>tests/c/test_convert.c</code>: the conversion loops, at the limits of each type.</li>
 <li>

@@ -15,11 +15,12 @@ as.data.frame(
   row.names = NULL,
   optional = FALSE,
   ...,
-  stringsAsFactors = FALSE
+  stringsAsFactors = FALSE,
+  times = NULL
 )
 
 # S3 method for class 'zuray_table'
-as_tibble(x, ...)
+as_tibble(x, ..., times = NULL)
 ```
 
 ## Arguments
@@ -58,6 +59,11 @@ as_tibble(x, ...)
   Whether text comes back as factors. One that was a factor gets its own
   levels.
 
+- times:
+
+  `NULL`, or `"zutempo"` to read all dates and times as zutempo's types,
+  which needs that package. By default they come back as they went in.
+
 ## Value
 
 `ray_table()` returns an engine handle. It keeps the table in the
@@ -84,6 +90,10 @@ the engine. These are the types:
 | [POSIXct](https://rdrr.io/r/base/DateTimeClasses.html) | `TIMESTAMP` | before 1707-09-22 or after 2292-04-10 |
 | [difftime](https://rdrr.io/r/base/difftime.html) | `TIMESPAN` | more than 292 years |
 | [`hms::hms`](https://hms.tidyverse.org/reference/hms.html) | `TIME` | a part of a millisecond, more than 24 days |
+| `instant` of zutempo | `TIMESTAMP` | as [POSIXct](https://rdrr.io/r/base/DateTimeClasses.html) |
+| `plain_date` of zutempo | `DATE` |  |
+| `plain_time` of zutempo | `TIME` | a part of a millisecond |
+| `duration` of zutempo | `TIMESPAN` | years, months, weeks; more than 292 years |
 
 Text that is not valid in its encoding is refused, and so are all other
 types, such as lists, complex numbers, matrices and classes not in the
@@ -97,9 +107,10 @@ The engine has one null for each type, and so:
   computes with it. `""` is refused because the engine cannot tell it
   from `NA`. With `lossy = "null"` both are stored as `NA`.
 
-Times are stored to the nearest nanosecond. That is finer than a
-`POSIXct` of today, which comes back equal. A `difftime` in another unit
-than seconds is converted to seconds, and its last digit can change.
+Times of base R are stored to the nearest nanosecond. That is finer than
+a `POSIXct` of today, which comes back equal. A `difftime` in another
+unit than seconds is converted to seconds, and its last digit can
+change.
 
 A 64-bit integer column comes back as zuint's `int64`, also one that
 went in as bit64's `integer64`: the values are the same, the class is
@@ -115,6 +126,30 @@ groups of a grouped tibble, are dropped.
 the session. The engine joins on symbols only. Name columns of free
 text, with few repeats, in `strings`: the engine frees that text with
 the table.
+
+## Exact times
+
+Base R's times are doubles, and a double cannot hold a nanosecond of
+today. Those of the [zutempo](https://pedrobtz.github.io/zutempo/)
+package are whole nanoseconds, as the engine's are, so they pass without
+rounding.
+
+- A column that went in as one of zutempo's types comes back as that
+  type. `times = "zutempo"` reads the others so too: a date as a
+  `plain_date`, a time of day as a `plain_time`, a `POSIXct` as an
+  `instant` and a `difftime` as a `duration`. An `instant` has no time
+  zone.
+
+- A `duration` keeps its length and not its fields. The engine stores
+  one number, so `PT90M` comes back as `PT1H30M`, and `P1D` as `PT24H`.
+
+- The engine has times of day before midnight and after 24 hours, and
+  dates outside the years -271,821 to 275,760. Read as zutempo's, they
+  are a `zuray_value_error`.
+
+- zutempo's `zoned_date_time` and `plain_date_time` are refused, because
+  the engine stores no time zone. Its `plain_year_month` and
+  `plain_month_day` have no engine type.
 
 ## See also
 
@@ -148,4 +183,15 @@ identical(as.data.frame(rt), trades)
 try(ray_table(data.frame(ok = c(TRUE, NA))))
 #> Error in ray_table(data.frame(ok = c(TRUE, NA))) : 
 #>   column `ok` is logical and has a missing value in row 2, and the engine's logical type has none; `as.integer()` keeps them
+
+# To the nanosecond
+exact <- data.frame(at = zutempo::instant("2024-02-29T09:30:00.123456789Z"))
+as.data.frame(ray_table(exact))
+#>                               at
+#> 1 2024-02-29T09:30:00.123456789Z
+as.data.frame(rt, times = "zutempo")
+#>    sym price                 time
+#> 1 AAPL 187.2 2024-02-29T09:30:00Z
+#> 2 MSFT 411.5 2024-02-29T09:30:01Z
+#> 3 <NA> 188.0 2024-02-29T09:30:02Z
 ```

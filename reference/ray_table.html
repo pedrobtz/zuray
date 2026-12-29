@@ -51,11 +51,12 @@ it back.</p>
 <span>  row.names <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  optional <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  <span class="va">...</span>,</span>
-<span>  stringsAsFactors <span class="op">=</span> <span class="cn">FALSE</span></span>
+<span>  stringsAsFactors <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>  times <span class="op">=</span> <span class="cn">NULL</span></span>
 <span><span class="op">)</span></span>
 <span></span>
 <span><span class="co"># S3 method for class 'zuray_table'</span></span>
-<span><span class="fu">as_tibble</span><span class="op">(</span><span class="va">x</span>, <span class="va">...</span><span class="op">)</span></span></code></pre></div>
+<span><span class="fu">as_tibble</span><span class="op">(</span><span class="va">x</span>, <span class="va">...</span>, times <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span></code></pre></div>
     </div>
 
     <div class="section level2">
@@ -96,6 +97,11 @@ tibble's method for data frames.</p></dd>
 <dd><p>Whether text comes back as factors. One that was a
 factor gets its own levels.</p></dd>
 
+
+<dt id="arg-times">times<a class="anchor" aria-label="anchor" href="#arg-times"></a></dt>
+<dd><p><code>NULL</code>, or <code>"zutempo"</code> to read all dates and times as zutempo's
+types, which needs that package. By default they come back as they went in.</p></dd>
+
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
@@ -107,15 +113,15 @@ engine's memory until R collects it, and cannot be saved to a file.
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
     <p>A copied table comes back as it went in, or <code>ray_table()</code> refuses it with a
 <code>zuray_value_error</code> that names the column, and leaves nothing in the engine.
-These are the types:</p><table class="table table"><tr><td>R</td><td>Engine</td><td>Refused</td></tr><tr><td>logical</td><td><code>B8</code></td><td><code>NA</code>; convert the column with <code><a href="https://rdrr.io/r/base/integer.html" class="external-link">as.integer()</a></code></td></tr><tr><td>integer</td><td><code>I32</code></td><td></td></tr><tr><td>double</td><td><code>F64</code></td><td><code>Inf</code>, <code>-Inf</code></td></tr><tr><td><code>int64</code> of zuint, <code>integer64</code> of bit64</td><td><code>I64</code></td><td></td></tr><tr><td>character</td><td><code>SYM</code>, or <code>STR</code> if named in <code>strings</code></td><td><code>""</code></td></tr><tr><td>factor</td><td>as character</td><td><code>""</code></td></tr><tr><td><a href="https://rdrr.io/r/base/Dates.html" class="external-link">Date</a></td><td><code>DATE</code></td><td>a part of a day</td></tr><tr><td><a href="https://rdrr.io/r/base/DateTimeClasses.html" class="external-link">POSIXct</a></td><td><code>TIMESTAMP</code></td><td>before 1707-09-22 or after 2292-04-10</td></tr><tr><td><a href="https://rdrr.io/r/base/difftime.html" class="external-link">difftime</a></td><td><code>TIMESPAN</code></td><td>more than 292 years</td></tr><tr><td><code><a href="https://hms.tidyverse.org/reference/hms.html" class="external-link">hms::hms</a></code></td><td><code>TIME</code></td><td>a part of a millisecond, more than 24 days</td></tr></table><p>Text that is not valid in its encoding is refused, and so are all other
+These are the types:</p><table class="table table"><tr><td>R</td><td>Engine</td><td>Refused</td></tr><tr><td>logical</td><td><code>B8</code></td><td><code>NA</code>; convert the column with <code><a href="https://rdrr.io/r/base/integer.html" class="external-link">as.integer()</a></code></td></tr><tr><td>integer</td><td><code>I32</code></td><td></td></tr><tr><td>double</td><td><code>F64</code></td><td><code>Inf</code>, <code>-Inf</code></td></tr><tr><td><code>int64</code> of zuint, <code>integer64</code> of bit64</td><td><code>I64</code></td><td></td></tr><tr><td>character</td><td><code>SYM</code>, or <code>STR</code> if named in <code>strings</code></td><td><code>""</code></td></tr><tr><td>factor</td><td>as character</td><td><code>""</code></td></tr><tr><td><a href="https://rdrr.io/r/base/Dates.html" class="external-link">Date</a></td><td><code>DATE</code></td><td>a part of a day</td></tr><tr><td><a href="https://rdrr.io/r/base/DateTimeClasses.html" class="external-link">POSIXct</a></td><td><code>TIMESTAMP</code></td><td>before 1707-09-22 or after 2292-04-10</td></tr><tr><td><a href="https://rdrr.io/r/base/difftime.html" class="external-link">difftime</a></td><td><code>TIMESPAN</code></td><td>more than 292 years</td></tr><tr><td><code><a href="https://hms.tidyverse.org/reference/hms.html" class="external-link">hms::hms</a></code></td><td><code>TIME</code></td><td>a part of a millisecond, more than 24 days</td></tr><tr><td><code>instant</code> of zutempo</td><td><code>TIMESTAMP</code></td><td>as <a href="https://rdrr.io/r/base/DateTimeClasses.html" class="external-link">POSIXct</a></td></tr><tr><td><code>plain_date</code> of zutempo</td><td><code>DATE</code></td><td></td></tr><tr><td><code>plain_time</code> of zutempo</td><td><code>TIME</code></td><td>a part of a millisecond</td></tr><tr><td><code>duration</code> of zutempo</td><td><code>TIMESPAN</code></td><td>years, months, weeks; more than 292 years</td></tr></table><p>Text that is not valid in its encoding is refused, and so are all other
 types, such as lists, complex numbers, matrices and classes not in the table.</p>
 <p>The engine has one null for each type, and so:</p><ul><li><p><code>NaN</code> comes back as <code>NA</code>.</p></li>
 <li><p><code>Inf</code> is refused, because the engine turns it into a null when it computes
 with it. <code>""</code> is refused because the engine cannot tell it from <code>NA</code>. With
 <code>lossy = "null"</code> both are stored as <code>NA</code>.</p></li>
-</ul><p>Times are stored to the nearest nanosecond. That is finer than a <code>POSIXct</code> of
-today, which comes back equal. A <code>difftime</code> in another unit than seconds is
-converted to seconds, and its last digit can change.</p>
+</ul><p>Times of base R are stored to the nearest nanosecond. That is finer than a
+<code>POSIXct</code> of today, which comes back equal. A <code>difftime</code> in another unit than
+seconds is converted to seconds, and its last digit can change.</p>
 <p>A 64-bit integer column comes back as zuint's <code>int64</code>, also one that went in
 as bit64's <code>integer64</code>: the values are the same, the class is not. zuint's
 unsigned, 128-bit and decimal types have no engine type and are refused.</p>
@@ -127,6 +133,25 @@ tibble, are dropped.</p>
 session. The engine joins on symbols only. Name columns of free text, with
 few repeats, in <code>strings</code>: the engine frees that text with the table.</p>
     </div>
+    <div class="section level2">
+    <h2 id="exact-times">Exact times<a class="anchor" aria-label="anchor" href="#exact-times"></a></h2>
+
+
+<p>Base R's times are doubles, and a double cannot hold a nanosecond of today.
+Those of the <a href="https://pedrobtz.github.io/zutempo/" class="external-link">zutempo</a> package are whole
+nanoseconds, as the engine's are, so they pass without rounding.</p><ul><li><p>A column that went in as one of zutempo's types comes back as that type.
+<code>times = "zutempo"</code> reads the others so too: a date as a <code>plain_date</code>, a
+time of day as a <code>plain_time</code>, a <code>POSIXct</code> as an <code>instant</code> and a <code>difftime</code>
+as a <code>duration</code>. An <code>instant</code> has no time zone.</p></li>
+<li><p>A <code>duration</code> keeps its length and not its fields. The engine stores one
+number, so <code>PT90M</code> comes back as <code>PT1H30M</code>, and <code>P1D</code> as <code>PT24H</code>.</p></li>
+<li><p>The engine has times of day before midnight and after 24 hours, and dates
+outside the years -271,821 to 275,760. Read as zutempo's, they are a
+<code>zuray_value_error</code>.</p></li>
+<li><p>zutempo's <code>zoned_date_time</code> and <code>plain_date_time</code> are refused, because the
+engine stores no time zone. Its <code>plain_year_month</code> and <code>plain_month_day</code> have
+no engine type.</p></li>
+</ul></div>
     <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>
     <div class="dont-index"><p><code><a href="ray_eval.html">ray_eval()</a></code> to query a table with Rayfall.</p></div>
@@ -158,6 +183,17 @@ few repeats, in <code>strings</code>: the engine frees that text with the table.
 <span class="r-in"><span><span class="kw"><a href="https://rdrr.io/r/base/try.html" class="external-link">try</a></span><span class="op">(</span><span class="fu">ray_table</span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>ok <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="cn">TRUE</span>, <span class="cn">NA</span><span class="op">)</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Error in ray_table(data.frame(ok = c(TRUE, NA))) : </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   column `ok` is logical and has a missing value in row 2, and the engine's logical type has none; `as.integer()` keeps them</span>
+<span class="r-in"><span></span></span>
+<span class="r-in"><span><span class="co"># To the nanosecond</span></span></span>
+<span class="r-in"><span><span class="va">exact</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>at <span class="op">=</span> <span class="fu">zutempo</span><span class="fu">::</span><span class="fu"><a href="https://pedrobtz.github.io/zutempo/reference/instant.html" class="external-link">instant</a></span><span class="op">(</span><span class="st">"2024-02-29T09:30:00.123456789Z"</span><span class="op">)</span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/as.data.frame.html" class="external-link">as.data.frame</a></span><span class="op">(</span><span class="fu">ray_table</span><span class="op">(</span><span class="va">exact</span><span class="op">)</span><span class="op">)</span></span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>                               at</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 1 2024-02-29T09:30:00.123456789Z</span>
+<span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/as.data.frame.html" class="external-link">as.data.frame</a></span><span class="op">(</span><span class="va">rt</span>, times <span class="op">=</span> <span class="st">"zutempo"</span><span class="op">)</span></span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>    sym price                 time</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 1 AAPL 187.2 2024-02-29T09:30:00Z</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 2 MSFT 411.5 2024-02-29T09:30:01Z</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 3 &lt;NA&gt; 188.0 2024-02-29T09:30:02Z</span>
 </code></pre></div>
     </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

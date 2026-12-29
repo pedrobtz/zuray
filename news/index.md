@@ -16,6 +16,12 @@
   `ray_eval("(sum x)", x = c(1.5, 2))`. Results come back as vectors and
   data frames, with 64-bit integers as zuint’s `int64`.
 
+- The dates and times of the zutempo package go in and come back to the
+  nanosecond. `times = "zutempo"` in
+  [`ray_eval()`](https://pedrobtz.github.io/zuray/reference/ray_eval.md),
+  [`as.data.frame()`](https://rdrr.io/r/base/as.data.frame.html) and
+  `as_tibble()` reads any result’s times as them.
+
 - [`ray_set_threads()`](https://pedrobtz.github.io/zuray/reference/ray_runtime_info.md)
   sets how many threads the engine uses, and
   [`ray_runtime_info()`](https://pedrobtz.github.io/zuray/reference/ray_runtime_info.md)

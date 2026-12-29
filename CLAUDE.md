@@ -34,10 +34,11 @@ the package); the others are proposals.
 
 ## Current state
 
-Stages 0 to 3 of
+Stages 0 to 3b of
 [.agents/roadmap.md](https://pedrobtz.github.io/zuray/.agents/roadmap.md)
 are done: Rayforce is vendored, R runs Rayfall text in it, and data
-frames go in and come back. Exported:
+frames go in and come back, with zutempo’s times to the nanosecond.
+Exported:
 [`ray_table()`](https://pedrobtz.github.io/zuray/reference/ray_table.md)
 with [`as.data.frame()`](https://rdrr.io/r/base/as.data.frame.html) and
 `as_tibble()` methods,
@@ -52,8 +53,9 @@ Open version issue: [v0.1.0
 (#1)](https://github.com/pedrobtz/zuray/issues/1). Dependents: none.
 
 [zuint](https://github.com/pedrobtz/zuint), a sibling, is in `Suggests`
-and `Remotes`: 64-bit results are its `int64` (D18). It is not on CRAN
-yet.
+and `Remotes`: 64-bit results are its `int64` (D18). So is
+[zutempo](https://github.com/pedrobtz/zutempo), 0.1.0 or later: its
+times pass exactly (D19). Neither is on CRAN yet.
 
 ## Commands
 
@@ -146,6 +148,12 @@ Fixed by the design. Add others when a stage establishes them.
   allocate and jump, so never inside `call_engine()`’s `fn` (§4.3).
 - **A 64-bit result has zuint’s class always**, set in C. What is
   installed changes only whether there is a warning (D18).
+- **zutempo’s classes are read and made by their storage** (its design
+  §4.1), in C, so they need no zutempo. Check what is read;
+  `test-zutempo.R` compares with what zutempo makes (§6.1).
+- **`times = "zutempo"` is checked before the text runs**, by
+  `check_times()`. `is_exact()` alone decides which columns are
+  zutempo’s (§6.1).
 - **A name in `ray_eval(src, ...)` is a parameter of the text**, not a
   variable: the functions the text calls must not see it (§5).
 - **Verbs give R’s answers, not the engine’s**, on `NA` and integer
@@ -162,7 +170,8 @@ Fixed by the design. Add others when a stage establishes them.
   `interrupt_query()` and `interrupt_copy()` send one Ctrl-C, and
   `with_little_memory()` limits the memory of one (Linux).
 - `helper-table.R`: `column_types()` has a column of every type, for
-  loops over them all; add a new type there. `engine_text()` is what the
+  loops over them all; add a new type there. A test that needs zutempo
+  begins with `skip_without_zutempo()`. `engine_text()` is what the
   engine prints, the oracle against two opposite errors. `refused()`
   also checks that nothing stayed in the engine.
 - `tests/c/test_convert.c`: the conversion loops, at the limits of each

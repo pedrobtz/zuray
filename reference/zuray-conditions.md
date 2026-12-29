@@ -32,9 +32,9 @@ not.
   takes.
 
 - `zuray_value_error`: a value that the engine cannot hold, on the way
-  in, or that R cannot hold, on the way out. The condition's `column`
-  names the column and its `row` the first row with such a value; `row`
-  is `NULL` when the whole column is refused.
+  in, or that R or zutempo's type cannot hold, on the way out. The
+  condition's `column` names the column and its `row` the first row with
+  such a value; `row` is `NULL` when the whole column is refused.
 
 A query stopped with Ctrl-C is not an error. It raises an R interrupt, a
 condition of the classes `zuray_interrupt` and `interrupt`, which goes
@@ -42,6 +42,8 @@ to the top level unless something catches it.
 
 `zuray_zuint_warning` says that a result holds 64-bit integers and the
 zuint package, which R needs to show them, is not installed.
+`zuray_zutempo_warning` says the same of zutempo's times and the zutempo
+package.
 
 ## Examples
 

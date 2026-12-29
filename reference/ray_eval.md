@@ -7,7 +7,7 @@ the package is unloaded, and so do the variables that Rayfall code sets.
 ## Usage
 
 ``` r
-ray_eval(src, ...)
+ray_eval(src, ..., times = NULL)
 ```
 
 ## Arguments
@@ -20,6 +20,13 @@ ray_eval(src, ...)
 
   Values for the text, each with a name.
 
+- times:
+
+  `NULL`, or `"zutempo"` to read all dates and times of the result as
+  the types of the zutempo package, to the nanosecond: see "Exact times"
+  in
+  [`ray_table()`](https://pedrobtz.github.io/zuray/reference/ray_table.md).
+
 ## Value
 
 The value of the last expression, as an R object:
@@ -27,7 +34,8 @@ The value of the last expression, as an R object:
 - A table is a data frame, and a vector or a single value a vector. The
   types are those of
   [`ray_table()`](https://pedrobtz.github.io/zuray/reference/ray_table.md),
-  in the other direction. A `TIMESTAMP` has the time zone UTC, and a
+  in the other direction. A date or time is base R's or an `hms`, unless
+  `times` says otherwise. A `TIMESTAMP` has the time zone UTC, and a
   `TIMESPAN` the unit seconds.
 
 - Types that only the engine makes: `U8` and `I16` are integers, `F32`
@@ -79,7 +87,9 @@ A name has its value in this text only. A variable that Rayfall code has
 set under the same name keeps its own, also in the functions the text
 calls. A name cannot be that of one of the engine's functions, nor that
 of a column of a table in `...`: it would hide the column. A variable
-set with `let` ends with the call too; `set` makes one that stays.
+set with `let` ends with the call too; `set` makes one that stays. `src`
+and `times` are arguments of `ray_eval()`, so a value needs another name
+than those.
 
 Text becomes a symbol. Where Rayfall wants a string, such as a pattern
 for `like`, convert it in the text: `(as 'STR x)`.
@@ -105,4 +115,8 @@ ray_eval("(select {high: (max price) from: t by: sym})", t = trades)
 #>   sym high
 #> 1   a    4
 #> 2   b    2
+
+ray_eval("2024.02.29D09:30:00.123456789", times = "zutempo")
+#> <zutempo_instant[1]>
+#> [1] 2024-02-29T09:30:00.123456789Z
 ```
