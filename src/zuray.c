@@ -1,5 +1,6 @@
 /* The only file that sees both R and the engine: the runtime, the calls into
- * it, and the handles R holds.
+ * it, the handles R holds, and the copies between R's vectors and the engine's.
+ * The conversion itself is in zuray_convert.c, without R.
  *
  * Every call into the engine goes through call_engine(), which refuses what
  * must not run, listens for Ctrl-C meanwhile, prints what the engine wrote
@@ -20,6 +21,7 @@
 #include <R.h>
 #include <Rinternals.h>
 #include <R_ext/Rdynload.h>
+#include <R_ext/Riconv.h>
 #include <R_ext/Visibility.h>
 
 #include <rayforce.h>
@@ -30,7 +32,14 @@
 #include <unistd.h>
 
 #include "core/pool.h"
+#include "lang/env.h"
+#include "lang/eval.h"
+#include "lang/format.h"
+#include "lang/parse.h"
 #include "mem/heap.h"
+#include "table/sym.h"
+#include "table/table.h"
+#include "zuray_convert.h"
 
 /* ---- state -------------------------------------------------------------- */
 
@@ -282,9 +291,10 @@ static SEXP handle_refusal(SEXP x)
 
 /* ---- calls into the engine ---------------------------------------------- */
 
-/* Run `fn(data)` with the engine and put its answer in the handle `x`. `fn`
- * calls no R function and returns an owned value, an owned error or NULL.
- * Returns NULL, or the failure, and then `x` holds nothing. */
+/* Run `fn(data)` with the engine and put its answer in the handle `x`, or
+ * expect none when `x` is NULL. `fn` calls no R function and returns an owned
+ * value, an owned error or NULL. Returns NULL, or the failure, and then `x`
+ * holds nothing, unless the engine was not called at all. */
 typedef ray_t *(*engine_fn)(void *data);
 static SEXP call_engine(engine_fn fn, void *data, SEXP x, SEXP during, SEXP after)
 {
@@ -299,6 +309,7 @@ static SEXP call_engine(engine_fn fn, void *data, SEXP x, SEXP during, SEXP afte
     take_ctrl_c();
 
     ray_t *res = fn(data);
+    ray_progress_end(); /* a copy's; ray_eval() has ended its own */
 
     if (after != R_NilValue) R_ToplevelExec(run_hook, after);
     return_ctrl_c();
@@ -317,9 +328,11 @@ static SEXP call_engine(engine_fn fn, void *data, SEXP x, SEXP during, SEXP afte
         ray_error_free(res);
         res = NULL;
     }
-    handle *h = R_ExternalPtrAddr(x);
-    h->obj = res;
-    h->life = engine.life;
+    if (x) {
+        handle *h = R_ExternalPtrAddr(x);
+        h->obj = res;
+        h->life = engine.life;
+    }
     while (engine.waiting) {
         handle *w = engine.waiting;
         engine.waiting = w->next;
@@ -329,7 +342,7 @@ static SEXP call_engine(engine_fn fn, void *data, SEXP x, SEXP during, SEXP afte
     /* R's functions from here on. */
     print_engine_text();
     int fatal = zuray_fatal_message() != NULL;
-    if (fatal || stopped || failed) drop_handle(x);
+    if (x && (fatal || stopped || failed)) drop_handle(x);
     if (fatal) return fatal_failure();
     /* Whatever came back: a cancelled query can return a wrong table. */
     if (stopped) return failure("interrupt", "", "the query was interrupted");
@@ -337,63 +350,555 @@ static SEXP call_engine(engine_fn fn, void *data, SEXP x, SEXP during, SEXP afte
     return NULL;
 }
 
-/* The R value of a scalar, or NULL when R has none for it. A 64-bit integer is
- * bit64's class: the same bits in a double. */
-static SEXP scalar(ray_t *v)
+/* call_engine() without the tests' hooks. */
+static SEXP run_engine(engine_fn fn, void *data, SEXP x)
 {
-    int na = RAY_ATOM_IS_NULL(v);
-    switch (v->type) {
-    case -RAY_BOOL: return Rf_ScalarLogical(na ? NA_LOGICAL : v->b8 != 0);
-    case -RAY_I32: return Rf_ScalarInteger(na ? NA_INTEGER : v->i32);
-    case -RAY_F64: return Rf_ScalarReal(na ? NA_REAL : v->f64);
-    case -RAY_I64: {
-        SEXP x = PROTECT(Rf_allocVector(REALSXP, 1));
-        memcpy(REAL(x), &v->i64, sizeof v->i64);
-        Rf_setAttrib(x, R_ClassSymbol, Rf_mkString("integer64"));
-        UNPROTECT(1);
-        return x;
-    }
-    case -RAY_SYM:
-    case -RAY_STR: {
-        if (na) return Rf_ScalarString(NA_STRING);
-        ray_t *s = v->type == -RAY_SYM ? ray_sym_str(v->i64) : v;
-        const char *p = s ? ray_str_ptr(s) : NULL;
-        size_t n = s ? ray_str_len(s) : 0;
-        if (!p || n > INT_MAX || memchr(p, 0, n)) return NULL; /* a NUL has no place in R */
-        return Rf_ScalarString(Rf_mkCharLenCE(p, (int)n, CE_UTF8));
-    }
-    default: return NULL;
-    }
+    return call_engine(fn, data, x, R_NilValue, R_NilValue);
 }
 
-static ray_t *eval_text(void *text) { return ray_eval_str(text); }
-
-/* `during` and `after` are NULL but in the tests: R functions called from
- * on_progress(), and when the query has ended but Ctrl-C is still ours. */
-static SEXP zuray_eval(SEXP src, SEXP during, SEXP after)
+/* Why `x` cannot be used in a call now, or NULL. */
+static SEXP use_refusal(SEXP x)
 {
-    const char *text = Rf_translateCharUTF8(STRING_ELT(src, 0));
-    SEXP x = PROTECT(new_handle());
-    SEXP out = call_engine(eval_text, (void *)text, x, during, after);
-    if (!out) {
-        ray_t *v = held(x);
-        out = !v || RAY_IS_NULL(v) ? R_NilValue : scalar(v);
-        if (!out) out = x;
-        else drop_handle(x);
+    SEXP no = refusal();
+    return no ? no : handle_refusal(x);
+}
+
+/* ---- columns, R to engine ----------------------------------------------- */
+
+/* list(reason, row) for a value the other side cannot hold: R/convert.R raises
+ * it with the column's name. `row` counts from 0. */
+static SEXP misfit(const char *reason, int64_t row)
+{
+    static const char *names[] = {"reason", "row", ""};
+    SEXP x = PROTECT(Rf_mkNamed(VECSXP, names));
+    SET_VECTOR_ELT(x, 0, Rf_mkString(reason));
+    SET_VECTOR_ELT(x, 1, Rf_ScalarReal((double)row + 1));
+    Rf_setAttrib(x, R_ClassSymbol, Rf_mkString("zuray_misfit"));
+    UNPROTECT(1);
+    return x;
+}
+
+static const char *const reasons[] = {
+    [ZURAY_NA] = "na", [ZURAY_INFINITE] = "infinite", [ZURAY_FRACTION] = "fraction",
+    [ZURAY_RANGE] = "range", [ZURAY_EMPTY] = "empty", [ZURAY_ENCODING] = "encoding"};
+
+/* The kinds as R/convert.R names them, in the order of zuray_kind. */
+static zuray_kind kind_of(SEXP kind)
+{
+    static const char *const names[] = {"logical", "integer", "double", "integer64", "date",
+        "datetime", "duration", "time", "symbol", "string"};
+    const char *s = CHAR(STRING_ELT(kind, 0));
+    for (int i = 0; i < (int)(sizeof names / sizeof *names); i++)
+        if (strcmp(s, names[i]) == 0) return (zuray_kind)i;
+    Rf_error("no kind '%s'", s); /* a mistake in this package */
+}
+
+/* The `_RO` pointers may allocate, for an ALTREP vector, and raise R errors. */
+static zuray_source source_of(SEXP x, zuray_kind kind, SEXP scale, SEXP lossy)
+{
+    zuray_source src = {.kind = kind, .is_int = TYPEOF(x) != REALSXP,
+                        .lossy = Rf_asLogical(lossy) == TRUE, .scale = Rf_asReal(scale)};
+    src.data = TYPEOF(x) == REALSXP ? (const void *)REAL_RO(x)
+               : TYPEOF(x) == LGLSXP ? (const void *)LOGICAL_RO(x) : (const void *)INTEGER_RO(x);
+    return src;
+}
+
+/* A string of the session's own encoding in UTF-8, or NULL. Not with
+ * Rf_translateCharUTF8(), which writes a byte that is no character as <e9>. */
+static const char *native_to_utf8(const char *s)
+{
+    size_t left = strlen(s), room = 4 * left;
+    char *out = R_alloc(room + 1, 1), *end = out;
+    void *cd = Riconv_open("UTF-8", "");
+    if (cd == (void *)-1) return NULL;
+    size_t failed = Riconv(cd, &s, &left, &end, &room);
+    Riconv_close(cd);
+    *end = '\0';
+    return failed == (size_t)-1 || left ? NULL : out;
+}
+
+/* One string as the engine takes it; 0 when it has no form in UTF-8. */
+static int text_in(SEXP s, zuray_text_in *out)
+{
+    memset(out, 0, sizeof *out);
+    if (s == NA_STRING) return 1;
+    out->s = CHAR(s);
+    out->lasting = 1;
+    cetype_t encoding = Rf_getCharCE(s);
+    if (encoding == CE_BYTES) return 0;
+    if (encoding != CE_UTF8) {
+        const char *utf8 = Rf_translateCharUTF8(s);
+        if (utf8 != out->s) {
+            out->lasting = 0; /* in memory that the next chunk uses again */
+            out->s = encoding == CE_NATIVE ? native_to_utf8(out->s) : utf8;
+            if (!out->s) return 0;
+        }
     }
+    out->len = out->lasting ? (uint32_t)LENGTH(s) : (uint32_t)strlen(out->s);
+    return 1;
+}
+
+/* Rows of text that go to the engine, or come from it, in one call. */
+#define TEXT_CHUNK 65536
+
+/* The first string the engine cannot hold, as a misfit, or NULL. */
+static SEXP check_text(SEXP x, int lossy)
+{
+    const SEXP *s = STRING_PTR_RO(x);
+    R_xlen_t n = XLENGTH(x);
+    /* Strings that passed, by address: most columns repeat them. */
+    const void **passed = (const void **)R_alloc(ZURAY_CACHE, sizeof *passed);
+    memset(passed, 0, ZURAY_CACHE * sizeof *passed);
+    for (R_xlen_t i = 0; i < n; i++) {
+        if (i % TEXT_CHUNK == 0) R_CheckUserInterrupt();
+        size_t at = zuray_cache_slot(s[i]);
+        if (s[i] == NA_STRING || passed[at] == s[i]) continue;
+        const void *vmax = vmaxget();
+        zuray_text_in text;
+        zuray_reason why = !text_in(s[i], &text) || !zuray_is_utf8(text.s, text.len) ? ZURAY_ENCODING
+                           : text.len == 0 && !lossy ? ZURAY_EMPTY : ZURAY_OK;
+        vmaxset(vmax);
+        if (why) return misfit(reasons[why], i);
+        passed[at] = s[i];
+    }
+    return NULL;
+}
+
+/* NULL, or the first value of the column that the engine cannot hold. Nothing
+ * reaches the engine: a refused table must leave nothing there, and a symbol
+ * stays for good. */
+static SEXP zuray_column_check(SEXP x, SEXP kind, SEXP scale, SEXP lossy)
+{
+    zuray_kind k = kind_of(kind);
+    if (TYPEOF(x) == STRSXP) {
+        SEXP bad = check_text(x, Rf_asLogical(lossy) == TRUE);
+        return bad ? bad : R_NilValue;
+    }
+    zuray_source src = source_of(x, k, scale, lossy);
+    R_xlen_t n = XLENGTH(x);
+    for (R_xlen_t done = 0; done < n;) {
+        R_xlen_t m = n - done < 1000000 ? n - done : 1000000;
+        zuray_reason why;
+        int64_t bad = zuray_check(&src, done, m, &why);
+        if (bad >= 0) return misfit(reasons[why], bad);
+        done += m;
+        R_CheckUserInterrupt();
+    }
+    return R_NilValue;
+}
+
+typedef struct {
+    ray_t *v;                  /* what the calls before this one made, or NULL */
+    zuray_kind kind;
+    int64_t total;             /* rows of the column */
+    int64_t n;                 /* rows of this call */
+    const zuray_source *src;   /* one of these two */
+    const zuray_text_in *text;
+    zuray_cache *cache;
+} copy_in;
+
+static ray_t *copy_rows_in(void *data)
+{
+    copy_in *job = data;
+    ray_t *v = job->v ? job->v : zuray_new_vector(job->kind, job->total);
+    if (RAY_IS_ERR(v)) return v;
+    ray_t *bad = job->src ? zuray_fill_vector(v, job->src, job->n)
+                          : zuray_fill_text(&v, job->text, job->n, job->cache);
+    if (!bad) return v;
+    ray_release(v);
+    return bad;
+}
+
+/* A handle to an engine vector with the values of a checked column. */
+static SEXP zuray_column_in(SEXP x, SEXP kind, SEXP scale, SEXP lossy)
+{
+    SEXP no = NULL, v = PROTECT(new_handle());
+    copy_in job = {.kind = kind_of(kind), .total = XLENGTH(x)};
+    if (TYPEOF(x) != STRSXP) {
+        zuray_source src = source_of(x, job.kind, scale, lossy);
+        job.src = &src;
+        job.n = job.total;
+        no = run_engine(copy_rows_in, &job, v);
+        UNPROTECT(1);
+        return no ? no : v;
+    }
+    /* Reading R's strings can allocate and jump, so it takes turns with the
+     * engine, and the handle owns the vector meanwhile. */
+    const SEXP *s = STRING_PTR_RO(x);
+    size_t room = (size_t)(job.total < TEXT_CHUNK ? job.total : TEXT_CHUNK);
+    zuray_text_in *text = (zuray_text_in *)R_alloc(room + 1, sizeof *text);
+    job.text = text;
+    job.cache = (zuray_cache *)R_alloc(1, sizeof *job.cache);
+    memset(job.cache, 0, sizeof *job.cache);
+    int64_t done = 0;
+    do {
+        const void *vmax = vmaxget();
+        job.n = job.total - done < TEXT_CHUNK ? job.total - done : TEXT_CHUNK;
+        for (int64_t i = 0; i < job.n; i++)
+            if (!text_in(s[done + i], text + i)) Rf_error("a string changed while it was copied");
+        no = run_engine(copy_rows_in, &job, v);
+        vmaxset(vmax);
+        if (no) break;
+        job.v = held(v);
+        done += job.n;
+        R_CheckUserInterrupt();
+    } while (done < job.total);
+    if (no) drop_handle(v); /* the rows copied before */
+    UNPROTECT(1);
+    return no ? no : v;
+}
+
+/* ---- tables ------------------------------------------------------------- */
+
+typedef struct { int n; const char **names; ray_t **cols; } table_in;
+
+static ray_t *make_table(void *data)
+{
+    table_in *in = data;
+    ray_t *t = ray_table_new(in->n);
+    for (int i = 0; t && !RAY_IS_ERR(t) && i < in->n; i++) {
+        int64_t id = ray_sym_intern(in->names[i], strlen(in->names[i]));
+        if (id < 0) {
+            ray_release(t);
+            t = NULL;
+        } else
+            t = ray_table_add_col(t, id, in->cols[i]); /* takes t, retains the column */
+    }
+    return t ? t : ray_error("oom", NULL);
+}
+
+/* A handle to a table of the columns whose handles are given. `template` is
+ * what as.data.frame() puts back that the engine does not hold. */
+static SEXP zuray_table_new(SEXP columns, SEXP names, SEXP template)
+{
+    SEXP no = refusal();
+    table_in in = {.n = LENGTH(columns)};
+    in.names = (const char **)R_alloc((size_t)in.n + 1, sizeof *in.names);
+    in.cols = (ray_t **)R_alloc((size_t)in.n + 1, sizeof *in.cols);
+    for (int i = 0; !no && i < in.n; i++) {
+        SEXP column = VECTOR_ELT(columns, i);
+        if ((no = handle_refusal(column))) break;
+        in.cols[i] = held(column);
+        in.names[i] = Rf_translateCharUTF8(STRING_ELT(names, i));
+    }
+    if (no) return no;
+    SEXP x = PROTECT(new_handle());
+    R_SetExternalPtrProtected(x, template);
+    SEXP class = PROTECT(Rf_allocVector(STRSXP, 2));
+    SET_STRING_ELT(class, 0, Rf_mkChar("zuray_table"));
+    SET_STRING_ELT(class, 1, Rf_mkChar("zuray_handle"));
+    Rf_setAttrib(x, R_ClassSymbol, class);
+    no = run_engine(make_table, &in, x);
+    UNPROTECT(2);
+    return no ? no : x;
+}
+
+/* The engine's name for what a handle holds: that of a vector's elements for a
+ * vector and for a single value. "NULL" for the null object. */
+static SEXP zuray_value_type(SEXP x)
+{
+    SEXP no = use_refusal(x);
+    if (no) return no;
+    ray_t *v = held(x);
+    if (!v || RAY_IS_NULL(v)) return Rf_mkString("NULL");
+    zuray_view w;
+    return Rf_mkString(ray_type_name(zuray_view_of(v, &w) ? w.type : v->type));
+}
+
+/* A string of the engine's in R, or NULL when R has none for it: a NUL byte
+ * has no place there. One that is not UTF-8 is marked as bytes. */
+static SEXP text_out(const zuray_text_out *t)
+{
+    if (!t->s) return NA_STRING;
+    if (t->len > INT_MAX || memchr(t->s, 0, t->len)) return NULL;
+    return Rf_mkCharLenCE(t->s, (int)t->len, zuray_is_utf8(t->s, t->len) ? CE_UTF8 : CE_BYTES);
+}
+
+typedef struct {
+    ray_t *table;
+    int64_t n;
+    int64_t rows;
+    zuray_text_out *names; /* NULL: count the columns only */
+    const char **types;
+} table_info;
+
+static ray_t *read_table_info(void *data)
+{
+    table_info *info = data;
+    if (info->table->type != RAY_TABLE)
+        return ray_error("type", "expected a table, got %s", ray_type_name(info->table->type));
+    info->n = ray_table_ncols(info->table);
+    info->rows = ray_table_nrows(info->table);
+    for (int64_t i = 0; info->names && i < info->n; i++) {
+        ray_t *s = ray_sym_str(ray_table_col_name(info->table, i));
+        ray_col_meta_t meta;
+        info->names[i].s = s ? ray_str_ptr(s) : "";
+        info->names[i].len = s ? ray_str_len(s) : 0;
+        /* A constant, except for a parted column's, which Stage 7 meets. */
+        info->types[i] = ray_table_col_meta_idx(info->table, i, &meta) ? ray_type_name(meta.type) : "?";
+    }
+    return NULL;
+}
+
+/* list(names, types, rows, template) of the table a handle holds. */
+static SEXP zuray_table_info(SEXP x)
+{
+    static const char *fields[] = {"names", "types", "rows", "template", ""};
+    SEXP no = use_refusal(x);
+    if (no) return no;
+    table_info info = {.table = held(x)};
+    if ((no = run_engine(read_table_info, &info, NULL))) return no;
+    info.names = (zuray_text_out *)R_alloc((size_t)info.n + 1, sizeof *info.names);
+    info.types = (const char **)R_alloc((size_t)info.n + 1, sizeof *info.types);
+    if ((no = run_engine(read_table_info, &info, NULL))) return no;
+
+    SEXP out = PROTECT(Rf_mkNamed(VECSXP, fields));
+    SEXP names = SET_VECTOR_ELT(out, 0, Rf_allocVector(STRSXP, info.n));
+    SEXP types = SET_VECTOR_ELT(out, 1, Rf_allocVector(STRSXP, info.n));
+    for (int64_t i = 0; i < info.n; i++) {
+        SEXP name = text_out(info.names + i);
+        if (!name) {
+            UNPROTECT(1);
+            return misfit("name", i);
+        }
+        SET_STRING_ELT(names, i, name);
+        SET_STRING_ELT(types, i, Rf_mkChar(info.types[i]));
+    }
+    SET_VECTOR_ELT(out, 2, Rf_ScalarReal((double)info.rows));
+    SET_VECTOR_ELT(out, 3, R_ExternalPtrProtected(x));
     UNPROTECT(1);
     return out;
+}
+
+/* ---- columns, engine to R ----------------------------------------------- */
+
+typedef struct { ray_t *v; int column; } pick;
+
+/* The value itself for column 0, else that column of a table. Encoded columns
+ * are decoded here. */
+static ray_t *pick_vector(void *data)
+{
+    pick *p = data;
+    ray_t *v = p->column ? ray_table_col_idx(p->v, p->column - 1) : p->v;
+    if (!v) return ray_error("range", "the table has no column %d", p->column);
+    if (!RAY_IS_ERR(v)) ray_retain(v);
+    return v;
+}
+
+typedef struct { const zuray_view *w; void *out; } copy_out;
+
+static ray_t *copy_rows_out(void *data)
+{
+    copy_out *job = data;
+    return zuray_read(job->w, job->out, NA_INTEGER, NA_REAL);
+}
+
+typedef struct {
+    const zuray_view *w;
+    int64_t from, n;
+    zuray_text_out *out;
+    char *guid;
+} text_rows;
+
+static ray_t *read_text_rows(void *data)
+{
+    text_rows *job = data;
+    zuray_read_text(job->w, job->from, job->n, job->out, job->guid);
+    return NULL;
+}
+
+/* The text of a view, into `out`. NULL, a failure or a misfit. */
+static SEXP read_text(const zuray_view *w, SEXP out)
+{
+    size_t room = (size_t)(w->n < TEXT_CHUNK ? w->n : TEXT_CHUNK) + 1;
+    text_rows job = {.w = w, .out = (zuray_text_out *)R_alloc(room, sizeof *job.out)};
+    if (w->type == RAY_GUID) job.guid = R_alloc(room, ZURAY_GUID_TEXT);
+    /* A symbol's text stays where it is, and `out` keeps the R string. */
+    struct { const char *s; SEXP r; } *met = (void *)R_alloc(ZURAY_CACHE, sizeof *met);
+    memset(met, 0, ZURAY_CACHE * sizeof *met);
+
+    for (int64_t done = 0; done < w->n; done += job.n) {
+        job.from = done;
+        job.n = w->n - done < TEXT_CHUNK ? w->n - done : TEXT_CHUNK;
+        SEXP no = run_engine(read_text_rows, &job, NULL);
+        if (no) return no;
+        for (int64_t i = 0; i < job.n; i++) {
+            const zuray_text_out *t = job.out + i;
+            size_t at = zuray_cache_slot(t->s);
+            int known = w->type == RAY_SYM && t->s && met[at].s == t->s;
+            SEXP s = known ? met[at].r : text_out(t);
+            if (!s) return misfit("nul", done + i);
+            SET_STRING_ELT(out, done + i, s);
+            if (w->type == RAY_SYM) { met[at].s = t->s; met[at].r = s; }
+        }
+        R_CheckUserInterrupt();
+    }
+    return NULL;
+}
+
+/* zuint's class for signed 64-bit integers, which are bit64's too: the same bits
+ * in a double. Set here and always: without a class R shows a wrong number, and
+ * the result must not depend on what is installed. */
+static void set_int64_class(SEXP x)
+{
+    SEXP class = PROTECT(Rf_allocVector(STRSXP, 2));
+    SET_STRING_ELT(class, 0, Rf_mkChar("zu_int64"));
+    SET_STRING_ELT(class, 1, Rf_mkChar("integer64"));
+    Rf_setAttrib(x, R_ClassSymbol, class);
+    UNPROTECT(1);
+}
+
+/* The R vector of a value, or of a column of a table. Dates and times have no
+ * class yet: that is for R/convert.R, which knows the type from
+ * zuray_value_type() or zuray_table_info(). */
+static SEXP zuray_vector_out(SEXP x, SEXP column)
+{
+    static const SEXPTYPE storage[] = {[ZURAY_AS_LOGICAL] = LGLSXP, [ZURAY_AS_INT] = INTSXP,
+        [ZURAY_AS_DOUBLE] = REALSXP, [ZURAY_AS_INT64] = REALSXP, [ZURAY_AS_TEXT] = STRSXP};
+    SEXP no = use_refusal(x);
+    if (no) return no;
+    /* The vector is ours while we read it: R code may run between the calls,
+     * and release or change what it came from. */
+    SEXP v = PROTECT(new_handle());
+    pick job = {held(x), INTEGER(column)[0]};
+    no = run_engine(pick_vector, &job, v);
+    zuray_view w;
+    if (!no && !zuray_view_of(held(v), &w)) no = misfit("type", 0);
+    if (no) {
+        UNPROTECT(1);
+        return no;
+    }
+    zuray_r_storage as = zuray_storage(w.type);
+    SEXP out = PROTECT(Rf_allocVector(storage[as], (R_xlen_t)w.n));
+    if (as == ZURAY_AS_TEXT)
+        no = read_text(&w, out);
+    else {
+        copy_out rows = {&w, as == ZURAY_AS_LOGICAL ? (void *)LOGICAL(out)
+                             : as == ZURAY_AS_INT ? (void *)INTEGER(out) : (void *)REAL(out)};
+        no = run_engine(copy_rows_out, &rows, NULL);
+        if (as == ZURAY_AS_INT64) set_int64_class(out);
+    }
+    PROTECT(no ? no : out);
+    drop_handle(v);
+    UNPROTECT(3);
+    return no ? no : out;
+}
+
+/* ---- evaluation --------------------------------------------------------- */
+
+typedef struct { const char *name; const char *problem; } name_check;
+
+/* Words that the compiler and the evaluator know without a variable. */
+static int is_word(const char *name)
+{
+    return strcmp(name, "null") == 0 || strcmp(name, "self") == 0;
+}
+
+static ray_t *check_name(void *data)
+{
+    name_check *job = data;
+    ray_t *p = ray_parse(job->name);
+    int64_t id = p && !RAY_IS_ERR(p) && p->type == -RAY_SYM && !(p->attrs & ATTR_QUOTED) ? p->i64 : -1;
+    ray_t *s = id > 0 ? ray_sym_str(id) : NULL;
+    int same = s && ray_str_len(s) == strlen(job->name) &&
+               memcmp(ray_str_ptr(s), job->name, ray_str_len(s)) == 0;
+    if (!same || ray_sym_is_dotted(id) || ray_sym_is_reserved(id)) job->problem = "syntax";
+    else if (is_word(job->name) || ray_env_global_builtin(id)) job->problem = "taken";
+    if (p && RAY_IS_ERR(p)) ray_error_free(p); else ray_release(p);
+    return NULL;
+}
+
+/* Why Rayfall text cannot refer to a value by this name, or NULL: "syntax" when
+ * it reads as something else, "taken" when it is a function or word of the
+ * engine's. */
+static SEXP zuray_name_problem(SEXP name)
+{
+    name_check job = {.name = Rf_translateCharUTF8(STRING_ELT(name, 0))};
+    SEXP no = run_engine(check_name, &job, NULL);
+    if (no) return no;
+    return job.problem ? Rf_mkString(job.problem) : R_NilValue;
+}
+
+typedef struct {
+    const char *text;
+    const char *call;    /* the text as the body of a function, called */
+    int n;               /* values the call names */
+    const char **names;
+    ray_t **values;      /* NULL for the null object */
+    const int *single;   /* a vector of one that stands for its element */
+} eval_in;
+
+static ray_t *bind_value(const eval_in *in, int i)
+{
+    int64_t id = ray_sym_intern(in->names[i], strlen(in->names[i]));
+    if (id < 0) return ray_error("oom", NULL);
+    ray_t *v = in->values[i] ? in->values[i] : RAY_NULL_OBJ;
+    int made = 0;
+    if (in->single[i]) v = zuray_first(v, &made);
+    if (RAY_IS_ERR(v)) return v;
+    ray_err_t err = ray_env_let_local_rows(id, v, 0); /* retains */
+    if (made) ray_release(v);
+    return err == RAY_OK ? NULL : ray_error(ray_err_code_str(err), NULL);
+}
+
+/* With values, `call` is ((fn [x y] text) zuray-1 zuray-2), and the values are
+ * bound to those last names in a scope that ends with this call. So the user's
+ * names mean the values in the text alone: they change no variable, and a
+ * function that the text calls still sees its own. */
+static ray_t *eval_text(void *data)
+{
+    const eval_in *in = data;
+    if (!in->n) return ray_eval_str(in->text);
+    /* By itself first: an unbalanced text must not close the function. */
+    ray_t *parsed = ray_parse(in->text);
+    if (!parsed || RAY_IS_ERR(parsed)) return parsed;
+    ray_release(parsed);
+
+    int32_t depth = ray_env_scope_depth();
+    ray_err_t err = ray_env_push_scope();
+    if (err != RAY_OK) return ray_error(ray_err_code_str(err), NULL);
+    ray_t *res = NULL;
+    for (int i = 0; !res && i < in->n; i++) res = bind_value(in, i);
+    if (!res) res = ray_eval_str(in->call);
+    while (ray_env_scope_depth() > depth) ray_env_pop_scope();
+    return res;
+}
+
+/* A handle to what the text gives. `call`, `names`, `values` (a list of handles
+ * and NULLs) and `single` are eval_in's. `during` and `after` are NULL but in
+ * the tests: R functions called from on_progress(), and when the query has ended
+ * but Ctrl-C is still ours. */
+static SEXP zuray_eval(SEXP text, SEXP call, SEXP names, SEXP values, SEXP single, SEXP during,
+                       SEXP after)
+{
+    SEXP no = refusal();
+    eval_in in = {.text = Rf_translateCharUTF8(STRING_ELT(text, 0)),
+                  .call = Rf_translateCharUTF8(STRING_ELT(call, 0)),
+                  .n = LENGTH(values), .single = LOGICAL_RO(single)};
+    in.names = (const char **)R_alloc((size_t)in.n + 1, sizeof *in.names);
+    in.values = (ray_t **)R_alloc((size_t)in.n + 1, sizeof *in.values);
+    for (int i = 0; !no && i < in.n; i++) {
+        SEXP value = VECTOR_ELT(values, i);
+        in.names[i] = Rf_translateCharUTF8(STRING_ELT(names, i));
+        in.values[i] = NULL;
+        if (value == R_NilValue) continue;
+        if (!(no = handle_refusal(value))) in.values[i] = held(value);
+    }
+    if (no) return no;
+    SEXP x = PROTECT(new_handle());
+    no = call_engine(eval_text, &in, x, during, after);
+    UNPROTECT(1);
+    return no ? no : x;
 }
 
 static ray_t *format_value(void *v) { return ray_fmt(v, 1); }
 
 static SEXP zuray_handle_format(SEXP x)
 {
-    SEXP no = refusal();
-    if (!no) no = handle_refusal(x);
+    SEXP no = use_refusal(x);
     if (no) return no;
     SEXP text = PROTECT(new_handle());
-    SEXP out = call_engine(format_value, held(x), text, R_NilValue, R_NilValue);
+    SEXP out = run_engine(format_value, held(x), text);
     if (!out) {
         const char *p = ray_str_ptr(held(text));
         size_t n = ray_str_len(held(text));
@@ -507,12 +1012,19 @@ static SEXP zuray_test_hear_ctrl_c(SEXP hear)
 
 /* Dynamic lookup is off, so R reaches an entry point only if it is here. */
 static const R_CallMethodDef call_methods[] = {
-    {"zuray_eval", (DL_FUNC)&zuray_eval, 3},
+    {"zuray_column_check", (DL_FUNC)&zuray_column_check, 4},
+    {"zuray_column_in", (DL_FUNC)&zuray_column_in, 4},
+    {"zuray_eval", (DL_FUNC)&zuray_eval, 7},
     {"zuray_handle_format", (DL_FUNC)&zuray_handle_format, 1},
     {"zuray_handle_release", (DL_FUNC)&zuray_handle_release, 1},
     {"zuray_info", (DL_FUNC)&zuray_info, 0},
+    {"zuray_name_problem", (DL_FUNC)&zuray_name_problem, 1},
     {"zuray_set_threads", (DL_FUNC)&zuray_set_threads, 1},
     {"zuray_stop", (DL_FUNC)&zuray_stop, 0},
+    {"zuray_table_info", (DL_FUNC)&zuray_table_info, 1},
+    {"zuray_table_new", (DL_FUNC)&zuray_table_new, 3},
+    {"zuray_value_type", (DL_FUNC)&zuray_value_type, 1},
+    {"zuray_vector_out", (DL_FUNC)&zuray_vector_out, 2},
     {"zuray_test_stop", (DL_FUNC)&zuray_test_stop, 0},
     {"zuray_test_fatal", (DL_FUNC)&zuray_test_fatal, 0},
     {"zuray_test_hear_ctrl_c", (DL_FUNC)&zuray_test_hear_ctrl_c, 1},

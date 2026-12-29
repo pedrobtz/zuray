@@ -86,7 +86,7 @@ test_that("the runtime reports its version and its memory", {
   # A 64-bit integer takes 8 bytes, until it is released. The engine maps a
   # value of 32 MB or more on its own, and counts it apart.
   for (n in c(1e6, 5e6)) {
-    h <- ray_eval(sprintf("(til %.0f)", n))
+    h <- eval_handle(sprintf("(til %.0f)", n))
     more <- ray_runtime_info()
     expect_gte(more$used_bytes - info$used_bytes, 8 * n)
     expect_gte(more$heap_bytes, more$used_bytes)

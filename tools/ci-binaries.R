@@ -1,7 +1,9 @@
 # Run by the R-CMD-check and native-checks workflows (`pre-install`) before
 # they install the dependencies. R-devel on Linux builds those from source,
 # and `sass`, which the vignette's rmarkdown needs, takes one to two minutes
-# alone. callr brings processx and ps, and bit64 brings bit, which are C too.
+# alone. callr brings processx and ps, bit64 brings bit, and tibble and hms
+# bring vctrs, which are C too. zuint is not on CRAN: it is built from source,
+# as `Remotes` in DESCRIPTION says, in a few seconds.
 # cran.r-universe.dev publishes binaries of CRAN's releases for R-devel;
 # install those first and the dependency step keeps them. Anywhere else this
 # does nothing.
@@ -24,7 +26,6 @@ repo <- sprintf(
   R.version$arch,
   rv
 )
-install.packages(
-  c("testthat", "knitr", "rmarkdown", "callr", "bit64", "withr"),
-  repos = repo
-)
+packages <- c("testthat", "knitr", "rmarkdown", "callr", "bit64", "withr")
+packages <- c(packages, "data.table", "hms", "tibble")
+install.packages(packages, repos = repo)

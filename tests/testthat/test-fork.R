@@ -1,8 +1,11 @@
 test_that("a forked child is refused, and the parent goes on", {
   skip_on_os("windows") # it has no fork()
-  h <- ray_eval("(til 5)")
+  h <- eval_handle("(til 5)")
+  rt <- ray_table(data.frame(x = c("a", "b")))
   entries <- list(
     eval = function() ray_eval("(+ 1 2)"),
+    table = function() ray_table(data.frame(x = 1)),
+    as.data.frame = function() as.data.frame(rt),
     info = function() ray_runtime_info(),
     threads = function() ray_set_threads(1),
     format = function() format(h),
@@ -18,7 +21,8 @@ test_that("a forked child is refused, and the parent goes on", {
         "",
         grep("^ray_", getNamespaceExports("zuray"), value = TRUE)
       ),
-      "format"
+      "format",
+      "as.data.frame"
     )
   )
   classes <- parallel::mclapply(
@@ -30,7 +34,7 @@ test_that("a forked child is refused, and the parent goes on", {
         ""
       )
       # Its finalisers and the unloading leave the parent's engine alone.
-      rm(h, entries, inherits = TRUE)
+      rm(h, rt, entries, inherits = TRUE)
       gc()
       unloadNamespace("zuray")
       out
@@ -42,6 +46,7 @@ test_that("a forked child is refused, and the parent goes on", {
 
   # The parent's engine, threads and values are as they were.
   expect_identical(format(h), "[0 1 2 3 4]")
+  expect_identical(as.data.frame(rt), data.frame(x = c("a", "b")))
   expect_identical(ray_eval(slow_query(1)), int64(slow_answer))
 })
 

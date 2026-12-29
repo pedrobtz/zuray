@@ -5,7 +5,8 @@ check_text <- function(x, arg, call) {
   if (!is.character(x) || length(x) != 1 || is.na(x)) {
     zuray_abort(sprintf("`%s` must be one string", arg), "argument", call)
   }
-  if (Encoding(x) == "bytes" || !validUTF8(enc2utf8(x))) {
+  x <- to_utf8(x)
+  if (is.na(x)) {
     zuray_abort(sprintf("`%s` is not valid text", arg), "argument", call)
   }
   x
@@ -18,4 +19,59 @@ check_count <- function(x, max, arg, call) {
     zuray_abort(message, "argument", call)
   }
   as.integer(x)
+}
+
+check_choice <- function(x, choices, arg, call) {
+  if (!is.character(x) || length(x) != 1 || !x %in% choices) {
+    options <- paste0("\"", choices, "\"", collapse = " or ")
+    zuray_abort(sprintf("`%s` must be %s", arg, options), "argument", call)
+  }
+  x
+}
+
+# Text in UTF-8, or NA. Not with enc2utf8() alone: in a session that has no
+# character for the byte ff, that gives the four characters "<ff>".
+to_utf8 <- function(x) {
+  native <- !is.na(x) & Encoding(x) == "unknown"
+  x[native] <- iconv(x[native], "", "UTF-8")
+  x[Encoding(x) == "bytes"] <- NA
+  x <- enc2utf8(x)
+  x[!validUTF8(x)] <- NA
+  x
+}
+
+# Column names, in UTF-8. `of` says of what, or is "".
+check_names <- function(names, of, call) {
+  given <- as.character(names)
+  unnamed <- which(is.na(given) | given == "")
+  names <- to_utf8(given)
+  invalid <- which(is.na(names))
+  repeated <- anyDuplicated(names)
+  message <- if (length(unnamed)) {
+    sprintf("column %d%s has no name", unnamed[1], of)
+  } else if (length(invalid)) {
+    sprintf("the name of column %d%s is not valid text", invalid[1], of)
+  } else if (repeated) {
+    sprintf("two columns%s are named `%s`", of, names[repeated])
+  }
+  if (!is.null(message)) {
+    zuray_abort(message, "argument", call)
+  }
+  names
+}
+
+check_strings <- function(strings, names, call) {
+  if (is.null(strings)) {
+    return(character())
+  }
+  if (!is.character(strings) || anyNA(strings)) {
+    zuray_abort("`strings` must be column names", "argument", call)
+  }
+  strings <- to_utf8(strings)
+  unknown <- setdiff(strings, names)
+  if (length(unknown)) {
+    message <- sprintf("`strings`: there is no column `%s`", unknown[1])
+    zuray_abort(message, "argument", call)
+  }
+  strings
 }

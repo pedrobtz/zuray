@@ -2,14 +2,14 @@
 # every 50 ms, so only for a query that takes longer) and when it has ended
 # but its result has not been returned (`after`).
 eval_with <- function(text, during = NULL, after = NULL) {
-  engine_value(eval_text(text, during, after))
+  value_out(eval_handle(text, during = during, after = after), NULL)
 }
 
 used_bytes <- function() ray_runtime_info()$used_bytes
 
 int64 <- function(x) {
-  skip_if_not_installed("bit64")
-  bit64::as.integer64(x)
+  skip_if_not_installed("zuint")
+  zuint::int64(x)
 }
 
 # A query over a million rows, repeated so that it takes a while. Its answer is

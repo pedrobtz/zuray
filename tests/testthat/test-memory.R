@@ -40,6 +40,51 @@ test_that("a query without memory is a classed error, and the next is right", {
   expect_identical(seen$r, 55L)
 })
 
+test_that("a copy without memory, on either side, is an error and no more", {
+  skip_unless_limits_work()
+  # Each big column takes 240 MB.
+  seen <- with_little_memory(
+    function() {
+      ray_set_threads(2)
+      df <<- data.frame(small = as.numeric(1:1e5), big = numeric(3e7))
+      df$big[3e7] <<- 1.5
+      rt <<- ray_table(df)
+      ray_eval("(sum (at d 'big))", d = rt)
+    },
+    function() {
+      gc()
+      before <- ray_runtime_info()$used_bytes
+      copied <- "none"
+      into <- tryCatch(copied <- ray_table(df), error = function(e) e)
+      gc()
+      after_in <- ray_runtime_info()$used_bytes - before
+      out <- tryCatch(copied <- as.data.frame(rt), error = function(e) e)
+      gc()
+      list(
+        into = into,
+        after_in = after_in,
+        out = out,
+        after_out = ray_runtime_info()$used_bytes - before,
+        copied = copied,
+        sum = ray_eval("(sum (at d 'big))", d = rt),
+        small = ray_eval("(at d 'small)", d = rt)
+      )
+    },
+    spare = 120 * 1024^2
+  )
+  expect_s3_class(seen$into, "zuray_engine_error")
+  expect_identical(seen$into$code, "oom")
+  expect_match(conditionMessage(seen$into), "column `big`", fixed = TRUE)
+  expect_lt(seen$after_in, 1e5)
+  # R has no class for its own.
+  expect_s3_class(seen$out, "error")
+  expect_false(inherits(seen$out, "zuray_error"))
+  expect_lt(seen$after_out, 1e5)
+  expect_identical(seen$copied, "none")
+  expect_identical(seen$sum, 1.5)
+  expect_identical(seen$small, as.numeric(1:1e5))
+})
+
 test_that("an engine that cannot start is a classed error, and starts later", {
   skip_unless_limits_work()
   # Room for the engine, but not for the stacks of 256 threads.
@@ -74,7 +119,7 @@ test_that("a start that runs out of memory part of the way ends well too", {
       function() {
         outcome <- function() {
           tryCatch(
-            format(ray_eval("(til 3)")),
+            format(zuray:::eval_handle("(til 3)")),
             zuray_engine_error = function(e) e$code,
             zuray_fatal_error = function(e) "fatal"
           )
