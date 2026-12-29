@@ -186,6 +186,22 @@ test_that("many distinct strings come back in place", {
   expect_identical(back, paste0(x, "\u00e9"))
 })
 
+test_that("a column of a whole number of steps comes back, and a row either side", {
+  # Rows are copied 65,536 at a time.
+  for (n in 65536 * c(1, 1, 1, 2) + c(-1, 0, 1, 0)) {
+    x <- seq_len(n)
+    df <- data.frame(
+      x = x + 0.5,
+      sym = sprintf("s%d", x %% 100L),
+      str = sprintf("longer than twelve %d", x)
+    )
+    expect_identical(round_trip(df, strings = "str"), df)
+    df$x[n] <- NA
+    df$sym[n] <- NA
+    expect_identical(round_trip(df, strings = "str"), df)
+  }
+})
+
 test_that("any column names pass", {
   names <- c(
     "Sepal.Length",
