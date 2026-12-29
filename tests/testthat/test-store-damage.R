@@ -2,50 +2,6 @@
 # error of its class, or a table that is whole. tests/c/fuzz_store.c does the same
 # with changes that nobody thought of.
 
-# A store of each kind, with a column of every kind of file: fixed width, symbols,
-# logicals, and text in and outside its 16 bytes. The path of a table's files too.
-damage_stores <- function(dir) {
-  splayed <- file.path(dir, "splayed")
-  parted <- file.path(dir, "parted")
-  write_trades(splayed)
-  write_trades(parted, partition_by = "date")
-  list(
-    splayed = list(dir = splayed, files = splayed, root = splayed),
-    parted = list(
-      dir = parted,
-      files = file.path(parted, "2024.01.02", "table"),
-      root = parted
-    )
-  )
-}
-
-# Where a field of a column file begins or ends: the header is mark, unused, mmod,
-# order, type, attributes, count of references, number of values.
-header_ends <- c(4, 16, 17, 18, 19, 20, 24, 32)
-
-# What the checks in src/zuray_store.c say. The engine refuses many of these files
-# too, but not all, and only after it has mapped them.
-our_words <- paste(
-  "is cut short|is empty|is missing|is not a file|is damaged",
-  "has a type that is not known|has -?[0-9]+ values for [0-9]+ rows",
-  "has (symbols|text|a logical value) (that|outside)",
-  "is not that of the other partitions|has the name of the partitions' key",
-  sep = "|"
-)
-
-expect_damaged <- function(store, ..., info = NULL, words = our_words) {
-  for (check in c(TRUE, FALSE)) {
-    e <- expect_error(
-      ray_open(store$dir, check = check),
-      class = "zuray_store_error",
-      info = paste(info, check)
-    )
-    expect_match(conditionMessage(e), words, info = paste(info, check))
-    # The message names the store, not a place in the engine.
-    expect_match(conditionMessage(e), basename(store$dir), fixed = TRUE)
-  }
-}
-
 test_that("a file that is cut anywhere is an error", {
   for (store in damage_stores(local_store())) {
     record <- list.files(store$root, "^[.]zuray", all.files = TRUE)
@@ -67,7 +23,7 @@ test_that("a file that is cut anywhere is an error", {
       }
       change_file(path, function(x) whole)
     }
-    expect_identical(read_store(store$dir), some_trades())
+    expect_identical(read_store(store$dir), stored_trades())
   }
 })
 
@@ -102,7 +58,7 @@ test_that("a file that is missing is an error", {
       unlink(path, recursive = TRUE)
       writeBin(whole, path)
     }
-    expect_identical(read_store(store$dir), some_trades())
+    expect_identical(read_store(store$dir), stored_trades())
   }
 })
 
@@ -113,14 +69,6 @@ test_that("a partition or table without its list of columns is an error", {
   unlink(file.path(stores$parted$files, ".d"))
   expect_damaged(stores$parted)
 })
-
-# Change the number of values in a column's header.
-set_length <- function(path, n) {
-  change_file(path, function(x) {
-    x[25:32] <- c(writeBin(as.integer(n), raw(), endian = "little"), raw(4))
-    x
-  })
-}
 
 test_that("columns of unequal length are an error", {
   for (store in damage_stores(local_store())) {
@@ -133,7 +81,7 @@ test_that("columns of unequal length are an error", {
       }
       set_length(path, n)
     }
-    expect_identical(read_store(store$dir), some_trades())
+    expect_identical(read_store(store$dir), stored_trades())
     # A length below zero, and one whose size in bytes is too large for 64 bits.
     for (bytes in list(
       rep(0xff, 8),
@@ -191,7 +139,7 @@ test_that("values that point outside are an error, when they are checked", {
       expect_checked(store, paste("logical", i))
       at("buy", i, 1, old)
     }
-    expect_identical(read_store(store$dir), some_trades())
+    expect_identical(read_store(store$dir), stored_trades())
   }
 })
 
@@ -303,7 +251,7 @@ test_that("a symbol file that claims more than it has is an error", {
     change_file(path, function(x) c(charToRaw("NONE"), whole[-(1:4)]))
     expect_damaged(store)
     change_file(path, function(x) whole)
-    expect_identical(read_store(store$dir), some_trades())
+    expect_identical(read_store(store$dir), stored_trades())
   }
 })
 
@@ -356,7 +304,7 @@ test_that("`.current` cannot name a directory elsewhere", {
     expect_s3_class(e, "zuray_store_error")
   }
   change_file(path, function(x) charToRaw(paste0(name, "\n")))
-  expect_identical(read_store(own), some_trades())
+  expect_identical(read_store(own), stored_trades())
 })
 
 test_that("partitions with other columns are an error", {
@@ -364,14 +312,14 @@ test_that("partitions with other columns are an error", {
   write_trades(dir, partition_by = "date")
   symbols <- file.path(dir, ".sym")
   day <- file.path(dir, "2024.01.02", "table")
-  rows <- some_trades()[11:20, c("sym", "price", "size", "buy", "note")]
+  rows <- stored_trades()[11:20, c("sym", "price", "size", "buy", "note")]
   row.names(rows) <- NULL
   replace <- function(df) {
     unlink(day, recursive = TRUE)
     rayforce_write(df, day, symbols, strings = intersect("note", names(df)))
   }
   replace(rows)
-  expect_identical(read_store(dir), some_trades())
+  expect_identical(read_store(dir), stored_trades())
   replace(rows[c(2, 1, 3:5)])
   expect_damaged(list(dir = dir))
   replace(transform(rows, price = 1L))
@@ -380,7 +328,7 @@ test_that("partitions with other columns are an error", {
   expect_damaged(list(dir = dir))
   # Rayforce leaves the last columns out of old partitions, and they are null there.
   replace(rows[1:3])
-  want <- some_trades()
+  want <- stored_trades()
   want$buy[11:20] <- FALSE
   want$note[11:20] <- NA
   expect_identical(read_store(dir), want)
@@ -412,12 +360,12 @@ test_that("this version of the record opens and the next is refused", {
     e <- expect_store_error(ray_open(store$dir), store$dir)
     expect_match(conditionMessage(e), "newer zuray", fixed = TRUE)
     # And nothing is added to it.
-    more <- transform(some_trades(3), date = date + 100)
+    more <- transform(stored_trades(3), date = date + 100)
     by <- if (basename(store$dir) == "parted") "date"
     write <- function() write_trades(store$dir, more, partition_by = by)
     expect_store_error(write(), store$dir)
     change_file(path, function(x) whole)
-    expect_identical(read_store(store$dir), some_trades())
+    expect_identical(read_store(store$dir), stored_trades())
   }
 })
 
@@ -444,13 +392,6 @@ test_that("a column file of a newer format is refused", {
 })
 
 # ---- the record --------------------------------------------------------------
-
-# A record with these lines, and the right checksum.
-record_with <- function(lines) {
-  body <- charToRaw(paste0(lines, "\n", collapse = ""))
-  first <- sprintf("zuray-store 1 %s\n", checksum(body))
-  c(charToRaw(first), body)
-}
 
 test_that("a record is what it was after writing and reading it", {
   ray_eval("1")
@@ -648,7 +589,7 @@ test_that("a store waits for a writer that lives, and not for one that is gone",
   }
   # One that ends well,
   process <- writer(whole, 1)
-  expect_identical(read_store(dir), some_trades())
+  expect_identical(read_store(dir), stored_trades())
   process$wait()
   # one that is stopped before,
   change_file(path, function(x) pending)
@@ -667,10 +608,10 @@ test_that("a store waits for a writer that lives, and not for one that is gone",
   process$wait()
 
   # Writing the date again mends it.
-  day <- some_trades()[11:20, ]
+  day <- stored_trades()[11:20, ]
   row.names(day) <- NULL
   write_trades(dir, day, partition_by = "date", overwrite = TRUE)
-  expect_identical(read_store(dir), some_trades())
+  expect_identical(read_store(dir), stored_trades())
 })
 
 # ---- indexes -----------------------------------------------------------------

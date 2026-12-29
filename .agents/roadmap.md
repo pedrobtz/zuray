@@ -626,6 +626,30 @@ and damaged files give an error, not a crash.
 
 **Design.** [§7](design.md#7-the-splayed-and-partitioned-store); D6.
 
+**The Windows trial** (2026-12-30). It works. The test build sends the commands of the
+suite to Rtools' `sh` (`tests/c/win_sh.c`), so 184 of the 272 files run that were skipped.
+The other 88 start upstream's own program, which does not compile on Windows. The files
+that stop, each with its reason, are in `tests/c/rfl-known.txt`. One of them showed a fault
+that gave wrong text without an error: a symbol file that had taken the place of another
+was not noticed on Windows. Patch 0014 mends it.
+
+**Deviations** (2026-12-30).
+
+- The engine does not use an index that is in a file (patch 0012), because it trusts what
+  is in one, and a damaged one leads outside the column. So a filter on a column other than
+  the date reads every partition, and 35 of upstream's files stop where they ask for an
+  index ([§7](design.md#7-the-splayed-and-partitioned-store)). This also settles the slow
+  search of [#31](https://github.com/pedrobtz/zuray/issues/31) for a table from a store. A
+  table that the text of `ray_eval()` parts in memory still has it.
+- `ray_asof_join()` still sorts a copy of a `y` whose rows are in order within each symbol
+  or day alone. The help says so.
+
+**For Stage 8.** `src/zuray_store.c` is new C with many checks, which mutation testing
+should read first: damaged files that one check lets through are often refused by the
+engine, so `test-store-damage.R` compares the words of the message. The functions that
+write (`publish()` and its undo) are the least covered: their failures need a full disk or
+a lack of permission.
+
 ## Stage 8 — Assurance
 
 **Issue.** [#10](https://github.com/pedrobtz/zuray/issues/10), sub-issue of

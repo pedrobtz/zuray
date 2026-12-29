@@ -32,15 +32,16 @@ is settled, as is D1 (build the package); the others are proposals.
 
 ## Current state
 
-Stages 0 to 6 of [.agents/roadmap.md](.agents/roadmap.md) are done: Rayforce
+Stages 0 to 7 of [.agents/roadmap.md](.agents/roadmap.md) are done: Rayforce
 is vendored, R runs Rayfall text in it, data frames go in and come back, with
-zutempo's times to the nanosecond, and the verbs build queries on rows, groups
-and two tables, by equal keys and by time.
+zutempo's times to the nanosecond, the verbs build queries on rows, groups
+and two tables, by equal keys and by time, and tables are written to disk and
+opened again.
 Exported: `ray_table()`, `ray_eval()`, `ray_filter()`, `ray_select()`,
 `ray_arrange()`, `ray_group()`, `ray_join()`, `ray_asof_join()`,
 `ray_window_join()`, `ray_pivot()`, `ray_collect()`, `ray_explain()`,
-`ray_runtime_info()`, `ray_set_threads()`. A table and a query have
-`as.data.frame()` and `as_tibble()` methods. There is no store on disk yet.
+`ray_write_splayed()`, `ray_open()`, `ray_runtime_info()`, `ray_set_threads()`.
+A table and a query have `as.data.frame()` and `as_tibble()` methods.
 
 ## Versions and dependents
 
@@ -64,6 +65,8 @@ tools/vendor.sh [version]       # rebuild src/vendor, after changing a patch too
 tools/verify-vendor [--canary]  # upstream plus exactly tools/patches/
 make -C src -f ../tests/c/Makefile check                   # C tests, no R
 make -C src -f ../tests/c/Makefile FLAVOUR=sanitize check  # ASan and UBSan
+make -C src -f ../tests/c/Makefile FLAVOUR=fuzz CC=<clang with libFuzzer> fuzz
+TMPDIR=<scratch> tests/c/build/fuzz/fuzz_store <corpus> tests/c/seeds
 tools/ci/platform.sh macos      # the C tests and the symbol check
 ```
 
@@ -91,6 +94,12 @@ and run `kill` and `rm`. `tests/c/rfl-suite.sh` refuses outside CI.
 - `src/zuray_convert.c`: the conversion loops, R's storage to the engine's and
   back. No R, so that `tests/c` can build it. It says which value does not fit
   and why; `R/convert.R` makes the error.
+- `src/zuray_store.c`: tables on disk. It checks every file before the engine maps it,
+  opens the partitions of a table as one, and writes partitions so that a reader sees
+  all or none. No R, so that `tests/c` can build it.
+- `R/store.R`: `ray_write_splayed()` and `ray_open()`: what is in a directory, names,
+  and what is refused before anything is written. `R/record.R` writes and reads the
+  record beside the columns, which has what R knows of them.
 - `R/convert.R`: what each R class is to the engine (`column_plan()`), the
   refusals, and the classes put back on (`copy_out()`). `R/table.R` does it for
   a data frame.
@@ -190,6 +199,17 @@ Fixed by the design. Add others when a stage establishes them.
 - **The engine sorts -0 before 0**, so a double is sorted as `x + 0.0`.
 - **An untranslatable function in a verb is an error that names it**, never a
   silent fallback to R (§5, D7).
+- **A file of a store is untrusted.** Check a length, a type and a place in
+  `src/zuray_store.c` before the engine sees the file. Do not rely on the engine's own
+  check: it may come after the mapping, or go in an update (§7).
+- **The record is data, not code**: no `unserialize()`, no `parse()`. A template from it
+  has to pass `is_template()`. A change to its form is a new `record_version` (D6).
+- **Files that are in place never change.** A new table has new files, for an open one
+  maps the old ones. The list of columns, `.d`, is written last (§7).
+- **A stored column of symbols has its own symbol table.** Its numbers are not those of
+  the session. Compare text, or have the engine translate (patch 0011).
+- **A column of a partitioned table is in parts** (`RAY_PARTED_BASE`, `RAY_MAPCOMMON`).
+  Read its type with `zuray_column_type()` and its values with `zuray_flat_column()`.
 
 ## Testing
 
@@ -214,6 +234,16 @@ Fixed by the design. Add others when a stage establishes them.
   which works only when called from outside a package's namespace (`by_groups()`).
   `expect_asof_like_dt()` and `expect_window_like_dt()` do so for the joins by time,
   and need bit64 too.
+- `helper-store.R`: `local_store()`, `stored_trades()` and `write_trades()`.
+  `read_store()` gives a table as it was written. `rayforce_write()` writes one without
+  a record, as Rayforce does. `change_file()` damages a file, as a new one.
+  `expect_store_error()` also checks that no file of the store has changed.
+- `test-store-damage.R`: `expect_damaged()` wants the words of our own check, because the
+  engine refuses many of these files too.
+- `tests/c/fuzz_store.c`: the fuzz harness for opening a store. Its oracle is at its top.
+  `make check` builds it as `replay_store` and goes through `tests/c/seeds/`.
+- `tests/c/exchange/`: stores that zuray and unpatched upstream write for each other, in
+  CI's upstream-suite job.
 - `tests/c/test_convert.c`: the conversion loops, at the limits of each type.
 - `tests/c/test_host.c`: the host side, and every place a patch changed. Both
   programs run one process per case (`cases.h`), because the fatal flag cannot
@@ -242,8 +272,12 @@ Fixed by the design. Add others when a stage establishes them.
   each system: the C tests and the symbol check, and under the full profile
   sanitizers, valgrind and, on macOS and Windows, upstream's tests.
 - `vendor.yaml` and `vendor-upstream.yaml` call the shared ones.
+- `fuzz.yaml` calls the shared one on `tests/c/fuzz_store.c`: half a minute on a pull
+  request, half an hour under the full profile. `reach-floor` counts
+  `src/zuray_store.c` alone.
 - `upstream-suite.yaml` is the package's own: upstream's tests on the patched
-  and the unpatched build, on Linux, under the full profile only.
+  and the unpatched build, on Linux, and the exchange of stores, under the full
+  profile only.
 - `assurance.yaml` calls the shared one with `ungated-jobs: fail`; it checks
   `.agents/assurance.md`.
 - `cran-release.yaml` calls the shared one when `CRAN-SUBMISSION` is pushed.
@@ -269,8 +303,13 @@ with its reason at the top, are in `tools/patches/`:
 | 0008 | a builtin that cannot be allocated is a fatal error, not a bad one |
 | 0009 | text from `min`, `max` and `mode` where groups are taken one by one (#27) |
 | 0010 | as-of and window joins look for a cancel, and free what they hold |
+| 0011 | a window join matches symbols of two symbol tables by their text |
+| 0012 | `RAY_NO_STORED_INDEX`: an index in or beside a file is not read |
+| 0013 | `mkdir` with parents works for an absolute path on another drive (Windows) |
+| 0014 | a symbol file that replaced another at its path is noticed (Windows) |
 
-The C test build keeps the shell (`-DZURAY_SHELL`), which upstream's tests use.
+The C test build keeps the shell (`-DZURAY_SHELL`), which upstream's tests use. On
+Windows `tests/c/win_sh.c` sends their commands to Rtools' `sh`.
 
 Never open an issue or pull request on Rayforce's repository without the
 maintainer's word.

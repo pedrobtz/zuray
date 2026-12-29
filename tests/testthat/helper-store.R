@@ -25,7 +25,7 @@ change_file <- function(path, change) {
 }
 
 # A table with a column of each kind of file, in three dates.
-some_trades <- function(n = 30) {
+stored_trades <- function(n = 30) {
   data.frame(
     sym = factor(rep_len(c("b", "a", NA), n), levels = c("b", "a", "unused")),
     date = as.Date("2024-01-01") + sort(rep_len(c(0, 1, 3), n)),
@@ -36,7 +36,7 @@ some_trades <- function(n = 30) {
   )
 }
 
-write_trades <- function(dir, df = some_trades(), ...) {
+write_trades <- function(dir, df = stored_trades(), ...) {
   ray_write_splayed(ray_table(df, strings = "note"), dir, ...)
 }
 
@@ -68,4 +68,107 @@ expect_store_error <- function(expr, dir = NULL) {
   ))
   expect_identical(after, before)
   invisible(e)
+}
+
+# A store of each kind, with a column of every kind of file: fixed width, symbols,
+# logicals, and text in and outside its 16 bytes. The path of a table's files too.
+damage_stores <- function(dir) {
+  splayed <- file.path(dir, "splayed")
+  parted <- file.path(dir, "parted")
+  write_trades(splayed)
+  write_trades(parted, partition_by = "date")
+  list(
+    splayed = list(dir = splayed, files = splayed, root = splayed),
+    parted = list(
+      dir = parted,
+      files = file.path(parted, "2024.01.02", "table"),
+      root = parted
+    )
+  )
+}
+
+# Where a field of a column file begins or ends: the header is mark, unused, mmod,
+# order, type, attributes, count of references, number of values.
+header_ends <- c(4, 16, 17, 18, 19, 20, 24, 32)
+
+# What the checks in src/zuray_store.c say. The engine refuses many of these files
+# too, but not all, and only after it has mapped them.
+our_words <- paste(
+  "is cut short|is empty|is missing|is not a file|is damaged",
+  "has a type that is not known|has -?[0-9]+ values for [0-9]+ rows",
+  "has (symbols|text|a logical value) (that|outside)",
+  "is not that of the other partitions|has the name of the partitions' key",
+  sep = "|"
+)
+
+expect_damaged <- function(store, ..., info = NULL, words = our_words) {
+  for (check in c(TRUE, FALSE)) {
+    e <- expect_error(
+      ray_open(store$dir, check = check),
+      class = "zuray_store_error",
+      info = paste(info, check)
+    )
+    expect_match(conditionMessage(e), words, info = paste(info, check))
+    # The message names the store, not a place in the engine.
+    expect_match(conditionMessage(e), basename(store$dir), fixed = TRUE)
+  }
+}
+
+# Change the number of values in a column's header.
+set_length <- function(path, n) {
+  change_file(path, function(x) {
+    x[25:32] <- c(writeBin(as.integer(n), raw(), endian = "little"), raw(4))
+    x
+  })
+}
+
+# A record with these lines, and the right checksum.
+record_with <- function(lines) {
+  body <- charToRaw(paste0(lines, "\n", collapse = ""))
+  first <- sprintf("zuray-store 1 %s\n", checksum(body))
+  c(charToRaw(first), body)
+}
+
+is_table <- function(dir) {
+  tryCatch(
+    inherits(ray_open(dir), "zuray_table"),
+    zuray_store_error = function(e) FALSE
+  )
+}
+
+# A table is written again and again in another process, which Ctrl-C or a kill then
+# stops. `dir` afterwards has one of the tables that it writes, or none.
+stop_writing <- function(dir, by, stop) {
+  process <- in_process(
+    function(dir, by) {
+      .Call(zuray:::zuray_test_hear_ctrl_c, TRUE)
+      n <- 3e5
+      df <- data.frame(
+        date = as.Date("2024-01-01") + rep(0:2, each = n / 3),
+        i = 0L,
+        k = rep_len(sprintf("s%d", 1:1000), n)
+      )
+      cat("ready\n")
+      flush(stdout())
+      how <- "returned"
+      tryCatch(
+        for (i in 1:10000) {
+          df$i <- i
+          ray_write_splayed(ray_table(df), dir, by, overwrite = TRUE)
+        },
+        interrupt = function(e) how <<- class(e)
+      )
+      list(how = how, stopped = as.numeric(Sys.time()))
+    },
+    list(dir, by),
+    start = callr::r_bg
+  )
+  stop(process)
+}
+
+expect_whole <- function(dir) {
+  df <- as.data.frame(ray_open(dir))
+  expect_identical(nrow(df), 300000L)
+  expect_length(unique(df$i), 1)
+  expect_identical(df$k, rep_len(sprintf("s%d", 1:1000), 3e5))
 }

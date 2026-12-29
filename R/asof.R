@@ -35,6 +35,11 @@
 #' rows in the order of time and two seconds for rows in no order. Ctrl-C stops it at
 #' any point.
 #'
+#' This holds for a `y` from [ray_open()] as well. A store with the rows of each date
+#' in order of symbol, and only then of time, is not in the order of time. So the
+#' join reads all columns of `y` into memory. [ray_select()] and [ray_filter()] before
+#' it leave only the columns and dates that are needed.
+#'
 #' @param x,y Tables from [ray_table()], or queries. They can be the same table.
 #' @param on The names of the columns to match exactly, as strings. `NULL` makes all
 #'   rows of `y` candidates.

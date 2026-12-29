@@ -12,14 +12,22 @@ date_dir <- "^[0-9]{4}[.][0-9]{2}[.][0-9]{2}$"
 
 # A path that stays the same after setwd().
 check_dir <- function(dir, call) {
-  dir <- path.expand(check_text(dir, "dir", call))
+  # R's own functions cut a longer path, which then is that of another directory.
+  check_length <- function(dir) {
+    if (nchar(dir, "bytes") > 1023) {
+      message <- "`dir` is longer than the 1023 bytes that a path can have"
+      zuray_abort(message, "argument", call)
+    }
+    dir
+  }
+  dir <- path.expand(check_length(check_text(dir, "dir", call)))
   if (dir == "") {
     zuray_abort("`dir` must be the path of a directory", "argument", call)
   }
   if (!grepl("^([A-Za-z]:|[/\\\\])", dir)) {
     dir <- file.path(getwd(), dir)
   }
-  normalizePath(dir, "/", mustWork = FALSE)
+  normalizePath(check_length(dir), "/", mustWork = FALSE)
 }
 
 store_abort <- function(dir, problem, call, ...) {

@@ -45,7 +45,7 @@ jobs:
       keep-going: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
       # The checks, and not the engine, which has code for much more than stores.
       reach-sources: src/zuray_store.c
-      reach-floor: 75
+      reach-floor: 80
 
   # One issue for each finding of a scheduled run, labelled fuzz.
   report:

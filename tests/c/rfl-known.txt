@@ -65,6 +65,54 @@ all test/rfl/system/syscmd_coverage.rfl:96 no networking: .sys.listen
 all test/rfl/system/syscmd_coverage_process.rfl:5 no networking: .sys.listen
 all test/rfl/system/time_sleep_server.rfl:28 no networking: .ipc.open
 all test/rfl/system/usage_coverage.rfl:5 no REPL: .repl.complete
-windows test/rfl/regress/issue_2549.rfl:31 the test needs a POSIX shell: ";" in .sys.exec, which cmd.exe runs
+
+# An index in or beside a file is not used (patch 0012, design §7): one in a damaged
+# file leads outside the column. The results are the same without it.
+all test/rfl/expr/narrow_bounded_defer.rfl:90 the test asks for the index in the file
+all test/rfl/fused/topk_zone_prune.rfl:19 the test asks for the index in the file
+all test/rfl/group/strlen_grow.rfl:347 the test wants the index file of the symbols, which is not written
+all test/rfl/join/index_probe.rfl:133 the test asks for the index in the file
+all test/rfl/null/sym_str_null_compare.rfl:202 the test asks for the index in the file
+all test/rfl/ops/idx_append.rfl:159 the test asks for the index in the file
+all test/rfl/ops/idx_delta.rfl:143 the test asks for the index in the file
+all test/rfl/ops/idx_find_in.rfl:58 the test asks for the index in the file
+all test/rfl/ops/idx_guid_route.rfl:106 the test asks for the index in the file
+all test/rfl/ops/idx_guid.rfl:115 the test asks for the index in the file
+all test/rfl/ops/idx_str_route.rfl:98 the test asks for the index in the file
+all test/rfl/query/parted_key_where_filter_first.rfl:53 more memory: no partition is left out by its smallest and largest key
+all test/rfl/regress/issue_1422.rfl:35 the test asks for the index in the file
+all test/rfl/storage/atomic_generations.rfl:45 the test asks for the index in the file
+all test/rfl/storage/compress_index.rfl:45 the test wants a column without an index, and one is made in memory
+all test/rfl/storage/compress_str_dict_size.rfl:30 the test asks for the index in the file
+all test/rfl/storage/compress_str.rfl:27 the same groups in another order
+all test/rfl/storage/index_option.rfl:16 the test asks for the index in the file
+all test/rfl/storage/index_policy.rfl:20 the test asks for the index in the file
+all test/rfl/storage/splay_append.rfl:84 the test asks for the index in the file
+all test/rfl/storage/str_unique_splay.rfl:7 the test asks for the index in the file
+all test/rfl/storage/sym_inplace.rfl:31 the test wants the index file of the symbols, which is not written
+all test/rfl/store/indexed_col_aux_refs.rfl:33 the test asks for the index in the file
+all test/rfl/store/splayed_str_pool_lifetime.rfl:100 the test asks for the index in the file
+all test/rfl/store/splayed_zone_aggs.rfl:15 the test asks for the index in the file
+all test/rfl/store/sym_index_persist.rfl:22 the test asks for the index in the file
+all test/rfl/store/sym_part_persist.rfl:24 the test asks for the index in the file
+all test/rfl/store/sym_unique_persist.rfl:23 the test asks for the index in the file
+all test/rfl/system/part_prune_by_if_key.rfl:32 the test puts other rows in a file than its index says; all rows of the file are read
+all test/rfl/system/part_prune_cast_bound.rfl:29 the test puts other rows in a file than its index says; all rows of the file are read
+all test/rfl/system/part_prune_grouped_ts.rfl:32 the test puts other rows in a file than its index says; all rows of the file are read
+all test/rfl/system/part_prune_if_named_column.rfl:15 the test puts other rows in a file than its index says; all rows of the file are read
+all test/rfl/system/part_prune_if_string.rfl:33 the test puts other rows in a file than its index says; all rows of the file are read
+all test/rfl/system/part_prune_impure_by_key.rfl:42 the test puts other rows in a file than its index says; all rows of the file are read
+all test/rfl/system/part_prune_rowlocal.rfl:32 the test puts other rows in a file than its index says; all rows of the file are read
+
+# On Windows the commands of the tests run in Rtools' sh (win_sh.c).
+windows test/rfl/io/csv_parallel_scan.rfl:34 this sh drops the carriage returns of a command, so the file has none
+windows test/rfl/io/csv_quoted_trailing_cr.rfl:10 this sh drops the carriage returns of a command, so the file has none
+windows test/rfl/io/read_until_eof.rfl:112 a pipe from this mkfifo is a file to other programs
+windows test/rfl/journal/ops_journal_purge.rfl:40 the lock file stays, because Windows cannot remove an open file
+windows test/rfl/storage/path_limit.rfl:52 Windows takes paths of 260 bytes at most
+windows test/rfl/storage/splay_coverage.rfl:107 Windows has no /proc, where nothing can be written
 windows test/rfl/store/parted_remount.rfl:49 Windows does not let a mapped file be overwritten
-windows test/rfl/system/splayed.rfl:49 the test needs a POSIX shell: "mkdir -p" in .sys.exec, which cmd.exe runs
+windows test/rfl/system/error_messages_named.rfl:24 every user can create /nonexistent here
+windows test/rfl/system/parse_read_messages.rfl:33 to open a directory is another error here
+windows test/rfl/system/part.rfl:578 a failed first write removes a file that was in the directory, which is told by its inode
+windows test/rfl/system/syscmd_exit_code.rfl:13 Windows has no signals

@@ -852,6 +852,9 @@ Symbols:
 - **A stored table has its own symbols**: a place in a column is one in its
   symbol file, not in the session's table. The engine's joins translate between
   the two, but a window join did not and gave wrong rows (patch 0011).
+- **An open table keeps its symbols when another store takes its place.** The engine
+  tells the two symbol files apart by the inode. On Windows it had none, and a file of
+  the same size gave the new table the old text, without an error (patch 0014).
 
 Set aside: the engine's own function for opening partitions, which wants the table
 in every one and the date first; checking by patches; `saveRDS()` for the record; and

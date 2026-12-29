@@ -8,7 +8,7 @@ test_that("every type is identical in another session", {
   strings <- c(types["character"], types["factor"])
   names(strings) <- paste0(names(strings), "_str")
   tables <- c(tables, lapply(strings, one_column))
-  tables$none <- some_trades(0)
+  tables$none <- stored_trades(0)
   tables$empty_type <- one_column(types$datetime[0])
   for (name in names(tables)) {
     as_text <- if (endsWith(name, "_str")) "x"
@@ -52,7 +52,8 @@ test_that("a partitioned table is identical in another session", {
   types <- column_types()
   names(types$named) <- NULL
   n <- 12
-  days <- .Date(c(-719162, 0, 19782, 2932896)) # the years 1 and 9999 too
+  # The first and the last date that a directory can have, too.
+  days <- .Date(c(-719528, 0, 19782, 2932896))
   rows <- lapply(types, function(x) {
     i <- rep_len(seq_len(count_values(x)), n)
     if (inherits(x, "zutempo_duration")) {
@@ -71,7 +72,7 @@ test_that("a partitioned table is identical in another session", {
   ray_write_splayed(ray_table(df), dir, partition_by = "on", table = "all")
   expect_setequal(
     list.files(dir),
-    c("0001.01.01", "1970.01.01", "2024.02.29", "9999.12.31")
+    c("0000.01.01", "1970.01.01", "2024.02.29", "9999.12.31")
   )
   back <- in_process(
     function(dir) {
@@ -97,7 +98,7 @@ test_that("the partitions can be zutempo's dates", {
 
 test_that("the result of a query is written with what R knows of it", {
   dir <- local_store()
-  df <- some_trades()
+  df <- stored_trades()
   rt <- ray_table(df, strings = "note")
   q <- ray_select(ray_filter(rt, size > 3), sym, date, twice = size * 2L)
   want <- as.data.frame(q, stringsAsFactors = TRUE)
@@ -114,7 +115,7 @@ test_that("the result of a query is written with what R knows of it", {
 
 test_that("a table that Rayforce wrote has the types of base R", {
   dir <- local_store()
-  df <- some_trades()
+  df <- stored_trades()
   df$at <- .POSIXct(1.7e9 + df$size, "Europe/Lisbon")
   rayforce_write(df, file.path(dir, "splayed"), strings = "note")
   want <- df
@@ -142,7 +143,7 @@ test_that("a table that Rayforce wrote has the types of base R", {
 
 test_that("Rayforce reads what was written", {
   dir <- local_store()
-  df <- some_trades()
+  df <- stored_trades()
   want <- as.data.frame(ray_table(df, strings = "note"))
   write_trades(file.path(dir, "splayed"), df)
   text <- sprintf('(.db.splayed.get "%s/splayed/")', dir)
@@ -418,7 +419,7 @@ test_that("a store does not grow by opening it, nor does the engine", {
 
 test_that("a table is replaced only when that is asked for", {
   dir <- local_store()
-  df <- some_trades()
+  df <- stored_trades()
   write_trades(dir, df)
   e <- expect_store_error(write_trades(dir, df[1:3, ]), dir)
   expect_match(conditionMessage(e), "overwrite = TRUE", fixed = TRUE)
@@ -437,7 +438,7 @@ test_that("a table is replaced only when that is asked for", {
 
 test_that("an open table keeps its rows when it is replaced", {
   dir <- local_store()
-  df <- some_trades()
+  df <- stored_trades()
   for (by in list(NULL, "date")) {
     path <- file.path(dir, if (is.null(by)) "splayed" else "parted")
     write_trades(path, df, partition_by = by)
@@ -466,7 +467,7 @@ test_that("an open table keeps its rows when it is replaced", {
 
 test_that("an open table outlives its files, except on Windows", {
   dir <- local_store()
-  df <- some_trades()
+  df <- stored_trades()
   for (by in list(NULL, "date")) {
     path <- file.path(dir, if (is.null(by)) "splayed" else "parted")
     write_trades(path, df, partition_by = by)
@@ -488,9 +489,78 @@ test_that("an open table outlives its files, except on Windows", {
   }
 })
 
+test_that("a path that is too long is an error, and leaves no table", {
+  skip_on_os("windows") # its own limit is 260
+  root <- normalizePath(withr::local_tempdir())
+  # An absolute path of `n` bytes, which are too many for one name.
+  deep <- function(n) {
+    left <- n - nchar(root, "bytes")
+    whole <- left %/% 200 - 1
+    parts <- c(rep(strrep("d", 199), whole), strrep("d", 99))
+    rest <- left - whole * 200 - 100 - 1
+    paste(c(root, parts, strrep("e", rest)), collapse = "/")
+  }
+  df <- data.frame(date = as.Date("2024-01-02") + 0:1, k = c("a", "b"))
+  rt <- ray_table(df)
+  # The engine takes 1023 bytes, with the longest name that a write needs.
+  for (by in list(NULL, "date")) {
+    fits <- if (is.null(by)) 1011 else 989
+    dir <- deep(fits)
+    expect_identical(nchar(dir, "bytes"), as.integer(fits))
+    ray_write_splayed(rt, dir, partition_by = by)
+    expect_identical(as.data.frame(ray_open(dir)), df)
+    # The files of a new table have longer names than those of the first.
+    again <- function() {
+      ray_write_splayed(rt, dir, partition_by = by, overwrite = TRUE)
+    }
+    expect_store_error(again(), dir)
+    expect_identical(as.data.frame(ray_open(dir)), df)
+    for (n in c(fits + 1, 1012, 1023, 1024, 1100)) {
+      dir <- deep(n)
+      write <- function() ray_write_splayed(rt, dir, partition_by = by)
+      class <- if (n > 1023) "zuray_argument_error" else "zuray_store_error"
+      expect_error(write(), class = class)
+      expect_error(ray_open(dir), class = class)
+    }
+  }
+  # One that is only too long with the working directory before it.
+  withr::local_dir(root)
+  dir <- substring(deep(1024), nchar(root) + 2)
+  expect_error(ray_write_splayed(rt, dir), class = "zuray_argument_error")
+  expect_identical(list.files(root), strrep("d", 199))
+})
+
+test_that("a store moved to the place of another has its own symbols", {
+  dir <- local_store()
+  # The symbol files have the same size, and the same numbers mean other text.
+  old <- data.frame(date = as.Date("2024-01-02"), k = c("pp", "qq", "rr"))
+  new <- data.frame(date = as.Date("2024-01-02"), k = c("rr", "pp", "qq"))
+  for (by in list(NULL, "date")) {
+    path <- file.path(dir, if (is.null(by)) "splayed" else "parted")
+    ray_write_splayed(ray_table(old), path, partition_by = by)
+    held <- ray_open(path)
+    unlink(path, recursive = TRUE)
+    # Windows can refuse that. Rtools' `rm` moves such files out of the way.
+    rm <- Sys.which("rm")
+    if (dir.exists(path) && nzchar(rm)) {
+      system2(rm, c("-rf", shQuote(path)))
+    }
+    if (dir.exists(path)) {
+      skip("files that are open cannot be deleted here")
+    }
+    # As another process would leave it: a write from here starts afresh anyway.
+    ray_write_splayed(ray_table(new), file.path(dir, "new"), partition_by = by)
+    expect_true(file.rename(file.path(dir, "new"), path))
+    expect_identical(read_store(path), new)
+    expect_identical(as_written(held), old)
+    joined <- ray_join(held, ray_select(ray_open(path), k, at = k), "k")
+    expect_identical(ray_collect(joined)$at, old$k)
+  }
+})
+
 test_that("dates are added to a partitioned table", {
   dir <- local_store()
-  df <- some_trades()
+  df <- stored_trades()
   df$at <- .POSIXct(1.7e9 + df$size, "Europe/Lisbon")
   first <- df[df$date < "2024-01-04", ]
   write_trades(dir, first, partition_by = "date")
@@ -528,7 +598,7 @@ test_that("dates are added to a partitioned table", {
 
 test_that("only a table with the same columns can be added to another", {
   dir <- local_store()
-  df <- some_trades(2)
+  df <- stored_trades(2)
   df$rank <- factor(c("lo", "hi"), levels = c("lo", "hi"), ordered = TRUE)
   write_trades(dir, df, partition_by = "date")
   df$date <- df$date + 100
@@ -558,7 +628,7 @@ test_that("only a table with the same columns can be added to another", {
 
 test_that("a store has more than one table", {
   dir <- local_store()
-  df <- some_trades()
+  df <- stored_trades()
   quotes <- data.frame(date = as.Date("2024-01-02"), bid = c("p", "q"))
   write_trades(dir, df, partition_by = "date", table = "trades")
   ray_write_splayed(ray_table(quotes), dir, "date", table = "quotes")
@@ -578,12 +648,12 @@ test_that("a store has more than one table", {
 
 test_that("arguments are checked before anything is written", {
   dir <- local_store()
-  rt <- ray_table(some_trades(), strings = "note")
+  rt <- ray_table(stored_trades(), strings = "note")
   refused <- function(expr, class = "zuray_argument_error") {
     expect_error(expr, class = class)
     expect_false(file.exists(dir))
   }
-  refused(ray_write_splayed(some_trades(), dir))
+  refused(ray_write_splayed(stored_trades(), dir))
   refused(ray_write_splayed(rt, NA_character_))
   refused(ray_write_splayed(rt, ""))
   refused(ray_write_splayed(rt, dir, overwrite = NA))
@@ -726,7 +796,7 @@ test_that("a write that fails leaves the table that was there, or none", {
   skip_if(Sys.info()[["user"]] == "root")
   dir <- local_store()
   dir.create(dir)
-  rt <- ray_table(some_trades())
+  rt <- ray_table(stored_trades())
   Sys.chmod(dir, "0555")
   withr::defer(Sys.chmod(dir, "0755"))
   expect_store_error(ray_write_splayed(rt, dir), dir)
@@ -762,50 +832,6 @@ test_that("a write that fails leaves the table that was there, or none", {
   ray_write_splayed(rt, dir, "date", overwrite = TRUE)
   expect_identical(read_store(dir), as_written(rt))
 })
-
-is_table <- function(dir) {
-  tryCatch(
-    inherits(ray_open(dir), "zuray_table"),
-    zuray_store_error = function(e) FALSE
-  )
-}
-
-# A table is written again and again in another process, which Ctrl-C or a kill then
-# stops. `dir` afterwards has one of the tables that it writes, or none.
-stop_writing <- function(dir, by, stop) {
-  process <- in_process(
-    function(dir, by) {
-      .Call(zuray:::zuray_test_hear_ctrl_c, TRUE)
-      n <- 3e5
-      df <- data.frame(
-        date = as.Date("2024-01-01") + rep(0:2, each = n / 3),
-        i = 0L,
-        k = rep_len(sprintf("s%d", 1:1000), n)
-      )
-      cat("ready\n")
-      flush(stdout())
-      how <- "returned"
-      tryCatch(
-        for (i in 1:10000) {
-          df$i <- i
-          ray_write_splayed(ray_table(df), dir, by, overwrite = TRUE)
-        },
-        interrupt = function(e) how <<- class(e)
-      )
-      list(how = how, stopped = as.numeric(Sys.time()))
-    },
-    list(dir, by),
-    start = callr::r_bg
-  )
-  stop(process)
-}
-
-expect_whole <- function(dir) {
-  df <- as.data.frame(ray_open(dir))
-  expect_identical(nrow(df), 300000L)
-  expect_length(unique(df$i), 1)
-  expect_identical(df$k, rep_len(sprintf("s%d", 1:1000), 3e5))
-}
 
 test_that("Ctrl-C leaves a whole table", {
   skip_on_cran() # it needs a machine that is not busy
@@ -848,7 +874,7 @@ test_that("a process that is killed leaves a whole table, or one that is refused
       }
     }
     # The next write goes on from there.
-    df <- some_trades()
+    df <- stored_trades()
     df$date <- as.Date("2024-01-01") + rep(0:2, each = 10)
     write_trades(dir, df, partition_by = by, overwrite = TRUE)
     expect_identical(read_store(dir), df)
@@ -880,7 +906,7 @@ test_that("a table can be opened while another process replaces it", {
 test_that("a table that appears just before the write is not replaced", {
   # R has looked by then, so this asks the C code, which looks again.
   dir <- local_store()
-  df <- some_trades()
+  df <- stored_trades()
   write_trades(file.path(dir, "splayed"), df)
   write_trades(file.path(dir, "parted"), df, partition_by = "date")
   source <- stored_source(ray_table(df[1:3, ], strings = "note"), quote(test()))
@@ -933,5 +959,5 @@ test_that("one process at a time writes to a partitioned table", {
   process$wait()
   expect_true(process$get_result())
   write()
-  expect_identical(read_store(dir), some_trades())
+  expect_identical(read_store(dir), stored_trades())
 })
