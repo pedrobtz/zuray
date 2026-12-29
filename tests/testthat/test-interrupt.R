@@ -30,6 +30,46 @@ test_that("Ctrl-C stops an as-of join", {
   expect_interrupted(result, function(n) sum(as.numeric(seq_len(n) - 1)))
 })
 
+test_that("Ctrl-C stops a window join, whose table would have wrong rows", {
+  skip_on_cran() # it needs a machine that is not busy
+  skip_if_not_installed("callr")
+  # Window i has the values i - 40 to i, of which there are i + 1 at the start.
+  result <- interrupt_query(
+    "(set q (table [s ts b] (list (take 'a n) (til n) (til n))))
+     (set r (table [s ts] (list (take 'a n) (til n))))
+     (set w (list (- (til n) 40) (til n)))",
+    "(sum (at (window-join1 [s ts] w r q {c: (count b)}) 'c))"
+  )
+  expect_interrupted(result, function(n) 41 * n - 820)
+})
+
+test_that("a stopped as-of or window join returns no table", {
+  n <- 50000L
+  rt <- ray_table(data.frame(at = seq_len(n), x = as.numeric(seq_len(n))))
+  queries <- list(
+    asof = ray_asof_join(rt, ray_select(rt, at, y = x), NULL, "at"),
+    window = ray_window_join(rt, rt, NULL, "at", c(-200, 0), s = sum(x))
+  )
+  own <- eval_handle
+  # Stopped in the middle, where the engine asks, or when it is done.
+  stopped <- function(q, ...) {
+    local_mocked_bindings(eval_handle = function(text, values, call) {
+      own(text, values, call, ...)
+    })
+    value <- "none"
+    kind <- raised(value <- ray_collect(q))
+    list(kind = kind, value = value)
+  }
+  stop_now <- function() .Call(zuray_test_stop)
+  nothing <- list(kind = "zuray_interrupt", value = "none")
+  for (q in queries) {
+    want <- ray_collect(q)
+    expect_identical(stopped(q, during = stop_now), nothing)
+    expect_identical(stopped(q, after = stop_now), nothing)
+    expect_identical(ray_collect(q), want)
+  }
+})
+
 test_that("Ctrl-C stops a copy, and leaves nothing of it", {
   skip_on_cran() # it needs a machine that is not busy
   skip_if_not_installed("callr")
