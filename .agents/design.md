@@ -1,3 +1,525 @@
-# zuray design
+# RFC 0082: `zuray`, the Rayforce columnar engine in R
 
-What the package is for, its API, and the decisions behind it.
+Adopted from
+[RFC 0082](https://github.com/pedrobtz/packages/blob/b0a0614989c46cea0330a8864bfa21e594a99c39/rfcs/not-started/0082-zuray-rayforce-columnar-engine-for-r.md)
+on 2026-12-28. This file is the single source of truth for the design; the RFC
+is now a pointer here.
+
+- **Decision:** Go ahead (maintainer, 2026-12-28). This reverses the drop of
+  2026-12-26 recorded in
+  [the triage](https://github.com/pedrobtz/packages/blob/main/rfcs/triage-2026-12-26.md).
+- **Status:** Started. The go/no-go spike ran on 2026-12-28 and the answer
+  is go (§9). §10 says which decisions the maintainer has settled and which
+  are still proposals.
+- **Date:** 2026-11-29.
+- **Packages:** `zuray`, which does not exist yet. On 2026-11-29 crandb
+  returned `not_found` for `zuray`, `zurayforce` and `rayforce`, and
+  there was no `pedrobtz/zuray` repository. `Imports:` none beyond base R.
+  `Suggests: testthat (>= 3.2.0), withr, zucsv, qio, data.table`.
+  Vendors Rayforce v3.6.0 (MIT, Anton Kundenko), which has no
+  third-party code. MIT for the package's own code.
+- **Source:** a clone of
+  [RayforceDB/rayforce](https://github.com/RayforceDB/rayforce) at `dev`,
+  commit `535df0d` (2026-11-28), was read but not built: `README.md`,
+  `LICENSE`, `RELEASE.md`, `AGENTS.md`, `Makefile`,
+  `include/rayforce.h`, `src/core/{runtime,pool,crash}.c`,
+  `src/vec/vec.c`, `.github/workflows/`, and a grep of `src/` for the
+  calls in §4.4. Repository metadata, releases and contributors came
+  through `gh` (tag `v3.0.2` is commit `d5a44cd`, 2026-11-06).
+  [RayforceDB/rayforce-py](https://github.com/RayforceDB/rayforce-py)
+  was read only through its metadata. The zugodb design (RFC 0075) is the
+  nearest model, and `tools::CRAN_package_db()` was checked on
+  2026-11-29. The spike then built and ran v3.6.0 (§9, §13).
+
+## 1. What zuray is
+
+`zuray` vendors Rayforce and compiles it into an R package. Rayforce is
+a columnar analytics engine in pure C with no dependencies. It runs
+queries as a lazy operation graph, which an optimiser rewrites and a
+thread pool executes over morsels. Its own query language, Rayfall, is a
+Lisp in the kdb+/q tradition. Its README lists these features:
+
+- grouped aggregation, pivots, sorting and joins, including as-of and
+  window joins;
+- graph traversal over CSR adjacency (BFS, PageRank and others);
+- HNSW vector search;
+- splayed and date-partitioned on-disk tables, read with `mmap`;
+- CSV and Parquet readers.
+
+From R, `zuray` moves data frames into the engine and back, runs Rayfall
+source, and offers a few lazy R verbs that are translated to Rayfall
+queries:
+
+```r
+rt <- ray_table(trades)                    # copies columns in, once
+ray_eval("(select {from:t by: Symbol Qty: (sum Qty)})", t = rt)
+ray_group(rt, by = "Symbol", qty = sum(Qty)) |> ray_collect()
+ray_asof_join(trades, quotes, on = "Symbol", by_time = "Time")
+```
+
+### 1.1 What zuray is not
+
+- **Not SQL and not DBI.** Rayforce has no SQL front end, so `zuray`
+  offers no `dbConnect()`. zugodb (RFC 0075) is the portfolio's DBI
+  engine. A SQL front end could later be built from `zusql`
+  (RFC 0066) plus a planner that lowers SQL to Rayfall queries, but
+  that is a project of its own and out of scope here (Q6).
+- **Not a dplyr backend in v0.1.0.** The verbs in §5 are small and
+  explicit. A `dbplyr`-style translation waits until those verbs are
+  stable (Q5).
+- **Not a server.** Rayforce's IPC, RDMA, multicast and REPL code is not
+  compiled (D4).
+
+### 1.2 Where it sits among CRAN packages
+
+These versions were checked on 2026-11-29:
+
+- **`data.table`** 1.18.6.1 and **`collapse`** 2.1.9 already offer fast
+  in-memory grouping, rolling (as-of) joins and pivots with no external
+  engine. Speed alone is not a reason to admit `zuray`.
+- **`duckdb`** 2.0.1 is the mature embedded columnar engine. It speaks
+  SQL, has an 8 MB tarball, and is written in C++.
+- **`arrow`** 26.0.1.1 handles the Arrow format and Acero queries. It
+  needs the Arrow C++ library.
+
+No CRAN package today offers a kdb-style engine: one process-wide symbol
+table, splayed and date-partitioned tables on disk, and as-of and window
+joins, all in one C library. Graph traversal and vector search over the
+same columns are a second gap. That is the case for D1, and it is a
+narrower case than speed.
+
+### 1.3 Upstream health
+
+This was the question that stopped zugodb's engine (RFC 0075 §1.3).
+Rayforce's answer is much stronger, though not yet complete:
+
+- **Activity.** The repository was created on 2023-02-23 and has about
+  4,800 commits on `dev`, the latest on 2026-11-28. Releases follow a
+  tag-driven process (`RELEASE.md`): v2.9.0 came out on 2026-09-19 and
+  v3.0.2 on 2026-11-06, with a further dev pre-release on 2026-11-14.
+  The repository has 297 stars.
+- **People.** One author made 3,879 of the commits. The next
+  contributor made 498, and four more made between 39 and 146 each. The
+  project is sponsored by a trading firm (Lynx). The bus factor is low,
+  but higher than SlothDB's single author.
+- **CI.** Linux and macOS are tested on every merge, with a nightly run,
+  fuzzing (`fuzz/` has harnesses for CSV, Parquet, eval and parse) and
+  an audit workflow. The Windows entry in the matrix is commented out.
+- **Stability.** The README promises no ABI or API stability between
+  revisions. Vendoring a pinned release absorbs that risk, but each
+  update may break the glue code (D3).
+- **Machine assistance.** An audit workflow runs on a self-hosted runner
+  labelled `claude-code`, and the repository has an `AGENTS.md`. This
+  matters less than for SlothDB, because the project has a release
+  process, CI that passes, and outside contributors.
+
+## 2. Scope
+
+v0.1.0 covers:
+
+1. One engine runtime per R session, created on first use and destroyed
+   when the package unloads.
+2. Moving data both ways between data frames and Rayforce tables, for
+   the types in §6.
+3. `ray_eval()` for Rayfall source, with R values bound as names.
+4. Verbs translated to Rayfall queries (§5.1): filter, select,
+   group and aggregate, sort, join (inner, left, as-of, window), pivot.
+   Each verb is lazy and runs on `ray_collect()`.
+5. Splayed and partitioned tables on disk: write, open with `mmap`,
+   and query without loading.
+6. A thread count that is set from R and that defaults to two threads
+   under `R CMD check`.
+
+Graph, HNSW, Rayforce's own CSV and Parquet readers, and the journal and
+AOF storage are compiled but not exposed in v0.1.0 (Q3, Q4).
+
+## 3. Position in the `zu*` family
+
+- **`zucsv` and `qio`** read CSV and Parquet into data frames, which
+  `ray_table()` then takes in. This follows zugodb's D9: the family's
+  readers come first. Rayforce's own readers are a second
+  implementation, so they serve as test oracles (§8).
+- **`zutable`** (RFC 0074) is typed in-memory tables with a SQL-shaped
+  bracket. `zuray` is an engine, not a table class. A `zutable` could
+  become one input type later.
+- **`zuarrow`** could carry columns in without an R copy once §6's
+  zero-copy question is settled (Q2).
+- **zugodb** is unchanged. Its D11 should record that Rayforce was
+  considered as a core and set aside for zugodb because it has no SQL.
+
+## 4. Architecture
+
+### 4.1 Vendoring
+
+`src/vendor/rayforce/` holds `src/` and `include/` from tag v3.6.0 (commit
+`518d7d12c8da06692a547f38dbd5879ed4662f18`, 2026-12-14), without
+`src/app/` (the REPL and `main`) and without the networking listed in
+D4. `tools/vendor.sh` copies the tree in and applies the patches in
+`tools/patches/`. `src/vendor/PROVENANCE` records the tag, the commit and
+the patches applied (D17).
+
+v3.6.0 needs the same kinds of patch as v3.0.2 and carries two more
+releases of fixes. It is about 347,000 lines, against 240,000. The spike's
+source package is 4 MB. Installed, it takes 6.1 MB on Windows, 6.8 MB on
+macOS and 30.2 MB on Linux, where the cause was not investigated (probably
+debug symbols).
+
+The networking can be left out, but `ops/system.c` and others still refer
+to it. One small file of stubs supplies the missing symbols. Stubbing
+`ray_ipc_decompress` means that compressed journals cannot be read.
+
+### 4.2 Build
+
+`src/Makevars` and `src/Makevars.win` list the objects and pass only
+`-I`, `-D`, `-include` and `-pthread`. `DESCRIPTION` asks for C17 with
+`SystemRequirements: USE_C17`. R's checks flag any `-O`, `-f`, `-m` or
+`-std` flag in `PKG_CFLAGS`, so neither upstream's `-march=native` nor its
+per-file strict floating-point flags (`FP_STRICT_*`) carry over. Without
+them, sums and means were bit-identical to upstream's release build, and
+`dev` and `var` differed by about 1e-13 relative. One risk remains: gcc on
+aarch64 may fuse multiply-adds in `enc_alp.c`.
+
+Windows needs small patches, because upstream has no Windows CI and its
+port has drifted: `timegm`, a variable named `far`, a missing include, and
+unguarded `sysconf`, `madvise` and `pread`. It also needs
+`_WIN32_WINNT=0x0A00` and `_FILE_OFFSET_BITS=64`. On Linux,
+`canonicalize` in `datalog.c` clashes with glibc and is renamed.
+
+### 4.3 Runtime and global state
+
+The engine holds process-global state: the symbol table (`g_sym`), the
+thread pool (`g_pool`), the global environment and the heap. Error
+messages are thread-local. So the package creates one runtime, on first
+use, with `ray_runtime_create()`, and keeps it until `.onUnload()`.
+The symbol table only ever grows. `ray_runtime_info()` reports its size,
+and the documentation says that a long session with many distinct
+strings will hold their memory.
+
+A forked child (`parallel::mclapply()`) inherits the engine's memory but
+not its worker threads. The package records the process that created the
+runtime. In any other process every entry point is an error, and
+finalisers do nothing (D14).
+
+R values that wrap a `ray_t*` are external pointers whose finalisers
+call `ray_release()`. The engine allocates from its own buddy heap
+through `mmap`, not through R, so R's garbage collector cannot see that
+memory. `ray_runtime_info()` reports it as well.
+
+### 4.4 What CRAN's compiled-code checks flag
+
+With the patches below, `R CMD check --as-cran` was clean on Linux, macOS
+and Windows (§9).
+
+- **`exit()`**, in `lang/syscmd.c` and `ops/builtins.c`: returns an error
+  instead, as upstream's own fuzzing build does.
+- **`abort()`**, in `lang/eval.c`, `table/domain.c` and `ops/query.c`:
+  never replaced by `Rf_error()`. Some sites hold a lock, and a worker
+  thread can reach some of them. The out-of-memory sites keep the old
+  array, which is leaked but still valid for its readers. The others set a
+  sticky failure flag and request an interrupt, and the R error is raised
+  once the engine has returned.
+- **`stdout` and `stderr`**: a header added with `-include` redirects them
+  to a host sink, with no edits to upstream's files. Text from a worker is
+  queued, and the main thread prints it.
+- **`signal()` and `sigaction()`** remain only in `core/crash.c`, which
+  nothing in the package calls.
+- **`getenv()`** in `core/pool.c` is allowed. The thread count is set from
+  R (§2, item 6).
+- **`system()` and `popen()`** are not flagged. `ray_eval()` disables
+  `.sys.exec`, the builtin that uses them (D15).
+
+Workers are `pthread` threads (`CreateThread` on Windows) that never
+call R. All R API calls stay on the main thread.
+
+### 4.5 Interrupts
+
+While a query runs, two things listen for Ctrl-C. A `SIGINT` handler,
+installed only for that call and not on Windows, calls
+`ray_request_interrupt()`. The progress callback runs
+`R_CheckUserInterrupt()` inside `R_ToplevelExec()` and requests an
+interrupt if it fires. The callback alone is not enough, because it can go
+seconds without being called.
+
+A result is discarded whenever an interrupt was requested during the call,
+even if the engine returned a table. A cancelled window join once returned
+a normal-looking table with almost every row wrong.
+
+In the spike's CI runs, queries on 5 million rows stopped within 0.3 s. A
+40-million-row sort took up to 1.45 s. Ctrl-C on Windows has not been
+tested.
+
+## 5. Public R API (proposed)
+
+```r
+# Runtime
+ray_runtime_info()                 # versions, threads, heap and symbol bytes
+ray_set_threads(n)
+
+# Data in and out
+ray_table(df, strings = NULL, lossy = "error")  # data frame -> ray table
+as.data.frame(rt)                  # and as_tibble() if tibble is installed
+ray_eval(src, ...)                 # Rayfall source; ... binds R values as names
+
+# Lazy verbs, run by ray_collect()
+ray_filter(rt, expr)
+ray_select(rt, ...)
+ray_group(rt, by, ...)             # named aggregate expressions
+ray_arrange(rt, ...)
+ray_join(x, y, on, how = c("inner", "left"))
+ray_asof_join(x, y, on, by_time)
+ray_window_join(x, y, on, by_time, window, ...)
+ray_pivot(rt, rows, cols, value, fun)
+ray_explain(q)                     # the Rayfall query the verbs became
+ray_collect(q)
+
+# On disk
+ray_write_splayed(rt, dir, partition_by = NULL)
+ray_open(dir)                      # mmap; no load
+```
+
+Expressions in the verbs are R expressions, captured and translated to a
+Rayfall query. They are not strings. Only a fixed set of functions
+translates: arithmetic, comparison, `&`, `|`, `!`, `is.na`, `%in%`,
+`sum`, `mean`, `min`, `max`, `n()`, `first`, `last`, `sd`, `var` and
+`median`. Anything else is an error that names the function, not a
+silent fallback to R.
+
+### 5.1 Translation
+
+Each verb becomes a Rayfall query value, a dict and an expression tree,
+that runs through the public `ray_select()`. The C graph API is not used:
+it is an internal header with no stability promise, and it has no builder
+for window joins. `rayforce-py` takes the same route. The price is that the
+engine's planner decides the plan, and that `ray_explain()` can show the
+query but not the optimised graph.
+
+Names need care, because Rayfall resolves them loosely:
+
+- Columns are checked in R. Rayfall reads a missing column as a global.
+- Columns are renamed to `c1`..`cn` for the query and restored on collect.
+  Names such as `Sepal.Length`, `by` and `where` otherwise fail or change
+  the query.
+- A user can rebind a builtin through `ray_eval()`. After
+  `(set sum count)`, `sum` silently counted. The builtins a query uses are
+  compared with a startup snapshot before it runs.
+
+### 5.2 Matching R
+
+The verbs give R's answers, at some cost in speed, where the engine's own
+rules differ:
+
+- **Comparisons.** To the engine, null is below every value and equal to
+  itself, so `x < 5` is true for `NA`. The translation adds null guards. A
+  computed logical column is held as an integer with nulls and converted
+  on collect.
+- **`%in%`.** `NA` never goes into the set. It is tested separately.
+- **Aggregates.** The engine skips nulls. `na.rm = FALSE`, the default,
+  also counts them and returns `NA` if there are any. `first` and `last`
+  need a row-number route on columns with nulls. `sd` and `var` use the
+  sample forms.
+- **Integers.** The engine wraps on overflow. Integer `+`, `-` and `*` run
+  in 64 bits and become `NA` outside R's range. `sum()` of an integer
+  column is 64-bit.
+- **Sorting.** `NA` sorts last, through a helper column. Strings sort by
+  byte, not by locale, and the documentation says so.
+- **Joins.** A non-key column in both tables is an error; the engine would
+  overwrite one with the other. `NA` keys match each other in inner and
+  left joins, as in R, and never in as-of joins. Row order is unspecified
+  unless sorted.
+- **Window joins.** `median` is refused, because the engine returned null
+  for every window. Expression arguments are computed as columns first,
+  because the engine dropped them.
+
+## 6. Types
+
+- **`logical` to `RAY_BOOL`.** The type cannot hold a null, so a column
+  with `NA` is an error that names the column, the number of `NA`s and the
+  fix: `as.integer()`, which keeps them. `ray_eval()` refuses a scalar `NA`
+  too.
+- **`integer` to `RAY_I32`.** `NULL_I32` is `INT32_MIN`, which is
+  `NA_integer_`.
+- **`double` to `RAY_F64`.** Rayforce's null is NaN, so R's `NA` and
+  `NaN` both become null and both come back as `NA`. `Inf` and `-Inf` are
+  an error by default: they survive a copy, but arithmetic, `sum`, `mean`
+  and `max` turn them into null.
+- **`bit64::integer64` to `RAY_I64`.** `NULL_I64` is `INT64_MIN`, which
+  is `bit64`'s `NA`.
+- **`character` to `RAY_SYM`.** Null is `NA_character_`. The engine cannot
+  tell it from `""`, so `""` is an error by default. Merging the two
+  silently would create false join matches. `SYM` is the default because
+  as-of joins, window joins and pivots do not accept `STR` keys, and a
+  `STR` key does not join to a `SYM` one. `strings` names
+  the columns to store as `STR` instead (D16).
+- **`factor` to `RAY_SYM`.** It comes back as `character`, or as
+  `factor` when asked.
+- **`POSIXct` to `RAY_TIMESTAMP`.** Nanoseconds since 2000-01-01, as
+  the header states. Seconds and nanoseconds are converted separately,
+  because one double loses microseconds. `tzone` is kept on the R side.
+- **`Date` to `RAY_DATE`.** `int32` days since 2000-01-01, so each value
+  shifts by 10,957 days. A fractional `Date` is an error.
+- **`difftime` to `RAY_TIMESPAN`.** Nanoseconds.
+- **`hms` to `RAY_TIME`.** `int32` milliseconds since midnight. A value
+  with a finer fraction is an error.
+
+`ray_table(df, lossy = "null")` accepts `""` and `Inf` and turns them into
+`NA`. The default, `lossy = "error"`, names the column and suggests it.
+
+Columns are copied going in. `ray_vec_from_raw()` allocates and copies,
+and the epoch shift and NaN mapping need a pass over the data in any
+case. Integer and double columns could later be zero-copy (Q2).
+
+Copying out returns R vectors. A splayed table opened with `ray_open()`
+stays in the engine until it is collected.
+
+## 7. The splayed and partitioned store
+
+A splayed table is a directory with one file per column, and a
+partitioned table is one splayed table per date. They are the reason
+`zuray` exists (§1.2), so v0.1.0 covers writing them, opening them
+without loading, and querying them with the verbs. The README states
+the store's format, but upstream gives no stability promise for it.
+D6 records the format version a file was written with and refuses one
+from a newer version.
+
+On Windows, a column file cannot be overwritten in place while a table that
+maps it is open; the engine reports an `io` error (§9).
+
+## 8. Testing and validation
+
+- **Oracles.** `data.table` and base R, on the same data: grouped
+  aggregates, joins (`data.table`'s rolling join for as-of), sorting and
+  pivots. Floating-point aggregates are compared with a tolerance that
+  each test states.
+- **Round trips.** Every type in §6, with `NA` where it can be held, empty
+  columns, zero-row tables, and dates before 2000 and before 1970.
+- **Second readers.** The same CSV and Parquet files read by
+  `zucsv`/`qio` and by Rayforce's readers should match. These tests run
+  in CI only.
+- **Upstream's suite.** v3.6.0 has 1,417 Rayfall test files under `test/`.
+  CI runs them on the vendored engine and on an unpatched build of the same
+  tag. A file that passes only on the unpatched build is a regression,
+  unless it is on a list of known exceptions, each with its reason. They do
+  not ship to CRAN.
+- **Unpatched upstream.** A table written by one build is read by the
+  other, in both directions.
+- **Sanitisers.** ASan, UBSan and Valgrind runs in CI, as for the rest
+  of the family.
+
+## 9. The spike, and the roadmap
+
+The stages are in [roadmap.md](roadmap.md). The first step was a go/no-go
+spike, run on 2026-12-28 with v3.6.0. Neither reason to stop in the
+original plan applied: Windows builds with modest patches, and §4.4 did not grow
+past patches that upstream could accept.
+
+- **`R CMD check --as-cran`** had no errors, warnings or notes on Linux,
+  macOS and Windows (Rtools45, gcc 14.3), with the incoming check off.
+- **Ctrl-C** worked on Linux and macOS (§4.5).
+- **Upstream's Rayfall tests.** On Linux 1,322 of 1,417 passed; an unpatched
+  build passed 1,329, and the seven extra failures test the networking and
+  REPL code that is left out. On Windows 1,132 passed, 272 were skipped and
+  13 failed.
+  Two of the 13 seemed to return deleted rows. The test was at fault: its `rm`
+  and the engine resolved `/tmp` to different folders. With one path,
+  `symfile_root_deleted` passed. `parted_remount` got further and then failed
+  with an `io` error, because on Windows a column file cannot be overwritten
+  in place while a table that maps it is open.
+- **Not covered:** sanitisers, running out of memory, forked processes, and
+  Ctrl-C on Windows.
+
+## 10. Decisions
+
+- **D1.** Admit `zuray` as a new package, on the case in §1.2: a
+  kdb-style store and as-of and window joins, not speed. Set aside: no
+  package, because `data.table` and `duckdb` cover most uses; making
+  Rayforce zugodb's engine, which needs a SQL front end.
+- **D2.** Data frames go in and out by copy. `zuray` defines no R table
+  class of its own.
+- **D3 (maintainer, 2026-12-29).** Vendor tagged releases, not `dev`.
+  Start with v3.6.0 and the spike's patches. An update is a pull request
+  that runs upstream's suite and the oracles.
+- **D4.** Do not compile `src/app/`, IPC, sockets, the poll loop, RDMA,
+  multicast or shared memory. The spike showed that one file of stubs is
+  enough.
+- **D5.** Patches for §4.4, and the portability fixes in §4.2, are offered
+  upstream. They are carried locally until upstream accepts them. The hook
+  for a fatal error sets a flag; it does not jump (§4.4).
+- **D6.** Files on disk record the vendored format version. A newer
+  version is refused, not guessed at.
+- **D7.** Verb expressions are R expressions, translated over a fixed
+  set of functions. An unsupported function is an error.
+- **D8 (maintainer, 2026-11-29).** The package is named `zuray` for
+  now. It is shorter than `zurayforce`, which says which engine it
+  is.
+- **D9 (maintainer, 2026-12-29).** Verbs run through the public
+  `ray_select()`, not the C graph (§5.1).
+- **D10 (maintainer, 2026-12-29).** Verbs match R on `NA` and integer
+  overflow, even where that costs speed (§5.2).
+- **D11 (maintainer, 2026-12-29).** `NA` in a logical column and infinite
+  doubles are errors by default (§6).
+- **D12 (maintainer, 2026-12-29).** `""` in a character column is an error
+  by default, with an option that turns it into `NA` (§6). Set aside:
+  converting silently, which can create false join matches. `read.csv()`
+  often yields `""`, so if the error proves too noisy, only this default
+  changes.
+- **D13 (maintainer, 2026-12-29).** The result of an interrupted query is
+  always discarded (§4.5).
+- **D14 (maintainer, 2026-12-29).** The engine refuses to run in a forked
+  child (§4.3).
+- **D15 (maintainer, 2026-12-29).** `ray_eval()` disables `.sys.exec`, which
+  runs shell commands. R already has `system2()`, and a Rayfall string
+  should not be a second way in.
+- **D16 (maintainer, 2026-12-29).** `ray_table(df, strings = "notes")`
+  stores the named columns as `STR`. The symbol table never frees memory: 2
+  million distinct strings held 192 MB after release. `STR` columns cannot
+  be keys of as-of or window joins, or pivot columns.
+- **D17 (maintainer, 2026-12-29).** Vendor into `src/vendor/rayforce/` with
+  `src/vendor/PROVENANCE`, as the shared native-code rules ask. The shared
+  vendor and mutation workflows look there by default.
+
+## 11. Acceptance criteria for v0.1.0
+
+- `R CMD check --as-cran` passes on every platform in `r-actions`,
+  including Windows, with no NOTE about entry points.
+- Every type in §6 round-trips, and the result is identical to the input
+  except where §6 says otherwise. Each value that §6 refuses is an error
+  that names the column.
+- The verbs match the `data.table` oracle on the test corpus.
+- A splayed table written in one session opens and queries in another.
+- Ctrl-C stops a long query within a second and leaves the session
+  usable. A sort of tens of millions of rows may take longer.
+- An interrupted query never returns a table.
+
+## 12. Open questions
+
+- **Q1.** Settled in §6 from v3.6.0's source and by running it.
+- **Q2.** Zero-copy for integer and double columns, through an external
+  buffer or `zuarrow`? After v0.1.0. (`SYM` or `STR` is settled in §6
+  and D16.)
+- **Q3.** Expose Rayforce's CSV and Parquet readers in v0.1.0, or keep
+  them for tests only?
+- **Q4.** Expose graph traversal and HNSW in v0.1.0 or a later version?
+- **Q5.** Should a `dplyr` backend be written, and where: in `zuray` or
+  in a companion package?
+- **Q6.** Should a SQL front end over `zusql` be its own RFC? It could
+  one day back zugodb.
+- **Q7.** Name: settled as D8.
+- **Q8.** Will upstream take the patches in D5? They are carried locally
+  either way.
+
+## 13. Sources and verification
+
+- RayforceDB/rayforce, `dev` at `535df0d` (2026-11-28), and tag
+  `v3.0.2` at `d5a44cd` (2026-11-06), through `git clone --depth 200`
+  and `gh api`, on 2026-11-29.
+- Sizes: `wc -l` and `tar czf | wc -c` over `src/` and `include/` at
+  `535df0d`.
+- CRAN: `tools::CRAN_package_db()` and `crandb.r-pkg.org`, on
+  2026-11-29.
+- zugodb `.agents/design.md`: §1.3, D9 and D11.
+- The spike: v3.6.0 at `518d7d1`, built and run on 2026-12-28 on macOS
+  arm64 and on GitHub's Linux, macOS and Windows runners, from the
+  throwaway branches `spike-windows` and `spike-package`. The
+  [package run](https://github.com/pedrobtz/zuray/actions/runs/52400802302)
+  has the check results and the upstream test counts. The engine behaviour
+  in §5 and §6 was probed on v3.6.0 on macOS only.
