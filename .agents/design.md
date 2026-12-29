@@ -53,7 +53,7 @@ queries:
 ```r
 rt <- ray_table(trades)                    # copies columns in, once
 ray_eval("(select {from:t by: Symbol Qty: (sum Qty)})", t = rt)
-ray_group(rt, by = "Symbol", qty = sum(Qty)) |> ray_collect()
+ray_group(rt, .by = "Symbol", qty = sum(Qty)) |> ray_collect()
 ray_asof_join(trades, quotes, on = "Symbol", by_time = "Time")
 ```
 
@@ -314,13 +314,13 @@ as.data.frame(rt)                  # and as_tibble() if tibble is installed
 ray_eval(src, ...)                 # Rayfall source; ... binds R values as names
 
 # Lazy verbs, run by ray_collect()
-ray_filter(rt, expr)
-ray_select(rt, ...)
-ray_group(rt, by, ...)             # named aggregate expressions
-ray_arrange(rt, ...)
+ray_filter(.rt, expr)
+ray_select(.rt, ...)
+ray_group(.rt, .by, ...)           # named aggregate expressions
+ray_arrange(.rt, ...)
 ray_join(x, y, on, how = c("inner", "left"))
 ray_asof_join(x, y, on, by_time)
-ray_window_join(x, y, on, by_time, window, ...)
+ray_window_join(.x, .y, .on, .by_time, .window, ...)
 ray_pivot(rt, rows, cols, value, fun)
 ray_explain(q)                     # the Rayfall query the verbs became
 ray_collect(q, times = NULL)       # and as.data.frame(q), as_tibble(q)
@@ -337,6 +337,12 @@ translates: arithmetic, comparison, `&`, `|`, `!`, `is.na`, `%in%`,
 `median`. Anything else is an error that names the function, not a
 silent fallback to R.
 
+**In a verb that takes named columns in `...`, every argument before `...` starts
+with a dot** (maintainer, 2026-12-29), because R matches a column's name partially
+against it: `ray_select(rt, r = price * 2)` took `r` for `rt`. Verbs without `...`
+keep plain names. `ray_filter()` has no `...`, and has `.rt` so that the row verbs
+agree.
+
 Decided in Stage 4, for the row verbs (2026-12-29):
 
 - **A name is a column, or else a variable of the caller**, as in R's own data
@@ -350,7 +356,7 @@ Decided in Stage 4, for the row verbs (2026-12-29):
 - **Aggregates are refused by name** in the row verbs: they have one value for
   many rows.
 - **`ray_select()`** keeps a plain column under its name, and any other
-  expression needs one. All see the columns of `rt`, not each other, for that is
+  expression needs one. All see the columns of `.rt`, not each other, for that is
   what the engine does. No column at all, or two of one name, is an error.
 - **`ray_arrange()`** takes `desc()` for high to low, dplyr's word. It is not a
   function of zuray's. `NA` is last either way, as in dplyr and data.table.

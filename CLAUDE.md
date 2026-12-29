@@ -147,6 +147,8 @@ Fixed by the design. Add others when a stage establishes them.
   `is_exact()` alone decides which columns are zutempo's (§6.1).
 - **A name in `ray_eval(src, ...)` is a parameter of the text**, not a variable:
   the functions the text calls must not see it (§5).
+- **In a verb that takes named columns in `...`, every argument before `...` starts
+  with a dot.** R matches a column's name partially against the others (§5).
 - **Verbs give R's answers, not the engine's**, on `NA` and integer overflow.
   Dropping a null guard changes results silently (§5.2).
 - **A query carries each column's template**, for its result has none in the
@@ -196,8 +198,8 @@ Fixed by the design. Add others when a stage establishes them.
   and `tools/ci-run-tests.R` as `native-run`.
 - `native-checks.yaml` calls the shared sanitizers, valgrind, lto, rchk,
   analyzers, threadcheck and cran-special, and `gctorture.yaml` the shared
-  gctorture (step 100 daily). The analyzers skip the engine, which they do not
-  finish.
+  gctorture (step 100 daily, 1500 on a pull request). The analyzers skip the
+  engine, which they do not finish.
 - `platforms.yaml` calls the shared one, which runs `tools/ci/platform.sh` on
   each system: the C tests and the symbol check, and under the full profile
   sanitizers, valgrind and, on macOS and Windows, upstream's tests.

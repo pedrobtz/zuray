@@ -437,7 +437,8 @@ names to refuse; the row verbs still have to refuse them, so `new_scope()` needs
 to say which verb asks. `three_valued()` is a logical as a number. A query's
 `from` is any tree that gives a table, and each of its `columns` has an `id`, a
 `type` and a `template`: `ray_group()` puts its result there and calls `nested()`.
-Put a rebound `sum` through a query.
+Put a rebound `sum` through a query. Arguments before `...` start with a dot
+([§5](design.md#5-public-r-api-proposed)).
 
 **For Stages 5 and 6.** A join reads two queries. Give the second one's columns
 new ids, because both begin at `c1`; `rayfall_text()` names the tables `t`, `t2`.

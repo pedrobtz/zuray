@@ -77,7 +77,7 @@ ray_filter(rt, Qty >= 75) |>
 `ray_group()` will do the same for groups.
 
 ```{r, eval = FALSE}
-ray_group(rt, by = "Symbol", qty = sum(Qty), price = mean(Price)) |>
+ray_group(rt, .by = "Symbol", qty = sum(Qty), price = mean(Price)) |>
   ray_collect()
 ```
 
@@ -134,7 +134,7 @@ dir <- file.path(tempdir(), "trades")
 ray_write_splayed(rt, dir)
 
 ray_open(dir) |>
-  ray_group(by = "Symbol", qty = sum(Qty)) |>
+  ray_group(.by = "Symbol", qty = sum(Qty)) |>
   ray_collect()
 ```
 
