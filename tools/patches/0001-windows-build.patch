@@ -1,0 +1,88 @@
+Subject: Compile on Windows with MinGW-w64
+Files: src/core/platform.c, src/io/csv.c, src/ops/temporal.c, src/table/domain.c
+
+Upstream has no Windows CI and its Windows port has drifted. Five places do
+not compile with Rtools45 (GCC 14, UCRT):
+
+- temporal.c calls timegm(), which the C runtime names _mkgmtime();
+- csv.c names a variable `far`, which <windef.h> defines as a macro;
+- csv.c calls sysconf() and madvise() to return pages early, a hint only;
+- domain.c compiles dom_preload_fn(), which uses pread(), although its only
+  caller is already left out on Windows;
+- platform.c calls ray_heap_abandon() without including its header.
+
+Nothing changes on other platforms.
+
+diff --git a/src/core/platform.c b/src/core/platform.c
+--- a/src/core/platform.c
++++ b/src/core/platform.c
+@@ -1530,6 +1530,7 @@ void ray_sem_signal(ray_sem_t* s) {
+ #include <windows.h>
+ #include <io.h>      /* _get_osfhandle */
+ #include "mem/sys.h"
++#include "mem/heap.h"   /* ray_heap_abandon: thread_trampoline */
+ 
+ /* --------------------------------------------------------------------------
+  * Virtual memory
+diff --git a/src/io/csv.c b/src/io/csv.c
+--- a/src/io/csv.c
++++ b/src/io/csv.c
+@@ -852,9 +852,9 @@ RAY_INLINE int64_t fast_timestamp_impl(const char* p, size_t len, bool* is_null,
+      * checked parse (the type's null, the earliest instant, only comes
+      * from there) */
+     if (RAY_UNLIKELY((uint32_t)(days + 106749) > 2u * 106749u)) {
+-        int64_t far = fast_timestamp_far(p, len, is_null);
+-        if (min_null && far == NULL_I64) *is_null = true;
+-        return far;
++        int64_t far_ts = fast_timestamp_far(p, len, is_null);
++        if (min_null && far_ts == NULL_I64) *is_null = true;
++        return far_ts;
+     }
+     int64_t result = (int64_t)days * NS_PER_DAY + time_ns;
+     /* Optional trailing UTC offset (Z | ±HH:MM | ±HHMM | ±HH).  The common
+@@ -5087,6 +5087,7 @@ static ray_err_t csv_save_splayed_to_dir(const char* path, char delimiter, bool
+                     tr_chunks, cnt, TR_MS(tr_c1 - tr_c0), TR_MS(tr_c2 - tr_c1), TR_MS(tr_c3 - tr_c2));
+         if (err != RAY_OK) break;
+         wrote_any = true;
++#if !defined(RAY_OS_WINDOWS)   /* no madvise: the pages stay until the unmap */
+         /* The chunk's bytes are done with: drop them from the mapping so a
+          * long file does not pin its whole length in resident memory. */
+         if (next_offset > chunk_offset) {
+@@ -5095,6 +5096,7 @@ static ray_err_t csv_save_splayed_to_dir(const char* path, char delimiter, bool
+             size_t b = next_offset & ~(ps - 1);
+             if (b > a) madvise((void*)(buf + a), b - a, MADV_DONTNEED);
+         }
++#endif
+         if (cnt == 0) break;
+         chunk_offset = next_offset;
+     }
+diff --git a/src/ops/temporal.c b/src/ops/temporal.c
+--- a/src/ops/temporal.c
++++ b/src/ops/temporal.c
+@@ -29,6 +29,7 @@
+ #include <time.h>
+ #if defined(RAY_OS_WINDOWS)
+ #include <windows.h>
++#define timegm _mkgmtime   /* the C runtime's name for it */
+ #endif
+ 
+ /* ============================================================================
+diff --git a/src/table/domain.c b/src/table/domain.c
+--- a/src/table/domain.c
++++ b/src/table/domain.c
+@@ -2134,6 +2134,7 @@ typedef struct {
+ 
+ static void dom_preload_cancel_for_test(void);   /* the RAY_SYM_DOMAIN_CANCEL_PRELOAD phase */
+ 
++#if !defined(RAY_OS_WINDOWS) && !defined(RAY_OS_WASM)   /* as its one caller */
+ static void dom_preload_fn(void* raw, uint32_t wid, int64_t c0, int64_t c1) {
+     (void)wid;
+     const dom_pl_ctx_t* x = (const dom_pl_ctx_t*)raw;
+@@ -2152,6 +2153,7 @@ static void dom_preload_fn(void* raw, uint32_t wid, int64_t c0, int64_t c1) {
+     }
+     ray_sys_free(buf);
+ }
++#endif
+ 
+ /* Reads the file of a FILE domain whole into the page cache, in parallel,
+  * when the memory left after it (the RAM limit less the committed heap and

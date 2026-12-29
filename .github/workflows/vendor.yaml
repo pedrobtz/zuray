@@ -1,0 +1,29 @@
+# src/vendor is upstream's tag plus tools/patches/, exactly, and changes only
+# together with its record.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  workflow_dispatch:
+
+name: vendor
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  vendor:
+    if: >-
+      github.event_name != 'pull_request'
+      || contains(github.event.pull_request.labels.*.name, 'full-ci')
+      || !(contains(github.event.pull_request.labels.*.name, 'ci:docs')
+        || contains(github.event.pull_request.labels.*.name, 'ci:minimal')
+        || contains(github.event.pull_request.labels.*.name, 'skip-ci:vendor'))
+    uses: pedrobtz/r-actions/.github/workflows/vendor.yml@v1
+    with:
+      verify: tools/ci/vendor.sh
+      must-update: |
+        src/vendor/PROVENANCE | tools/patches/

@@ -1,0 +1,90 @@
+Subject: Leak a retired symbol table array instead of aborting
+Files: src/table/domain.c
+
+When a symbol file grows, the arrays that covered the old size are put on a
+list and freed with the domain, because a lock-free reader may still hold
+them. If the small list entry itself could not be allocated, the engine called
+abort(), at four places. It is enough to leave the array off the list: it is
+unpublished as before, stays valid for whoever holds it, and leaks once. The
+engine stays correct, so no fatal flag is set.
+
+diff --git a/src/table/domain.c b/src/table/domain.c
+--- a/src/table/domain.c
++++ b/src/table/domain.c
+@@ -2066,32 +2066,19 @@ static bool dom_extend_from_file_locked(ray_sym_domain_t* d, size_t st_size) {
+                 }
+             }
+ 
+-            /* Reverse index + LUT now cover a stale prefix: drop both.
+-             * A retire-OOM here (batch in flight) would keep the stale LUT
+-             * published over the grown count (OOB reads for lock-free
+-             * consumers) — the same corner dom_append_locked hits; mirror
+-             * its loud abort (the count is already published, there is no
+-             * clean undo). */
++            /* Reverse index + LUT now cover a stale prefix: drop both.  One
++             * that cannot be retired (out of memory with a batch in flight)
++             * is unpublished all the same and leaks: a reader that holds it
++             * still reads valid memory, and no new reader finds it. */
+             if (d->buckets) {
+-                if (!dom_drop_buckets_locked(d, d->buckets)) {
+-                    ray_esc_fprintf(stderr, "rayforce: sym domain '%s': OOM retiring "
+-                                    "reverse index after external extend\n",
+-                            d->path ? d->path : "?");
+-                    abort();
+-                }
++                (void)dom_drop_buckets_locked(d, d->buckets);
+                 d->buckets = NULL; d->bucket_mask = 0;
+             }
+             int64_t* lut = atomic_load_explicit(&d->runtime_lut, memory_order_relaxed);
+             if (lut) {
+                 atomic_store_explicit(&d->runtime_lut, NULL, memory_order_release);
+                 atomic_store_explicit(&d->rt_asks, 0, memory_order_relaxed);
+-                if (!dom_drop_locked(d, lut)) {
+-                    ray_esc_fprintf(stderr, "rayforce: sym domain '%s': OOM retiring "
+-                                    "runtime LUT after external extend — cannot "
+-                                    "keep id translation consistent\n",
+-                            d->path ? d->path : "?");
+-                    abort();
+-                }
++                (void)dom_drop_locked(d, lut);
+             }
+             return true;
+         }
+@@ -3316,21 +3303,11 @@ static int64_t dom_append_locked(ray_sym_domain_t* d, uint32_t h,
+ 
+     /* The published LUT (if any) no longer covers the vocabulary: retire
+      * it; the next ray_sym_domain_runtime_lut rebuilds over the grown
+-     * set.  Retire failure (OOM) keeps the stale LUT published — that
+-     * would be a correctness hole, so treat it as append failure...
+-     * except the append IS already published.  Instead leak-by-keeping:
+-     * dom_retire only fails on a 16-byte malloc after we already did
+-     * larger ones — practically unreachable; fall back to NOT clearing
+-     * and accept the stale LUT being rebuilt on next miss is impossible,
+-     * so abort loudly in that corner. */
++     * set.  One that cannot be retired (out of memory) is unpublished all
++     * the same and leaks: a reader that holds it still reads valid memory. */
+     int64_t* lut = atomic_load_explicit(&d->runtime_lut, memory_order_relaxed);
+     if (lut) {
+-        if (!dom_retire(d, lut)) {
+-            ray_esc_fprintf(stderr, "rayforce: sym domain '%s': OOM retiring runtime "
+-                            "LUT after append — cannot keep id translation "
+-                            "consistent\n", d->path ? d->path : "?");
+-            abort();
+-        }
++        (void)dom_retire(d, lut);
+         atomic_store_explicit(&d->runtime_lut, NULL, memory_order_release);
+         atomic_store_explicit(&d->rt_asks, 0, memory_order_relaxed);
+     }
+@@ -3870,11 +3847,7 @@ bool ray_sym_domain_intern_batch(ray_sym_domain_t* dom, int64_t n,
+                  * no longer covers the vocabulary. */
+                 int64_t* lut = atomic_load_explicit(&dom->runtime_lut, memory_order_relaxed);
+                 if (lut) {
+-                    if (!dom_retire(dom, lut)) {
+-                        ray_esc_fprintf(stderr, "rayforce: sym domain '%s': OOM retiring runtime "
+-                                        "LUT after batch append\n", dom->path ? dom->path : "?");
+-                        abort();
+-                    }
++                    (void)dom_retire(dom, lut);
+                     atomic_store_explicit(&dom->runtime_lut, NULL, memory_order_release);
+                     atomic_store_explicit(&dom->rt_asks, 0, memory_order_relaxed);
+                 }

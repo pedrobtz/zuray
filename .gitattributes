@@ -1,0 +1,6 @@
+# LF everywhere: R CMD check notes CRLF in C sources, and bash on the Windows
+# runner cannot run a script that has it.
+* text=auto eol=lf
+# Byte for byte as upstream has them: tools/verify-vendor compares.
+src/vendor/rayforce/** -text linguist-vendored
+tools/patches/*.patch -text

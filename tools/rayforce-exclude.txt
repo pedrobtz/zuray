@@ -1,0 +1,23 @@
+# Upstream files under src/ and include/ that are not vendored, one path per
+# line. Everything else there (.c and .h) is. Read by tools/vendor-tree.sh.
+#
+# The REPL and the program's main(). app/repl.h stays: the engine includes it,
+# and src/zuray_net.c implements what it calls.
+src/app/main.c
+src/app/repl.c
+src/app/term.c
+src/app/term.h
+# The process-wide crash handler, installed only by main().
+src/core/crash.c
+src/core/crash.h
+# IPC, sockets, the poll loops, shared memory, RDMA and multicast (design D4).
+# The headers stay for the same reason as app/repl.h.
+src/core/epoll.c
+src/core/iocp.c
+src/core/ipc.c
+src/core/kqueue.c
+src/core/mcast.c
+src/core/poll.c
+src/core/rdma.c
+src/core/shm.c
+src/core/sock.c

@@ -17,17 +17,20 @@ columns as they are.
 check. Add `(own)` when that workflow is the package's own rather than a
 call to r-actions.
 
-| Check         | Status  | Where |
-| ------------- | ------- | ----- |
-| sanitizers    | gap #3  |       |
-| valgrind      | gap #3  |       |
-| rchk          | gap #3  |       |
-| gctorture     | gap #3  |       |
-| analyzers     | gap #3  |       |
-| alloc-failure | gap #10 |       |
-| mutation      | gap #10 |       |
-| fuzz          | gap #9  |       |
-| fuzz-reach    | gap #9  |       |
+| Check         | Status  | Where              |
+| ------------- | ------- | ------------------ |
+| sanitizers    | done    | native-checks.yaml |
+| valgrind      | done    | native-checks.yaml |
+| rchk          | done    | native-checks.yaml |
+| gctorture     | done    | gctorture.yaml     |
+| analyzers     | done    | native-checks.yaml |
+| alloc-failure | gap #10 |                    |
+| mutation      | gap #10 |                    |
+| fuzz          | gap #9  |                    |
+| fuzz-reach    | gap #9  |                    |
+
+`analyzers` covers the package's own C, not the engine: `-fanalyzer` does not
+finish on it (roadmap, Stage 1).
 
 ## Boundaries
 

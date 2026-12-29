@@ -1,0 +1,42 @@
+Subject: Rename a static function that glibc also declares
+Files: src/ops/datalog.c
+
+glibc's <math.h> declares canonicalize() as a function when _GNU_SOURCE is
+defined or the language is C23, so the static function of that name in
+datalog.c does not compile there. zuray defines _GNU_SOURCE before any header
+(src/zuray_host.h).
+
+diff --git a/src/ops/datalog.c b/src/ops/datalog.c
+--- a/src/ops/datalog.c
++++ b/src/ops/datalog.c
+@@ -2553,7 +2553,7 @@ static ray_t* table_rename_cols(ray_t* tbl, dl_rel_t* target_rel) {
+ }
+ 
+ /* Canonicalize column names to "c0","c1",... Returns new owned table. */
+-static ray_t* canonicalize(ray_t* tbl) {
++static ray_t* dl_canonicalize(ray_t* tbl) {
+     if (!tbl || RAY_IS_ERR(tbl)) return tbl;
+     int64_t nc = ray_table_ncols(tbl);
+     ray_t* out = ray_table_new(nc);
+@@ -2679,7 +2679,7 @@ static ray_t* table_distinct(ray_t* tbl) {
+         return ray_error("domain", "table_distinct: table has %lld cols, exceeds DL_MAX_ARITY=%d",
+                           (long long)ncols, DL_MAX_ARITY);
+ 
+-    ray_t* canonical = canonicalize(tbl);
++    ray_t* canonical = dl_canonicalize(tbl);
+     if (!canonical || RAY_IS_ERR(canonical))
+         return canonical ? canonical : ray_error("memory", "table_distinct: canonicalize");
+ 
+@@ -2728,10 +2728,10 @@ static ray_t* table_antijoin(ray_t* left, ray_t* right) {
+         return ray_error("domain", "table_antijoin: table has %lld cols, exceeds DL_MAX_ARITY=%d",
+                           (long long)ncols, DL_MAX_ARITY);
+ 
+-    ray_t* cl = canonicalize(left);
++    ray_t* cl = dl_canonicalize(left);
+     if (!cl || RAY_IS_ERR(cl))
+         return cl ? cl : ray_error("memory", "table_antijoin: canonicalize left");
+-    ray_t* cr = canonicalize(right);
++    ray_t* cr = dl_canonicalize(right);
+     if (!cr || RAY_IS_ERR(cr)) {
+         ray_release(cl);
+         return cr ? cr : ray_error("memory", "table_antijoin: canonicalize right");

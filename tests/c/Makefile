@@ -1,0 +1,70 @@
+# The C tests, built without R. GNU make, run from src/ so that src/Makevars,
+# which gives the flags and the list of engine files, applies as it is:
+#
+#   make -C src -f ../tests/c/Makefile check            build and run test_host
+#   make -C src -f ../tests/c/Makefile FLAVOUR=sanitize check
+#   make -C src -f ../tests/c/Makefile rfl              the .rfl runner
+#
+# Each flavour has its own objects, under tests/c/build/.
+include Makevars
+
+FLAVOUR ?= plain
+HERE := ../tests/c
+BUILD := $(HERE)/build/$(FLAVOUR)
+CSTD ?= -std=gnu17
+WARN ?= -Wall -pedantic -Wstrict-prototypes
+
+ifeq ($(FLAVOUR),sanitize)
+CFLAGS := -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined \
+  -fno-sanitize-recover=undefined
+else
+# As R compiles a package.
+CFLAGS := -O2 -g -DNDEBUG
+endif
+
+ifeq ($(OS),Windows_NT)
+EXE := .exe
+# The engine recurses deeply; R's own programs have a large stack too.
+LDFLAGS += -Wl,--stack,8388608
+endif
+
+ENGINE := $(addprefix $(BUILD)/,$(filter-out zuray.o,$(OBJECTS)))
+# Two engine files are compiled through a shim that can make them fail.
+SHIMMED := $(BUILD)/vendor/rayforce/src/table/domain.o \
+  $(BUILD)/vendor/rayforce/src/lang/eval.o
+SHIMS := $(BUILD)/domain_shim.o $(BUILD)/eval_shim.o
+
+COMPILE = @mkdir -p $(@D) && $(CC) $(CSTD) $(CFLAGS) $(PKG_CPPFLAGS) -I. $(PKG_CFLAGS)
+LINK = $(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(PKG_LIBS) -lm
+
+all: test_host rfl
+test_host: $(BUILD)/test_host$(EXE)
+rfl: $(BUILD)/rfl$(EXE)
+
+$(BUILD)/test_host$(EXE): $(BUILD)/test_host.o $(SHIMS) $(filter-out $(SHIMMED),$(ENGINE))
+	$(LINK)
+$(BUILD)/rfl$(EXE): $(BUILD)/rfl.o $(ENGINE)
+	$(LINK)
+
+$(BUILD)/vendor/%.o: vendor/%.c zuray_host.h
+	$(COMPILE) -c $< -o $@
+$(BUILD)/zuray_%.o: zuray_%.c zuray_host.h
+	$(COMPILE) $(WARN) -c $< -o $@
+$(BUILD)/%_shim.o: $(HERE)/%_shim.c $(HERE)/shim.h zuray_host.h
+	$(COMPILE) -I$(HERE) -c $< -o $@
+$(BUILD)/domain_shim.o: vendor/rayforce/src/table/domain.c
+$(BUILD)/eval_shim.o: vendor/rayforce/src/lang/eval.c
+$(BUILD)/test_host.o: $(HERE)/test_host.c $(HERE)/shim.h zuray_host.h
+	$(COMPILE) $(WARN) -c $< -o $@
+# rfl.c sees the engine's public header only, and the real stdio.
+$(BUILD)/rfl.o: $(HERE)/rfl.c zuray_host.h
+	@mkdir -p $(@D) && $(CC) $(CSTD) $(CFLAGS) $(WARN) -Ivendor/rayforce/include -c $< -o $@
+
+# One process per case: the fatal flag is for the life of the process.
+check: test_host
+	@$(HERE)/run-tests.sh $(BUILD)/test_host$(EXE)
+
+clean:
+	rm -rf $(HERE)/build
+
+.PHONY: all test_host rfl check clean

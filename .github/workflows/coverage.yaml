@@ -23,5 +23,8 @@ jobs:
       # runner. covr sees only the R code.
       native: true
       native-run: Rscript tools/ci-run-tests.R
+      # Upstream's own suite covers the engine (upstream-suite.yaml).
+      native-exclude: |
+        src/vendor
     permissions:
       contents: write

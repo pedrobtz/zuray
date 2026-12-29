@@ -13,7 +13,7 @@ Its branches are throwaway; Stage 1 rebuilds the work properly.
 | Stage | Title | CI | Issue | Pull request | Done |
 | --- | --- | --- | --- | --- | --- |
 | 0 | [Package identity](#stage-0--package-identity) | quick | [#2](https://github.com/pedrobtz/zuray/issues/2) | [#15](https://github.com/pedrobtz/zuray/pull/15) | 2026-12-29 |
-| 1 | [Vendored engine](#stage-1--vendored-engine) | full | [#3](https://github.com/pedrobtz/zuray/issues/3) | | |
+| 1 | [Vendored engine](#stage-1--vendored-engine) | full | [#3](https://github.com/pedrobtz/zuray/issues/3) | [#16](https://github.com/pedrobtz/zuray/pull/16) | 2026-12-29 |
 | 2 | [Runtime and interrupts](#stage-2--runtime-and-interrupts) | full | [#4](https://github.com/pedrobtz/zuray/issues/4) | | |
 | 3 | [Tables and types](#stage-3--tables-and-types) | full | [#5](https://github.com/pedrobtz/zuray/issues/5) | | |
 | 4 | [Row verbs](#stage-4--row-verbs) | quick | [#6](https://github.com/pedrobtz/zuray/issues/6) | | |
@@ -126,6 +126,34 @@ sources anyone can reproduce, and passes upstream's own query tests.
 
 **Design.** [§4.1](design.md#41-vendoring), [§4.2](design.md#42-build),
 [§4.4](design.md#44-what-crans-compiled-code-checks-flag); D3, D4, D5, D17.
+
+**Deviation (2026-12-29).**
+
+- The engine leaks an array where it aborted for want of memory (patch 0004,
+  four places). Nothing is wrong afterwards, so the fatal flag is not set
+  there, which the test list above asked for.
+- `DESCRIPTION` no longer asks for C17, which Stage 0 added
+  ([§4.2](design.md#42-build)).
+- No compiler caching: the shared workflows have no input for it. They compile
+  with `-j4` where they take an `env` input; lto, valgrind, rchk, analyzers
+  and coverage have none.
+- A file on the list of exceptions stops at its first failing line, so
+  upstream's tests after that line do not run on this build.
+- The analyzers job skips the engine. In 45 minutes `-fanalyzer` finished 34 of
+  its 122 files. It reported three things there, all wrong: a spin lock and a
+  hash probe called infinite loops, and a null pointer that the byte count
+  rules out. The engine has ASan, UBSan and Valgrind instead.
+
+**Quick profile (2026-12-29).** Not under five minutes. Tuned: `-j4`, and
+binaries of the dependencies on R-devel (`tools/ci-binaries.R`). `clang23` went
+from 6m47s to 2m59s. The time reached is 11m33s: UBSan, with gcc and with
+clang, compiles the engine twice. LTO takes 7m56s, because it compiles with one
+process, and R CMD check on Ubuntu 3m54s. Going lower means running UBSan or LTO
+under the full profile only, which was not done.
+
+**For Stage 7.** On Windows the engine cannot create a directory from an
+absolute path on another drive than the current one: `ray_mkdir_p()` starts
+with `CreateDirectory("C:")`, which fails there with "access denied".
 
 ## Stage 2 — Runtime and interrupts
 

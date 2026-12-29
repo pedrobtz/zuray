@@ -1,0 +1,1483 @@
+/*
+ *   Copyright (c) 2025-2026 Anton Kundenko <singaraiona@gmail.com>
+ *   All rights reserved.
+
+ *   Permission is hereby granted, free of charge, to any person obtaining a copy
+ *   of this software and associated documentation files (the "Software"), to deal
+ *   in the Software without restriction, including without limitation the rights
+ *   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ *   copies of the Software, and to permit persons to whom the Software is
+ *   furnished to do so, subject to the following conditions:
+
+ *   The above copyright notice and this permission notice shall be included in all
+ *   copies or substantial portions of the Software.
+
+ *   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ *   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ *   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ *   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ *   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ *   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ *   SOFTWARE.
+ */
+
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE
+#elif !defined(RAY_OS_WINDOWS)
+#define _GNU_SOURCE
+#endif
+#include "core/termesc.h"   /* paths in traces printed escaped (#1935) */
+#include "part.h"
+#include "core/platform.h"   /* ray_env_flag */
+#include "table/table.h"
+#include "store/enccol.h"
+#include "store/encw.h"      /* ray_encw_null_image */
+#include "core/runtime.h"
+#include "mem/sys.h"
+#include "mem/heap.h"
+#include "ops/ops.h"
+#include "ops/hash.h"     /* ray_hash_bytes — the partition cache's key index */
+#include "store/splay.h"
+#include "table/sym.h"
+#include "table/domain.h"
+#include "lang/cal.h"   /* MONTHDAYS, date_leap_year — calendar-date validation */
+#include "core/numparse.h"  /* ray_parse_i64 — overflow-checked integer names */
+#include "lang/format.h"     /* ray_type_name */
+#include <string.h>
+#include <errno.h>
+#include "core/errpath.h"
+/* a path as messages show it: a long one by its tail (#1886) */
+#define EPATH(p) ray_err_path((p), (char[RAY_ERR_PATH_MAX + 1]){0})
+#include <stdio.h>
+#include <stdlib.h>
+#include <inttypes.h>
+#include <dirent.h>
+#include <sys/stat.h>
+
+/* Validate YYYY.MM.DD format: exactly 10 chars, dots at pos 4/7, and a real
+ * calendar date.  A blanket day 01-31 check let calendar-impossible names like
+ * 2024.02.31 through; parse_date_dir then silently normalised them into a
+ * different real day (2024.03.02) — a mislabelled partition key.  Validate the
+ * day against the leap-aware length of its month instead. */
+static bool is_date_text(const char* name) {
+    if (name[4] != '.' || name[7] != '.') return false;
+    for (int i = 0; i < 10; i++) {
+        if (i == 4 || i == 7) continue;
+        if (name[i] < '0' || name[i] > '9') return false;
+    }
+    int year  = (name[0]-'0')*1000 + (name[1]-'0')*100 +
+                (name[2]-'0')*10   + (name[3]-'0');
+    int month = (name[5] - '0') * 10 + (name[6] - '0');
+    int day   = (name[8] - '0') * 10 + (name[9] - '0');
+    if (month < 1 || month > 12 || day < 1) return false;
+    int leap = date_leap_year(year);
+    int dim  = (int)(MONTHDAYS[leap][month] - MONTHDAYS[leap][month - 1]);
+    return day <= dim;
+}
+
+static bool is_date_dir(const char* name) {
+    return strlen(name) == 10 && is_date_text(name);
+}
+
+static int32_t parse_date_dir(const char* name);
+
+/* Parse "YYYY.MM.DD.HH.MM.SS" → nanoseconds since 2000-01-01; false when
+ * the value does not fit int64 (years outside about 1708-2292). */
+static bool parse_ts_dir(const char* name, int64_t* out) {
+    int64_t secs = ((name[11]-'0')*10 + (name[12]-'0')) * 3600
+                 + ((name[14]-'0')*10 + (name[15]-'0')) * 60
+                 +  (name[17]-'0')*10 + (name[18]-'0');
+    int64_t v;
+    return !__builtin_add_overflow((int64_t)parse_date_dir(name) * 86400, secs, &v) &&
+           !__builtin_mul_overflow(v, 1000000000LL, out);
+}
+
+/* Validate YYYY.MM.DD.HH.MM.SS: exactly 19 chars, a real calendar date, a
+ * time of day and a value that fits a TIMESTAMP.  Fixed width, so string
+ * order is chronological. */
+static bool is_ts_dir(const char* name) {
+    if (strlen(name) != 19) return false;
+    if (name[10] != '.' || name[13] != '.' || name[16] != '.') return false;
+    for (int i = 11; i < 19; i++) {
+        if (i == 13 || i == 16) continue;
+        if (name[i] < '0' || name[i] > '9') return false;
+    }
+    if (!is_date_text(name)) return false;
+    int hour = (name[11] - '0') * 10 + (name[12] - '0');
+    int min  = (name[14] - '0') * 10 + (name[15] - '0');
+    int sec  = (name[17] - '0') * 10 + (name[18] - '0');
+    int64_t ns;
+    return hour <= 23 && min <= 59 && sec <= 59 && parse_ts_dir(name, &ns);
+}
+
+/* Digit-only name: integer-shaped.  Names get here through the digit/dot
+ * filter in collect_part_dirs, so a sign never occurs. */
+static bool is_digits(const char* s) {
+    if (!*s) return false;
+    for (; *s; s++)
+        if (*s < '0' || *s > '9') return false;
+    return true;
+}
+
+/* Parse a digit-only partition name into *out; false when its value does not
+ * fit int64_t.  ray_parse_i64 is the overflow-checked parser the tokenizer
+ * and the CSV reader use — a 20-digit name used to be accumulated straight
+ * past INT64_MAX here, signed-overflow UB that wrapped the partition key to
+ * an unrelated number in release and aborts under UBSan. */
+static bool parse_int_dir(const char* s, int64_t* out) {
+    size_t n = strlen(s);
+    return n > 0 && ray_parse_i64(s, n, out) == n;
+}
+
+/* Classify a partition set by its directory names into the MAPCOMMON key
+ * type: all YYYY.MM.DD → DATE; all YYYY.MM.DD.HH.MM.SS → TIMESTAMP; all
+ * digit-only and within int64 → I64; anything else → SYM (opaque names in
+ * string order).
+ *
+ * A digit-only name past int64 in an otherwise all-integer set is
+ * RAY_ERR_CORRUPT with *out_bad = its index rather than a fall-back to SYM:
+ * its intent is unambiguous, and silently retyping the whole set would make
+ * `(== part 2)` match nothing while `(>= part 2)` returned partition 1 too.
+ * In a mixed set every name is an opaque SYM key, so a long digit-only one
+ * is as valid there as any other. */
+static ray_err_t infer_mc_type(char** part_dirs, int64_t part_count,
+                               uint8_t* out_type, int64_t* out_bad) {
+    bool all_date = true, all_ts = true, all_digits = true;
+    int64_t unfit = -1;                  /* first digit-only name past int64 */
+    for (int64_t i = 0; i < part_count && (all_date || all_ts || all_digits); i++) {
+        const char* name = part_dirs[i];
+        if (all_date && !is_date_dir(name)) all_date = false;
+        if (all_ts && !is_ts_dir(name)) all_ts = false;
+        if (all_digits && !is_digits(name)) all_digits = false;
+        int64_t v;
+        if (all_digits && unfit < 0 && !parse_int_dir(name, &v)) unfit = i;
+    }
+    if (all_date) { *out_type = RAY_MC_DATE; return RAY_OK; }
+    if (all_ts) { *out_type = RAY_MC_TIMESTAMP; return RAY_OK; }
+    if (!all_digits) { *out_type = RAY_MC_SYM; return RAY_OK; }
+    if (unfit >= 0) { *out_bad = unfit; return RAY_ERR_CORRUPT; }
+    *out_type = RAY_MC_I64;
+    return RAY_OK;
+}
+
+/* Parse "YYYY.MM.DD" → days since 2000-01-01 (Rayforce epoch).
+ * Uses inverse of Hinnant's civil_from_days algorithm (same as exec.c). */
+static int32_t parse_date_dir(const char* name) {
+    int64_t y = (name[0]-'0')*1000 + (name[1]-'0')*100 +
+                (name[2]-'0')*10   + (name[3]-'0');
+    int64_t m = (name[5]-'0')*10 + (name[6]-'0');
+    int64_t d = (name[8]-'0')*10 + (name[9]-'0');
+    y -= (m <= 2);
+    int64_t era = (y >= 0 ? y : y - 399) / 400;
+    uint64_t yoe = (uint64_t)(y - era * 400);
+    uint64_t doy = (153 * (m > 2 ? (uint64_t)m-3 : (uint64_t)m+9) + 2)/5 + (uint64_t)d - 1;
+    uint64_t doe = yoe*365 + yoe/4 - yoe/100 + doy;
+    return (int32_t)(era * 146097 + (int64_t)doe - 719468 - 10957);
+}
+
+/* --------------------------------------------------------------------------
+ * Partitioned table: date-partitioned directory of splayed tables
+ *
+ * Format:
+ *   db_root/.sym             — global symbol intern table (dotfile so it
+ *                              never collides with a splayed table dir)
+ *   db_root/YYYY.MM.DD/      — partition directories
+ *   db_root/YYYY.MM.DD/table — splayed table per partition
+ *
+ * No symlink check: local-trust file format; path traversal checks
+ * cover main attack vector.
+ * -------------------------------------------------------------------------- */
+
+/* qsort comparators for partition names.  Date names (fixed-width
+ * YYYY.MM.DD) and opaque names sort as strings; an all-integer set sorts by
+ * value, with the name as tie-break so two spellings of one value ("01" and
+ * "1") keep a filesystem-independent order — they load as equal keys, which
+ * the insert validator then reports as corrupt.  Every name of an integer
+ * set passed infer_mc_type's fit check, so the parse here cannot fail. */
+static int name_cmp(const void* a, const void* b) {
+    return strcmp(*(const char* const*)a, *(const char* const*)b);
+}
+
+static int int_name_cmp(const void* a, const void* b) {
+    const char* sa = *(const char* const*)a;
+    const char* sb = *(const char* const*)b;
+    int64_t va = 0, vb = 0;
+    parse_int_dir(sa, &va);
+    parse_int_dir(sb, &vb);
+    if (va != vb) return va < vb ? -1 : 1;
+    return strcmp(sa, sb);
+}
+
+/* --------------------------------------------------------------------------
+ * collect_part_dirs — scan db_root for partition directories
+ *
+ * Collects directory names that match digit/dot pattern, classifies the set
+ * (*out_mc_type: RAY_MC_DATE / TIMESTAMP / I64 / SYM) and sorts it into partition-key
+ * order — by value for an integer set, else by name.  Every consumer relies
+ * on that order: ray_read_parted emits the MAPCOMMON keys in it (and query
+ * paths take DATE keys as ascending), ray_parted_tables and ray_parted_fill
+ * read the "most recent" partition as the LAST one.  By name, 10 sorted
+ * before 2 and the last of 1..12 was "9": I64 keys came out unordered and a
+ * table first added in partition 12 was invisible to .db.parted.tables.
+ * The symfile (".sym") and its lock are dotfiles, and partition names are
+ * digit/dot-only, so neither is ever picked up here.
+ * Returns NULL on success (count may be 0: an empty or non-parted root),
+ * else the error object to hand back to the caller.
+ * Caller must free each entry with ray_sys_free and the array itself.
+ * -------------------------------------------------------------------------- */
+
+static ray_t* collect_part_dirs(const char* db_root, char*** out_dirs,
+                                int64_t* out_count, uint8_t* out_mc_type) {
+    if (out_mc_type) *out_mc_type = RAY_MC_SYM;
+    DIR* d = opendir(db_root);
+    if (!d)
+        return ray_error("io", "parted %s: cannot enumerate partition directories", db_root);
+
+    char** part_dirs = NULL;
+    int64_t part_count = 0;
+    int64_t part_cap = 0;
+    ray_err_t err = RAY_OK;
+
+    struct dirent* ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (ent->d_name[0] == '.') continue;
+
+        /* Partition directory name format validation is intentionally loose:
+         * accepts any sequence of digits and dots (e.g. "2024.01.15").
+         * Invalid entries fail during splay load and are caught there. */
+        bool valid = (ent->d_name[0] != '\0');
+        for (const char* c = ent->d_name; *c; c++) {
+            if (*c == '.' || (*c >= '0' && *c <= '9')) continue;
+            valid = false; break;
+        }
+        if (!valid) continue;
+
+        if (part_count >= part_cap) {
+            part_cap = part_cap == 0 ? 16 : part_cap * 2;
+            char** tmp = (char**)ray_realloc_raw(part_dirs, (size_t)part_cap * sizeof(char*));
+            if (!tmp) { err = RAY_ERR_OOM; break; }
+            part_dirs = tmp;
+        }
+        size_t len = strlen(ent->d_name);
+        char* dup = (char*)ray_alloc_raw(len + 1);
+        if (!dup) { err = RAY_ERR_OOM; break; }
+        memcpy(dup, ent->d_name, len + 1);
+        part_dirs[part_count++] = dup;
+    }
+    closedir(d);
+
+    if (err != RAY_OK) {
+        for (int64_t i = 0; i < part_count; i++) ray_free_raw(part_dirs[i]);
+        ray_free_raw(part_dirs);
+        return ray_error(ray_err_code_str(err),
+            "parted %s: cannot enumerate partition directories", db_root);
+    }
+
+    if (part_count == 0) {
+        /* Directory opened fine but holds no partition directories — an
+         * EMPTY (or non-parted) db, not an I/O failure.  Report success
+         * with a zero count and let each caller decide what "empty" means
+         * (tables/fill → empty result; get → error, nothing to read). */
+        ray_free_raw(part_dirs);
+        *out_dirs = NULL;
+        *out_count = 0;
+        return NULL;
+    }
+
+    /* Classify, then sort into key order (see above).  A digit-only name
+     * past int64 in an otherwise integer set is a key of no type: fail
+     * naming it rather than hand every consumer a silently retyped set. */
+    uint8_t mc_type = RAY_MC_SYM;
+    int64_t bad = 0;
+    if (infer_mc_type(part_dirs, part_count, &mc_type, &bad) != RAY_OK) {
+        ray_t* e = ray_error("corrupt",
+            "parted %s: partition directory %s: integer name does not fit int64",
+            db_root, part_dirs[bad]);
+        for (int64_t i = 0; i < part_count; i++) ray_free_raw(part_dirs[i]);
+        ray_free_raw(part_dirs);
+        return e;
+    }
+    qsort(part_dirs, (size_t)part_count, sizeof(char*),
+          mc_type == RAY_MC_I64 ? int_name_cmp : name_cmp);
+
+    *out_dirs = part_dirs;
+    *out_count = part_count;
+    if (out_mc_type) *out_mc_type = mc_type;
+    return NULL;
+}
+
+/* --------------------------------------------------------------------------
+ * ray_null_fill — `rows` cells of `type`'s null on the heap (part.h).  It is
+ * the segment of a column a ragged partition lacks only where generation 2
+ * cannot hold the type (LIST, or a big-endian host); otherwise it is the
+ * fill one chunk of the lazy segment is encoded from (missing_seg), and the
+ * group's plain stand-in for that segment (group.c, grp_synth_plain).
+ * -------------------------------------------------------------------------- */
+ray_t* ray_null_fill(int8_t type, int64_t rows, struct ray_sym_domain_s* dom) {
+    if (type == RAY_LIST) {
+        ray_t* l = ray_list_new(rows);
+        if (!l || RAY_IS_ERR(l)) return l ? l : ray_error("oom", NULL);
+        ray_t** e = (ray_t**)ray_data(l);
+        for (int64_t i = 0; i < rows; i++) e[i] = RAY_NULL_OBJ;   /* arena object: no ref */
+        l->len = rows;
+        return l;
+    }
+    ray_t* v = type == RAY_SYM ? ray_sym_vec_new(RAY_SYM_W8, rows) : ray_vec_new(type, rows);
+    if (!v || RAY_IS_ERR(v)) return v ? v : ray_error("oom", NULL);
+    v->len = rows;
+    void* p = ray_data(v);
+    switch (type) {
+        case RAY_F64:
+            for (int64_t i = 0; i < rows; i++) ((double*)p)[i] = NULL_F64;
+            break;
+        case RAY_F32:
+            for (int64_t i = 0; i < rows; i++) ((float*)p)[i] = NULL_F32;
+            break;
+        case RAY_I64: case RAY_TIMESPAN: case RAY_TIMESTAMP:
+            for (int64_t i = 0; i < rows; i++) ((int64_t*)p)[i] = NULL_I64;
+            break;
+        case RAY_I32: case RAY_DATE: case RAY_TIME:
+            for (int64_t i = 0; i < rows; i++) ((int32_t*)p)[i] = NULL_I32;
+            break;
+        case RAY_I16:
+            for (int64_t i = 0; i < rows; i++) ((int16_t*)p)[i] = NULL_I16;
+            break;
+        case RAY_SYM: case RAY_STR: case RAY_GUID:     /* id 0, the empty string, the zero GUID */
+        case RAY_BOOL: case RAY_U8:
+            memset(p, 0, (size_t)rows * ray_sym_elem_size(type, v->attrs));
+            break;
+        default:
+            ray_release(v);
+            return ray_error("nyi", "parted: a partition lacks a column of type %s", ray_type_name(type));
+    }
+    if (type != RAY_BOOL && type != RAY_U8 && rows > 0) v->attrs |= RAY_ATTR_HAS_NULLS;
+    if (type == RAY_SYM && dom) {
+        ray_sym_domain_retain(dom);
+        v->sym_domain = dom;          /* the fresh vector holds the immortal runtime domain: no release */
+    }
+    return v;
+}
+
+/* --------------------------------------------------------------------------
+ * missing_seg — the segment of a column a ragged partition lacks: `rows`
+ * rows of the column's null, so every column of a parted table has the
+ * table's row count, segment by segment, and a consumer never meets a
+ * missing segment (#724).
+ *
+ * Every type generation 2 stores gets a lazy all-null segment: a
+ * generation-2 RAY_ENCCOL over an in-memory image (ray_encw_null_image, an
+ * anonymous mapping the enccol owns and unmaps), so opening costs about
+ * n_chunks x (64 B + one chunk body) of mapped memory — 11.5 KiB per 65536
+ * rows of I64, ~18 MB per 100M rows where a heap fill held 800 MB — and the
+ * rows decode only when a query reads them, like any encoded segment (its
+ * directory answers null presence without a decode).  The image is the file
+ * the generation-2 writer writes for ray_null_fill's vector, so its
+ * materialization is that vector: the same nulls and attrs (HAS_NULLS on
+ * every nullable type), SYM over `dom`.  The segment is marked synthetic:
+ * generation inheritance treats it as the plain fill it stands for (a save
+ * without a compress option over a generation-0 or fresh destination writes
+ * generation 0, as the heap fill did).  The image is never a file: a save
+ * re-encodes it through the writers.  LIST (and every type on a
+ * host without generation 2) keeps the heap fill: rows x element size,
+ * held for the table's lifetime.  `what` names the segment in errors.
+ * -------------------------------------------------------------------------- */
+static ray_t* missing_seg(int8_t type, int64_t rows, struct ray_sym_domain_s* dom, const char* what) {
+    if (!ray_enc_gen2_supported() || !ray_encw_type_supported(type))
+        return ray_null_fill(type, rows, dom);
+    ray_t* fill = ray_null_fill(type, rows < RAY_ENC_CHUNK ? rows : RAY_ENC_CHUNK, dom);
+    if (!fill || RAY_IS_ERR(fill)) return fill ? fill : ray_error("oom", NULL);
+    void* img = NULL; size_t size = 0;
+    ray_err_t e = ray_encw_null_image(type, fill->attrs, rows, 0, ray_data(fill), &img, &size);
+    ray_release(fill);
+    if (e != RAY_OK) return ray_error(ray_err_code_str(e), "%s: null segment", what);
+    ray_t* v = ray_enccol_open(img, size, what, type == RAY_SYM ? dom : NULL, false);
+    if (v && !RAY_IS_ERR(v)) ray_enccol_set_synthetic(v);   /* inherits as plain (colwrite.c) */
+    return v;
+}
+
+/* --------------------------------------------------------------------------
+ * Partition reuse across mounts
+ *
+ * ray_read_parted used to open every partition of the table from scratch
+ * on every call.  A process that follows a database another process
+ * appends to has to call it again to see a new or replaced partition, and
+ * at a few microseconds per column file an unchanged root of twenty
+ * thousand files cost a tenth of a second per call before any row was
+ * read.  Loaded partition tables are therefore kept here, keyed by the
+ * partition's table path, and reused while the directory they were read
+ * from is the one on disk.
+ *
+ * A table behind .current was read from a published generation, which no
+ * writer of the engine changes once .current names it: a save or an append
+ * writes a new generation and moves .current.  Its identity is the resolved
+ * generation path plus the device, inode, size, mtime and ctime of the
+ * generation directory and of its .d, two stats however many columns it
+ * has.  A copy relinked under the same path has another directory inode, and
+ * a name a prune freed and a later writer took again is another directory
+ * with another .d.  A file edited in place inside a published generation by
+ * something other than the engine is not noticed until .current moves; the
+ * storage guide says not to do that.  A table without .current (written in
+ * place by its first write) keeps the signature of .d and of every column
+ * file, since the next in-place write may rewrite any of them.
+ *
+ * Symbol columns must also use the domain opened for this mount (in
+ * particular, a missing .sym must not be hidden by reuse).
+ *
+ * Ownership is thread-local: ray_t reference counts are not atomic on
+ * ordinary callers.  Each thread keeps at most RAY_PART_CACHE_MAX tables
+ * (1024; RAY_PART_CACHE_MAX in the environment, read once, sets another
+ * count, and 0 sets none); the least recently mounted are evicted first.
+ * GC, symbol-domain opens and the next mount discard entries whose columns
+ * have no users outside the cache.  Heap abandon/destroy releases the rest
+ * before the heap changes owner or is unmapped.
+ *
+ * A mount looks up, replaces and evicts one entry per partition, so none of
+ * these walks the cache: entries are chained by key hash, and a recency
+ * list runs from the newest (a hit moves its entry there) to the oldest
+ * (the eviction's).  A cyclic pass over more partitions than the cap holds
+ * hits nothing, but then costs the loads and no more.
+ * -------------------------------------------------------------------------- */
+
+typedef struct {
+    uint64_t dev;
+    uint64_t ino;
+    uint64_t size;
+    int64_t  mtime_s;
+    int64_t  mtime_ns;
+    int64_t  ctime_s;
+    int64_t  ctime_ns;
+} part_file_sig_t;
+
+typedef struct part_cache_entry_s {
+    char*            key;       /* "<root>/<partition>/<table>" as mounted */
+    char*            resolved;  /* generation directory the table came from */
+    ray_t*           tbl;       /* the loaded splayed table; one ref held here */
+    part_file_sig_t* sigs;      /* see part_sig_path */
+    int64_t          nsigs;
+    bool             gen;       /* resolved through .current */
+    uint64_t         seq;       /* the last mount that touched this entry */
+    uint64_t         hash;      /* ray_hash_bytes of key */
+    struct part_cache_entry_s* chain;   /* next in the same bucket */
+    struct part_cache_entry_s* newer;   /* recency list, toward g_part_newest */
+    struct part_cache_entry_s* older;   /* toward g_part_oldest */
+} part_cache_entry_t;
+
+#define RAY_PART_CACHE_MAX 1024
+static RAY_TLS part_cache_entry_t** g_part_buckets;   /* g_part_nbuckets chains */
+static RAY_TLS size_t g_part_nbuckets;                /* a power of two; 0 when empty */
+static RAY_TLS part_cache_entry_t* g_part_newest;
+static RAY_TLS part_cache_entry_t* g_part_oldest;
+static RAY_TLS uint64_t g_part_seq;
+static RAY_TLS size_t g_part_count;
+
+/* The cap is per thread but one setting for the process: -1 until the
+ * environment is read. */
+static _Atomic(int64_t) g_part_cap = -1;
+
+static int64_t part_cache_cap(void) {
+    int64_t cap = atomic_load_explicit(&g_part_cap, memory_order_relaxed);
+    if (cap >= 0) return cap;
+    cap = RAY_PART_CACHE_MAX;
+    const char* e = getenv("RAY_PART_CACHE_MAX");
+    if (e && *e >= '0' && *e <= '9') {   /* a decimal count; anything else keeps the default */
+        char* end = NULL;
+        unsigned long long v = strtoull(e, &end, 10);
+        if (end && *end == '\0' && v <= (unsigned long long)INT64_MAX) cap = (int64_t)v;
+    }
+    int64_t unread = -1;   /* a setter that ran meanwhile wins */
+    atomic_compare_exchange_strong(&g_part_cap, &unread, cap);
+    return atomic_load_explicit(&g_part_cap, memory_order_relaxed);
+}
+
+int64_t ray_parted_cache_set_max(int64_t max) {
+    int64_t was = part_cache_cap();
+    atomic_store_explicit(&g_part_cap, max < 0 ? -1 : max, memory_order_relaxed);
+    return was;
+}
+
+static bool part_file_sig(const char* path, part_file_sig_t* out) {
+    struct stat st;
+    if (stat(path, &st) != 0) return false;
+    out->dev  = (uint64_t)st.st_dev;
+    out->ino  = (uint64_t)st.st_ino;
+    out->size = (uint64_t)st.st_size;
+#if defined(__APPLE__)
+    out->mtime_s  = (int64_t)st.st_mtimespec.tv_sec;
+    out->mtime_ns = (int64_t)st.st_mtimespec.tv_nsec;
+    out->ctime_s = (int64_t)st.st_ctimespec.tv_sec;
+    out->ctime_ns = (int64_t)st.st_ctimespec.tv_nsec;
+#elif defined(RAY_OS_WINDOWS)
+    out->mtime_s  = (int64_t)st.st_mtime;
+    out->mtime_ns = 0;
+    out->ctime_s = (int64_t)st.st_ctime;
+    out->ctime_ns = 0;
+#else
+    out->mtime_s  = (int64_t)st.st_mtim.tv_sec;
+    out->mtime_ns = (int64_t)st.st_mtim.tv_nsec;
+    out->ctime_s = (int64_t)st.st_ctim.tv_sec;
+    out->ctime_ns = (int64_t)st.st_ctim.tv_nsec;
+#endif
+    return true;
+}
+
+static bool part_sig_eq(const part_file_sig_t* a, const part_file_sig_t* b) {
+    return a->dev == b->dev && a->ino == b->ino && a->size == b->size &&
+           a->mtime_s == b->mtime_s && a->mtime_ns == b->mtime_ns &&
+           a->ctime_s == b->ctime_s && a->ctime_ns == b->ctime_ns;
+}
+
+/* Path of signature slot i.  A published generation: the generation
+ * directory, then its schema file.  A table written in place: the schema
+ * file, then the table's columns. */
+static bool part_sig_path(const char* resolved, ray_t* tbl, bool gen, int64_t i,
+                          char* out, size_t out_sz) {
+    int n;
+    if (gen && i == 0) {
+        n = snprintf(out, out_sz, "%s", resolved);
+    } else if (gen ? i == 1 : i == 0) {
+        n = snprintf(out, out_sz, "%s/.d", resolved);
+    } else {
+        ray_t* name = ray_sym_str(ray_table_col_name(tbl, i - 1));
+        if (!name || RAY_IS_ERR(name)) return false;
+        n = snprintf(out, out_sz, "%s/%.*s", resolved,
+                     (int)ray_str_len(name), ray_str_ptr(name));
+    }
+    return n > 0 && (size_t)n < out_sz;
+}
+
+static int64_t part_nsigs(ray_t* tbl, bool gen) {
+    return gen ? 2 : 1 + ray_table_ncols(tbl);
+}
+
+static bool part_sigs_take(const char* resolved, ray_t* tbl, bool gen,
+                           part_file_sig_t* sigs, int64_t n) {
+    char path[1100];
+    for (int64_t i = 0; i < n; i++) {
+        if (!part_sig_path(resolved, tbl, gen, i, path, sizeof(path))) return false;
+        if (!part_file_sig(path, &sigs[i])) return false;
+    }
+    return true;
+}
+
+/* Every file the entry was taken from is still the same file. */
+static bool part_entry_current(const part_cache_entry_t* e) {
+    char path[1100];
+    part_file_sig_t now;
+    for (int64_t i = 0; i < e->nsigs; i++) {
+        if (!part_sig_path(e->resolved, e->tbl, e->gen, i, path, sizeof(path))) return false;
+        if (!part_file_sig(path, &now)) return false;
+        if (!part_sig_eq(&now, &e->sigs[i])) return false;
+    }
+    return true;
+}
+
+/* key, resolved and sigs live in the entry's own block. */
+static void part_entry_free(part_cache_entry_t* e) {
+    if (!e) return;
+    if (e->tbl) ray_release(e->tbl);
+    ray_free_raw(e);
+}
+
+/* Describe a freshly loaded partition.  NULL when it cannot be described
+ * (a path too long, a file already gone): the load is still returned to
+ * the caller, it just is not kept.  One block from the thread's heap (the
+ * cache is cleared before the heap goes): past the cap every mount of a
+ * partition loads it and evicts another, and a mapping per entry and per
+ * string made each miss cost more than the load. */
+static part_cache_entry_t* part_entry_new(const char* key, const char* resolved,
+                                          ray_t* tbl, bool gen) {
+    int64_t n = part_nsigs(tbl, gen);
+    size_t kl = strlen(key) + 1, rl = strlen(resolved) + 1;
+    size_t sz = sizeof(part_cache_entry_t) + (size_t)n * sizeof(part_file_sig_t);
+    part_cache_entry_t* e = (part_cache_entry_t*)ray_calloc_raw(sz + kl + rl);
+    if (!e) return NULL;
+    e->sigs     = (part_file_sig_t*)(e + 1);
+    e->nsigs    = n;
+    e->gen      = gen;
+    e->key      = (char*)e + sz;
+    e->resolved = e->key + kl;
+    memcpy(e->key, key, kl);
+    memcpy(e->resolved, resolved, rl);
+    if (!part_sigs_take(resolved, tbl, gen, e->sigs, n)) {
+        part_entry_free(e);
+        return NULL;
+    }
+    e->tbl = tbl;
+    ray_retain(tbl);
+    return e;
+}
+
+static part_cache_entry_t* part_cache_find(const char* key, uint64_t hash) {
+    if (!g_part_nbuckets) return NULL;
+    for (part_cache_entry_t* e = g_part_buckets[hash & (g_part_nbuckets - 1)]; e; e = e->chain)
+        if (e->hash == hash && strcmp(e->key, key) == 0) return e;
+    return NULL;
+}
+
+/* Room for one more entry at no more than one per bucket.  False only when
+ * there is no table at all; a table that cannot grow serves, chains longer. */
+static bool part_cache_reserve(void) {
+    if (g_part_count < g_part_nbuckets) return true;
+    size_t n = g_part_nbuckets ? g_part_nbuckets * 2 : 64;
+    part_cache_entry_t** b = (part_cache_entry_t**)ray_calloc_raw(n * sizeof(*b));
+    if (!b) return g_part_nbuckets != 0;
+    for (size_t i = 0; i < g_part_nbuckets; i++) {
+        for (part_cache_entry_t* e = g_part_buckets[i], *next; e; e = next) {
+            next = e->chain;
+            e->chain = b[e->hash & (n - 1)];
+            b[e->hash & (n - 1)] = e;
+        }
+    }
+    ray_free_raw(g_part_buckets);
+    g_part_buckets = b;
+    g_part_nbuckets = n;
+    return true;
+}
+
+static void part_cache_push_newest(part_cache_entry_t* e) {
+    e->newer = NULL;
+    e->older = g_part_newest;
+    if (g_part_newest) g_part_newest->newer = e; else g_part_oldest = e;
+    g_part_newest = e;
+}
+
+static void part_cache_unlink_recency(part_cache_entry_t* e) {
+    if (e->newer) e->newer->older = e->older; else g_part_newest = e->older;
+    if (e->older) e->older->newer = e->newer; else g_part_oldest = e->newer;
+    e->newer = e->older = NULL;
+}
+
+/* After part_cache_reserve. */
+static void part_cache_insert(part_cache_entry_t* e) {
+    part_cache_entry_t** b = &g_part_buckets[e->hash & (g_part_nbuckets - 1)];
+    e->chain = *b;
+    *b = e;
+    part_cache_push_newest(e);
+    g_part_count++;
+}
+
+static void part_cache_remove(part_cache_entry_t* e) {
+    for (part_cache_entry_t** pp = &g_part_buckets[e->hash & (g_part_nbuckets - 1)];
+         *pp; pp = &(*pp)->chain) {
+        if (*pp == e) { *pp = e->chain; break; }
+    }
+    part_cache_unlink_recency(e);
+    g_part_count--;
+    part_entry_free(e);
+}
+
+/* Only the owning thread visits or releases its cached objects.  An empty
+ * cache gives its table back too. */
+static void part_cache_drop(bool (*keep)(const part_cache_entry_t*, const void*),
+                            const void* ctx) {
+    for (part_cache_entry_t* e = g_part_newest, *older; e; e = older) {
+        older = e->older;
+        if (!keep(e, ctx)) part_cache_remove(e);
+    }
+    if (g_part_count == 0 && g_part_buckets) {
+        ray_free_raw(g_part_buckets);
+        g_part_buckets = NULL;
+        g_part_nbuckets = 0;
+    }
+}
+
+static bool part_keep_used(const part_cache_entry_t* e, const void* ctx) {
+    (void)ctx;
+    if (ray_atomic_load(&e->tbl->rc) > 1) return true;
+    for (int64_t i = 0; i < ray_table_ncols(e->tbl); i++) {
+        ray_t* col = ray_table_slot_idx(e->tbl, i);   /* the slot itself: never decoded */
+        if (col && ray_atomic_load(&col->rc) > 1) return true;
+    }
+    return false;
+}
+
+void ray_parted_cache_prune(void) {
+    part_cache_drop(part_keep_used, NULL);
+}
+
+static bool part_domain_matches(ray_t* tbl, struct ray_sym_domain_s* dom) {
+    for (int64_t i = 0; i < ray_table_ncols(tbl); i++) {
+        ray_t* col = ray_table_slot_idx(tbl, i);   /* the slot itself: never decoded */
+        if (!col) continue;
+        if (col->type == RAY_ENCCOL) {
+            ray_enccol_t* e = ray_enccol_of(col);
+            if (e && e->type == RAY_SYM && e->dom != dom) return false;
+        } else if (col->type == RAY_SYM && ray_sym_vec_domain(col) != dom) {
+            return false;
+        }
+    }
+    return true;
+}
+
+#ifdef DEBUG
+static RAY_TLS void (*g_part_after_load)(const char*, void*);
+static RAY_TLS void* g_part_after_load_ctx;
+
+void ray_parted_test_after_load(void (*fn)(const char* path, void* ctx), void* ctx) {
+    g_part_after_load = fn;
+    g_part_after_load_ctx = ctx;
+}
+#endif
+
+/* Open one partition's table for mount `seq`: the kept table when the
+ * partition is unchanged, otherwise a fresh load that replaces whatever
+ * was kept for this path.  Errors come back exactly as from
+ * ray_read_splayed_dom. */
+static ray_t* part_open(const char* path, struct ray_sym_domain_s* dom,
+                        uint64_t seq, bool* reused) {
+    *reused = false;
+    char resolved[1024];
+    if (ray_splay_resolve_dir(path, resolved, sizeof(resolved)) != RAY_OK)
+        return ray_read_splayed_dom(path, dom);   /* the loader reports it */
+    /* Resolved elsewhere than the table directory: through .current. */
+    bool gen = strcmp(resolved, path) != 0;
+
+    uint64_t hash = ray_hash_bytes(path, strlen(path));
+    part_cache_entry_t* e = part_cache_find(path, hash);
+    if (e && strcmp(e->resolved, resolved) == 0 &&
+        part_domain_matches(e->tbl, dom) && part_entry_current(e)) {
+        e->seq = seq;
+        part_cache_unlink_recency(e);
+        part_cache_push_newest(e);
+        ray_t* tbl = e->tbl;
+        ray_retain(tbl);
+        *reused = true;
+        return tbl;
+    }
+    /* changed, if kept: replaced below once the fresh load succeeds */
+
+    /* A generation's signature does not depend on the table: taken before
+     * the load too, so that the kept one describes the directory read. */
+    part_file_sig_t before[2];
+    bool described = gen && part_sigs_take(resolved, NULL, true, before, 2);
+
+    ray_t* tbl = ray_read_splayed_dom(path, dom);
+    if (!tbl || RAY_IS_ERR(tbl)) return tbl;
+#ifdef DEBUG
+    if (g_part_after_load) g_part_after_load(path, g_part_after_load_ctx);
+#endif
+    if (gen && !described) return tbl;
+
+    /* Keep it only if the generation did not move during the load; the
+     * table and the signature must describe the same directory. */
+    char now[1024];
+    if (ray_splay_resolve_dir(path, now, sizeof(now)) != RAY_OK ||
+        strcmp(now, resolved) != 0)
+        return tbl;
+    part_cache_entry_t* fresh = part_entry_new(path, resolved, tbl, gen);
+    if (!fresh) return tbl;
+    if (gen && !(part_sig_eq(&fresh->sigs[0], &before[0]) &&
+                 part_sig_eq(&fresh->sigs[1], &before[1]))) {
+        part_entry_free(fresh);
+        return tbl;
+    }
+
+    /* Looked up again: the load may have pruned the entry found above. */
+    part_cache_entry_t* old = part_cache_find(path, hash);
+    if (old) part_cache_remove(old);
+    if (!part_cache_reserve()) {
+        part_entry_free(fresh);
+        return tbl;
+    }
+    fresh->seq = seq;
+    fresh->hash = hash;
+    part_cache_insert(fresh);
+    /* Never the fresh entry: it is the newest of at least two.  The count
+     * widens rather than the cap narrowing: where size_t is 32 bits, a cap
+     * of 2^32 would otherwise read as 0 and evict the fresh entry too. */
+    int64_t cap = part_cache_cap();
+    while (cap > 0 && (uint64_t)g_part_count > (uint64_t)cap)
+        part_cache_remove(g_part_oldest);
+    return tbl;
+}
+
+/* After a complete mount of <db_root>/<table_name>: drop the entries of
+ * that table the mount did not touch — partitions that are gone. */
+typedef struct { const char* root; const char* table; uint64_t seq; } part_sweep_t;
+static bool part_keep_touched(const part_cache_entry_t* e, const void* ctx) {
+    const part_sweep_t* s = (const part_sweep_t*)ctx;
+    size_t rl = strlen(s->root), tl = strlen(s->table), kl = strlen(e->key);
+    /* "<db_root>/<one directory>/<table_name>" */
+    bool ours = kl > rl + tl + 2 &&
+                strncmp(e->key, s->root, rl) == 0 && e->key[rl] == '/' &&
+                strcmp(e->key + kl - tl, s->table) == 0 &&
+                e->key[kl - tl - 1] == '/' &&
+                memchr(e->key + rl + 1, '/', kl - tl - rl - 2) == NULL;
+    return !ours || e->seq == s->seq;
+}
+static void part_cache_sweep(const char* db_root, const char* table_name,
+                             uint64_t seq) {
+    part_sweep_t s = { db_root, table_name, seq };
+    part_cache_drop(part_keep_touched, &s);
+}
+
+static bool part_keep_none(const part_cache_entry_t* e, const void* ctx) {
+    (void)e; (void)ctx;
+    return false;
+}
+
+void ray_parted_cache_clear(void) {
+    part_cache_drop(part_keep_none, NULL);
+}
+
+/* --------------------------------------------------------------------------
+ * ray_read_parted — zero-copy open of a partitioned table
+ *
+ * Builds parted columns (RAY_PARTED_BASE + base_type) where each segment
+ * is an mmap'd vector from ray_read_splayed. Also builds a MAPCOMMON column
+ * with partition key names and row counts.  No segment is missing: a
+ * partition lacking a tail column gets a segment of nulls of its row count
+ * (missing_seg: a lazy all-null encoded segment, O(chunks) bytes at open),
+ * so every column's segment p has MAPCOMMON row count p.
+ * -------------------------------------------------------------------------- */
+
+ray_t* ray_read_parted(const char* db_root, const char* table_name) {
+    if (!db_root || !table_name) return ray_error("io", "parted load: no root or table name");
+    bool trace = ray_env_flag("RAY_CSV_TRACE");
+    if (trace)
+        ray_esc_fprintf(stderr, "parted.get: root=%s table=%s\n", db_root, table_name);
+
+    /* Validate table_name: no path separators or traversal */
+    if (strchr(table_name, '/') || strchr(table_name, '\\') ||
+        strstr(table_name, "..") || table_name[0] == '.')
+        return ray_error("io", "parted load: table name '%s' must be a plain name (no '/', '..' or leading '.')", EPATH(table_name));
+
+    /* Release unused domains before opening a possibly rebuilt root. */
+    ray_parted_cache_prune();
+
+    /* Build sym_path. */
+    char sym_path[1024];
+    int sn = snprintf(sym_path, sizeof(sym_path), "%s/.sym", db_root);
+    if (sn < 0 || (size_t)sn >= sizeof(sym_path))
+        return ray_error("io", "parted load \"%s\": the symfile path is too long", EPATH(db_root));
+
+    /* Open root/sym ONCE as the shared FILE domain for every partition's
+     * SYM columns (sym-domain spec: partitions have no own symfiles; the
+     * parted view is index-coherent by construction).  Tables without
+     * RAY_SYM columns never produce a symfile, so a missing root-level
+     * symfile is normal — the loud "sym" error fires only if a SYM
+     * column is actually encountered (store/col.c). */
+    uint64_t seq = ++g_part_seq;
+    struct ray_sym_domain_s* dom = NULL;
+    struct stat sym_st;
+    if (stat(sym_path, &sym_st) == 0) {
+        dom = ray_sym_domain_open(sym_path);
+        if (!dom) {
+            part_cache_sweep(db_root, table_name, seq);
+            return ray_error("corrupt",
+                "symfile %s: unreadable or not a symfile", sym_path);
+        }
+    }
+
+    /* Scan db_root for partition directories (the ".sym" dotfile is skipped);
+     * the set comes back in key order together with its MAPCOMMON key type. */
+    char** part_dirs = NULL;
+    int64_t part_count = 0;
+    uint8_t mc_type = RAY_MC_SYM;
+    ray_t* collect_err = collect_part_dirs(db_root, &part_dirs, &part_count, &mc_type);
+    if (collect_err) {
+        if (trace)
+            fprintf(stderr, "parted.get: collect dirs failed err=%s\n",
+                    ray_err_code(collect_err));
+        if (dom) ray_sym_domain_release(dom);
+        part_cache_sweep(db_root, table_name, seq);
+        return collect_err;
+    }
+    int64_t reused_n = 0;
+
+    /* No partitions: there is no named table to read.  Unlike
+     * .db.parted.tables (which lists nothing), reading data from an empty
+     * or non-parted root is a genuine error. */
+    if (part_count <= 0) {
+        part_cache_sweep(db_root, table_name, seq);
+        if (dom) ray_sym_domain_release(dom);
+        return ray_error("io", "parted %s: no partition directories", db_root);
+    }
+
+    /* Open each partition via ray_read_splayed */
+    ray_t* part_err = NULL;
+    ray_t** part_tables = (ray_t**)ray_sys_alloc((size_t)part_count * sizeof(ray_t*));
+    if (!part_tables) goto fail_dirs;
+    memset(part_tables, 0, (size_t)part_count * sizeof(ray_t*));
+
+    char path[1024];
+    for (int64_t p = 0; p < part_count; p++) {
+        /* Cancellation checkpoint (per partition — each loads a whole splayed
+         * table).  part_tables[p] is still NULL; the fail_tables ladder
+         * releases already-loaded partitions, part_dirs and the sym domain. */
+        if (ray_interrupted()) {
+            part_err = ray_error("cancel", "interrupted");
+            goto fail_tables;
+        }
+        int pn = snprintf(path, sizeof(path), "%s/%s/%s", db_root, part_dirs[p], table_name);
+        if (pn < 0 || (size_t)pn >= sizeof(path)) {
+            part_tables[p] = NULL;
+            part_err = ray_error("range", "parted %s: partition path %s/%s too long",
+                                 db_root, part_dirs[p], table_name);
+            goto fail_tables;
+        }
+        /* Resolve the generation before refreshing the shared symbol domain.
+         * ray_read_splayed_dom reopens the cached domain by path, so symbols
+         * appended by a concurrent publisher are visible before columns load.
+         * An unchanged partition comes back from the previous mount. */
+        bool reused = false;
+        part_tables[p] = part_open(path, dom, seq, &reused);
+        if (reused) reused_n++;
+        if (!part_tables[p] || RAY_IS_ERR(part_tables[p])) {
+            if (trace)
+                ray_esc_fprintf(stderr, "parted.get: splayed load failed part=%" PRId64 " path=%s err=%s\n",
+                        p, path,
+                        part_tables[p] && RAY_IS_ERR(part_tables[p])
+                            ? ray_err_code(part_tables[p]) : "io");
+            /* Propagate the partition's error verbatim — the loud "sym"
+             * error (SYM columns + no root/sym) must not degrade to a
+             * generic "io". */
+            part_err = part_tables[p]; /* error objects survive release */
+            part_tables[p] = NULL;
+            goto fail_tables;
+        }
+    }
+
+    /* Every partition is open: forget the ones this root no longer has. */
+    part_cache_sweep(db_root, table_name, seq);
+    if (trace)
+        fprintf(stderr, "parted.get: parts=%" PRId64 " reused=%" PRId64 "\n",
+                part_count, reused_n);
+
+    /* Get schema from first partition */
+    int64_t ncols = ray_table_ncols(part_tables[0]);
+    if (ncols <= 0) {
+        if (trace)
+            fprintf(stderr, "parted.get: empty first partition\n");
+        part_err = ray_error("corrupt",
+            "parted %s: first partition %s/%s has no columns",
+            db_root, part_dirs[0], table_name);
+        goto fail_tables;
+    }
+    if (trace)
+        fprintf(stderr, "parted.get: ncols=%" PRId64 "\n", ncols);
+
+    /* Cross-partition schema validation: column association is by INDEX
+     * (see the data-column loop below), so every column a partition has
+     * must match the first partition's name and type at the same index.
+     * A partition MAY have fewer columns — the missing tail reads as
+     * segments of nulls (supported ragged mode, missing_seg) — but
+     * never more, and never a
+     * renamed/retyped column (silent mis-association otherwise).  SYM
+     * index width (attrs) may legally differ per partition — partitions
+     * written at different dictionary sizes carry different index
+     * widths; compare types only. */
+    for (int64_t p = 1; p < part_count; p++) {
+        int64_t ncols_p = ray_table_ncols(part_tables[p]);
+        if (ncols_p > ncols) {
+            part_err = ray_error("corrupt",
+                "parted %s: partition %s/%s has %lld columns, "
+                "expected at most %lld (from %s)",
+                db_root, part_dirs[p], table_name,
+                (long long)ncols_p, (long long)ncols, part_dirs[0]);
+            goto fail_tables;
+        }
+        for (int64_t c = 0; c < ncols_p; c++) {
+            int64_t n0 = ray_table_col_name(part_tables[0], c);
+            int64_t np = ray_table_col_name(part_tables[p], c);
+            ray_col_meta_t m0, mp;
+            bool h0 = ray_table_col_meta_idx(part_tables[0], c, &m0);
+            bool hp = ray_table_col_meta_idx(part_tables[p], c, &mp);
+            if (n0 != np || !h0 || !hp || m0.type != mp.type) {
+                ray_t* na = ray_sym_str(np);
+                part_err = ray_error("corrupt",
+                    "parted %s: partition %s/%s column %lld ('%.*s') "
+                    "does not match partition %s (name/type mismatch)",
+                    db_root, part_dirs[p], table_name, (long long)c,
+                    na ? (int)ray_str_len(na) : 1,
+                    na ? ray_str_ptr(na) : "?", part_dirs[0]);
+                goto fail_tables;
+            }
+        }
+    }
+
+    /* Build result table: 1 MAPCOMMON + ncols data columns */
+    ray_t* result = ray_table_new(ncols + 2);
+    if (!result || RAY_IS_ERR(result)) goto fail_tables;
+
+    /* ---- MAPCOMMON column (first) ---- */
+    {
+        /* key_values type matches inferred partition key type */
+        int8_t kv_type = (mc_type == RAY_MC_DATE)      ? RAY_DATE
+                       : (mc_type == RAY_MC_TIMESTAMP) ? RAY_TIMESTAMP
+                       : (mc_type == RAY_MC_I64)       ? RAY_I64
+                       :                                RAY_SYM;
+        ray_t* key_values = ray_vec_new(kv_type, part_count);
+        ray_t* row_counts = ray_vec_new(RAY_I64, part_count);
+        if (!key_values || RAY_IS_ERR(key_values) ||
+            !row_counts || RAY_IS_ERR(row_counts)) {
+            if (key_values && !RAY_IS_ERR(key_values)) ray_release(key_values);
+            if (row_counts && !RAY_IS_ERR(row_counts)) ray_release(row_counts);
+            ray_release(result);
+            goto fail_tables;
+        }
+
+        int64_t* rc_data = (int64_t*)ray_data(row_counts);
+        if (mc_type == RAY_MC_DATE) {
+            int32_t* kv_data = (int32_t*)ray_data(key_values);
+            for (int64_t p = 0; p < part_count; p++) {
+                kv_data[p] = parse_date_dir(part_dirs[p]);
+                rc_data[p] = ray_table_nrows(part_tables[p]);
+            }
+        } else if (mc_type == RAY_MC_TIMESTAMP) {
+            int64_t* kv_data = (int64_t*)ray_data(key_values);
+            for (int64_t p = 0; p < part_count; p++) {
+                parse_ts_dir(part_dirs[p], &kv_data[p]);   /* fit checked by is_ts_dir */
+                rc_data[p] = ray_table_nrows(part_tables[p]);
+            }
+        } else if (mc_type == RAY_MC_I64) {
+            int64_t* kv_data = (int64_t*)ray_data(key_values);
+            for (int64_t p = 0; p < part_count; p++) {
+                parse_int_dir(part_dirs[p], &kv_data[p]);
+                rc_data[p] = ray_table_nrows(part_tables[p]);
+            }
+        } else {
+            int64_t* kv_data = (int64_t*)ray_data(key_values);
+            for (int64_t p = 0; p < part_count; p++) {
+                kv_data[p] = ray_sym_intern(part_dirs[p], strlen(part_dirs[p]));
+                rc_data[p] = ray_table_nrows(part_tables[p]);
+            }
+        }
+        key_values->len = part_count;
+        row_counts->len = part_count;
+
+        ray_t* mapcommon = ray_alloc(2 * sizeof(ray_t*));
+        if (!mapcommon || RAY_IS_ERR(mapcommon)) {
+            ray_release(key_values);
+            ray_release(row_counts);
+            ray_release(result);
+            goto fail_tables;
+        }
+        mapcommon->type = RAY_MAPCOMMON;
+        mapcommon->len = 2;
+        mapcommon->attrs = mc_type;
+        memset(mapcommon->aux, 0, 16);
+
+        ray_t** mc_ptrs = (ray_t**)ray_data(mapcommon);
+        mc_ptrs[0] = key_values;  ray_retain(key_values);
+        mc_ptrs[1] = row_counts;  ray_retain(row_counts);
+
+        const char* mc_name = (mc_type == RAY_MC_DATE) ? "date" : "part";
+        int64_t part_name_id = ray_sym_intern(mc_name, strlen(mc_name));
+        result = ray_table_add_col(result, part_name_id, mapcommon);
+        if (!result || RAY_IS_ERR(result)) {
+            ray_release(mapcommon);
+            ray_release(key_values);
+            ray_release(row_counts);
+            goto fail_tables;
+        }
+
+        ray_release(mapcommon);
+        ray_release(key_values);
+        ray_release(row_counts);
+    }
+
+    /* ---- Data columns (after MAPCOMMON) ---- */
+    for (int64_t c = 0; c < ncols; c++) {
+        int64_t name_id = ray_table_col_name(part_tables[0], c);
+        ray_col_meta_t m0;
+        if (!ray_table_col_meta_idx(part_tables[0], c, &m0)) continue;
+
+        ray_t* parted = ray_alloc((size_t)part_count * sizeof(ray_t*));
+        if (!parted || RAY_IS_ERR(parted)) {
+            if (trace)
+                fprintf(stderr, "parted.get: alloc failed col=%" PRId64 "\n", c);
+            ray_release(result);
+            goto fail_tables;
+        }
+        parted->type = RAY_PARTED_BASE + m0.type;
+        parted->len = part_count;
+        parted->attrs = 0;
+        memset(parted->aux, 0, 16);
+
+        /* Segments are the slot objects themselves, encoded or plain, never
+         * decoded here: a decode failure surfaces on materialization. */
+        bool any_enc = false;
+        ray_t** segs = (ray_t**)ray_data(parted);
+        memset(segs, 0, (size_t)part_count * sizeof(ray_t*));
+        for (int64_t p = 0; p < part_count; p++) {
+            ray_t* seg = ray_table_get_col_enc_idx(part_tables[p], c);
+            if (seg) any_enc = true;
+            else seg = ray_table_col_idx(part_tables[p], c);   /* plain slot: a lookup */
+            if (seg && !RAY_IS_ERR(seg)) {
+                ray_retain(seg);
+                segs[p] = seg;
+                continue;
+            }
+            /* Ragged: partition p lacks this tail column.  Its rows read
+             * as the column's nulls, so the column has the MAPCOMMON row
+             * count of every partition. */
+            if (!seg) {
+                char what[1200];
+                ray_t* na = ray_sym_str(name_id);
+                snprintf(what, sizeof what, "%s/%s/%s/%.*s (absent: nulls)", db_root, part_dirs[p],
+                         table_name, na ? (int)ray_str_len(na) : 1, na ? ray_str_ptr(na) : "?");
+                seg = missing_seg(m0.type, ray_table_nrows(part_tables[p]), dom, what);
+                if (seg && !RAY_IS_ERR(seg) && seg->type == RAY_ENCCOL) any_enc = true;
+            }
+            if (!seg || RAY_IS_ERR(seg)) {
+                ray_release(parted);                           /* releases the filled segs */
+                ray_release(result);
+                part_err = seg ? seg : ray_error("oom", NULL);
+                goto fail_tables;
+            }
+            segs[p] = seg;
+        }
+        ray_t* slot = parted;
+        if (any_enc) {
+            slot = ray_enccol_parted_new(parted);
+            ray_release(parted);
+            if (!slot || RAY_IS_ERR(slot)) {
+                ray_release(result);
+                part_err = slot ? slot : ray_error("oom", NULL);
+                goto fail_tables;
+            }
+        }
+        result = ray_table_add_col(result, name_id, slot);
+        ray_release(slot);
+        if (!result || RAY_IS_ERR(result)) goto fail_tables;
+    }
+
+    /* Release partition sub-tables (segment vectors survive via retain) */
+    for (int64_t p = 0; p < part_count; p++) {
+        if (part_tables[p]) ray_release(part_tables[p]);
+        ray_free_raw(part_dirs[p]);
+    }
+    ray_sys_free(part_tables);
+    ray_free_raw(part_dirs);
+    if (dom) ray_sym_domain_release(dom); /* columns hold their own refs */
+
+    return result;
+
+fail_tables:
+    if (trace)
+        fprintf(stderr, "parted.get: failed\n");
+    for (int64_t p = 0; p < part_count; p++) {
+        if (part_tables[p] && !RAY_IS_ERR(part_tables[p]))
+            ray_release(part_tables[p]);
+    }
+    ray_sys_free(part_tables);
+
+fail_dirs:
+    for (int64_t p = 0; p < part_count; p++)
+        ray_free_raw(part_dirs[p]);
+    ray_free_raw(part_dirs);
+    if (dom) ray_sym_domain_release(dom);
+
+    return part_err ? part_err : ray_error("io", "parted load \"%s\": no partition of table '%s' could be read", EPATH(db_root), table_name);
+}
+
+/* --------------------------------------------------------------------------
+ * collect_table_dirs — list the splayed-table subdirectories (those carrying
+ * a `.d` schema) of ONE partition directory `pdir`, as a sorted array of
+ * malloc'd names.  Caller frees each name and the array.  Returns RAY_OK
+ * (count may be 0), RAY_ERR_IO if pdir can't be opened, or RAY_ERR_OOM.
+ * -------------------------------------------------------------------------- */
+static ray_err_t collect_table_dirs(const char* pdir, char*** out_names,
+                                    int64_t* out_count) {
+    *out_names = NULL;
+    *out_count = 0;
+    DIR* d = opendir(pdir);
+    if (!d) return RAY_ERR_IO;
+
+    char** names = NULL;
+    int64_t count = 0, cap = 0;
+    ray_err_t oom = RAY_OK;
+    struct dirent* ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (ent->d_name[0] == '.') continue;   /* ".", "..", and the ".sym" dotfile */
+        char tdir[1024];
+        int dn = snprintf(tdir, sizeof(tdir), "%s/%s", pdir, ent->d_name);
+        if (dn < 0 || (size_t)dn >= sizeof(tdir)) continue;
+        if (!ray_splay_has_schema(tdir)) continue; /* not a table */
+        if (count >= cap) {
+            int64_t ncap = cap == 0 ? 16 : cap * 2;
+            char** tmp = (char**)ray_realloc_raw(names, (size_t)ncap * sizeof(char*));
+            if (!tmp) { oom = RAY_ERR_OOM; break; }
+            names = tmp; cap = ncap;
+        }
+        size_t len = strlen(ent->d_name);
+        char* dup = (char*)ray_alloc_raw(len + 1);
+        if (!dup) { oom = RAY_ERR_OOM; break; }
+        memcpy(dup, ent->d_name, len + 1);
+        names[count++] = dup;
+    }
+    closedir(d);
+
+    if (oom != RAY_OK) {
+        for (int64_t i = 0; i < count; i++) ray_free_raw(names[i]);
+        ray_free_raw(names);
+        return RAY_ERR_OOM;
+    }
+
+    /* Deterministic order. */
+    for (int64_t i = 0; i + 1 < count; i++)
+        for (int64_t j = i + 1; j < count; j++)
+            if (strcmp(names[i], names[j]) > 0) {
+                char* t = names[i]; names[i] = names[j]; names[j] = t;
+            }
+
+    *out_names = names;
+    *out_count = count;
+    return RAY_OK;
+}
+
+/* Does partition `part` contain splayed table `tname` (i.e. a `.d` schema)? */
+static bool partition_has_table(const char* db_root, const char* part,
+                                const char* tname) {
+    char tdir[1024];
+    int n = snprintf(tdir, sizeof(tdir), "%s/%s/%s", db_root, part, tname);
+    if (n < 0 || (size_t)n >= sizeof(tdir)) return false;
+    return ray_splay_has_schema(tdir);
+}
+
+/* Build a 0-row table with the same column names and types as `tmpl`. */
+static ray_t* empty_table_like(ray_t* tmpl) {
+    int64_t ncols = ray_table_ncols(tmpl);
+    ray_t* out = ray_table_new(ncols);
+    if (!out || RAY_IS_ERR(out)) return out ? out : ray_error("oom", NULL);
+    for (int64_t c = 0; c < ncols; c++) {
+        ray_col_meta_t m;
+        if (!ray_table_col_meta_idx(tmpl, c, &m)) { ray_release(out); return ray_error("type", "empty_table_like: null column"); }
+        ray_t* ecol = NULL;
+        if (m.type == RAY_LIST) {
+            ecol = ray_list_new(0);
+        } else if (m.type == RAY_TABLE || m.type == RAY_DICT) {
+            int64_t name_id = ray_table_col_name(tmpl, c);
+            ray_t* name = ray_sym_str(name_id);
+            const char* name_ptr = name ? ray_str_ptr(name) : "?";
+            int name_len = name ? (int)ray_str_len(name) : 1;
+            const char* type_name = m.type == RAY_TABLE ? "TABLE" : "DICT";
+            ray_release(out);
+            return ray_error("nyi", "empty_table_like: column '%.*s' has unsupported nested type %s",
+                             name_len, name_ptr, type_name);
+        } else {
+            ecol = ray_vec_new(m.type, 0);
+        }
+        if (!ecol || RAY_IS_ERR(ecol)) { ray_release(out); return ecol ? ecol : ray_error("oom", NULL); }
+        ray_t* nout = ray_table_add_col(out, ray_table_col_name(tmpl, c), ecol);
+        ray_release(ecol);
+        if (!nout || RAY_IS_ERR(nout)) return nout ? nout : ray_error("oom", NULL);   /* out consumed by add_col (#1864) */
+        out = nout;
+    }
+    return out;
+}
+
+/* --------------------------------------------------------------------------
+ * ray_parted_tables — list the table names under a parted db root
+ *
+ * Table names are the splayed-table subdirectories of a partition (those
+ * carrying a `.d` schema).  We read them from the LAST (sorted) partition:
+ * partition dirs sort ascending (e.g. by date), so the last is the most
+ * recent and reflects the current table set — a table added in a later
+ * partition would be invisible if we only looked at the first/oldest.
+ * Returns a sorted RAY_SYM vector suitable for ray_read_parted, or an error.
+ * -------------------------------------------------------------------------- */
+ray_t* ray_parted_tables(const char* db_root) {
+    if (!db_root || !*db_root) return ray_error("io", "parted tables: no root");
+
+    char** part_dirs = NULL;
+    int64_t part_count = 0;
+    ray_t* e = collect_part_dirs(db_root, &part_dirs, &part_count, NULL);
+    if (e) return e;
+    if (part_count <= 0) {
+        /* Existing-but-empty (or non-parted) root → no tables.  Return an
+         * empty SYM vector rather than an error: a freshly-created db root
+         * has zero tables, and that's a friendlier answer than failing. */
+        ray_free_raw(part_dirs);
+        ray_t* empty = ray_vec_new(RAY_SYM, 0);
+        return empty ? empty : ray_error("oom", NULL);
+    }
+
+    /* Only the last (most recent) partition is needed; release the rest. */
+    char pdir[1024];
+    int pn = snprintf(pdir, sizeof(pdir), "%s/%s", db_root, part_dirs[part_count - 1]);
+    for (int64_t p = 0; p < part_count; p++) ray_free_raw(part_dirs[p]);
+    ray_free_raw(part_dirs);
+    if (pn < 0 || (size_t)pn >= sizeof(pdir))
+        return ray_error("range", "parted %s: partition path too long", db_root);
+
+    char** names = NULL;
+    int64_t count = 0;
+    ray_err_t te = collect_table_dirs(pdir, &names, &count);
+    if (te != RAY_OK)
+        return ray_error(ray_err_code_str(te),
+            "parted %s: cannot read partition %s", db_root, pdir);
+
+    ray_t* result = ray_vec_new(RAY_SYM, count);
+    if (!result || RAY_IS_ERR(result)) {
+        for (int64_t i = 0; i < count; i++) ray_free_raw(names[i]);
+        ray_free_raw(names);
+        return result ? result : ray_error("oom", NULL);
+    }
+    result->len = count;
+    int64_t* out = (int64_t*)ray_data(result);
+    for (int64_t i = 0; i < count; i++) {
+        out[i] = ray_sym_intern(names[i], strlen(names[i]));
+        ray_free_raw(names[i]);
+    }
+    ray_free_raw(names);
+    return result;
+}
+
+/* --------------------------------------------------------------------------
+ * ray_parted_fill — fill missing tables across a parted db's partitions.
+ *
+ * For every table that appears in ANY partition, ensure every partition has
+ * it: a partition missing the table gets an EMPTY copy whose schema is taken
+ * from the most recent partition that does have it (the same canonical-schema
+ * convention ray_parted_tables / ray_read_parted use).  This keeps queries
+ * that span partitions from failing on a partition where a table is absent.
+ *
+ * Returns a sorted RAY_SYM vector of the partition names that were filled
+ * (empty vector when nothing needed fixing), or an error.
+ * -------------------------------------------------------------------------- */
+ray_t* ray_parted_fill(const char* db_root) {
+    if (!db_root || !*db_root) return ray_error("io", "parted fill: no root");
+
+    char** part_dirs = NULL;
+    int64_t part_count = 0;
+    ray_t* e = collect_part_dirs(db_root, &part_dirs, &part_count, NULL);
+    if (e) return e;
+    if (part_count <= 0) {
+        /* Empty (or non-parted) root → nothing to fill.  Matches the
+         * "empty vector when nothing needed fixing" contract, so a fill on
+         * a fresh db root is a friendly no-op rather than an error. */
+        ray_free_raw(part_dirs);
+        ray_t* empty = ray_vec_new(RAY_SYM, 0);
+        return empty ? empty : ray_error("oom", NULL);
+    }
+
+    /* Shared root symfile — pass to load/save so SYM columns intern against
+     * the one vocabulary.  NULL when the DB is symbol-free (no <root>/.sym). */
+    char sym_buf[1024];
+    const char* sym_path = NULL;
+    int sn = snprintf(sym_buf, sizeof(sym_buf), "%s/.sym", db_root);
+    if (sn > 0 && (size_t)sn < sizeof(sym_buf)) {
+        struct stat sst;
+        if (stat(sym_buf, &sst) == 0) sym_path = sym_buf;
+    }
+
+    /* Union of table names across all partitions. */
+    char** all = NULL;
+    int64_t all_count = 0, all_cap = 0;
+    uint8_t* fixed = (uint8_t*)ray_calloc_raw((size_t)((size_t)part_count) * (1));
+    ray_err_t err = fixed ? RAY_OK : RAY_ERR_OOM;
+    char cause[256] = {0};
+
+    for (int64_t p = 0; p < part_count && err == RAY_OK; p++) {
+        char pdir[1024];
+        int pn = snprintf(pdir, sizeof(pdir), "%s/%s", db_root, part_dirs[p]);
+        if (pn < 0 || (size_t)pn >= sizeof(pdir)) { err = RAY_ERR_RANGE; break; }
+        char** names = NULL;
+        int64_t cnt = 0;
+        ray_err_t te = collect_table_dirs(pdir, &names, &cnt);
+        if (te != RAY_OK) { err = te; break; }
+        for (int64_t i = 0; i < cnt; i++) {
+            bool seen = false;
+            for (int64_t k = 0; k < all_count; k++)
+                if (strcmp(all[k], names[i]) == 0) { seen = true; break; }
+            if (seen) { ray_free_raw(names[i]); continue; }
+            if (all_count >= all_cap) {
+                int64_t nc = all_cap == 0 ? 16 : all_cap * 2;
+                char** tmp = (char**)ray_realloc_raw(all, (size_t)nc * sizeof(char*));
+                if (!tmp) { err = RAY_ERR_OOM; ray_free_raw(names[i]); continue; }
+                all = tmp; all_cap = nc;
+            }
+            all[all_count++] = names[i];   /* transfer ownership */
+        }
+        ray_free_raw(names);
+    }
+
+    /* For each table: template = last partition with it; fill the rest. */
+    for (int64_t t = 0; t < all_count && err == RAY_OK; t++) {
+        const char* tname = all[t];
+        int64_t templ = -1;
+        for (int64_t p = part_count - 1; p >= 0; p--)
+            if (partition_has_table(db_root, part_dirs[p], tname)) { templ = p; break; }
+        if (templ < 0) continue;            /* unreachable (it's in the union) */
+
+        ray_t* empty_tbl = NULL;            /* built lazily on first miss */
+        for (int64_t p = 0; p < part_count && err == RAY_OK; p++) {
+            if (partition_has_table(db_root, part_dirs[p], tname)) continue;
+
+            if (!empty_tbl) {
+                char tdir[1024];
+                int tn = snprintf(tdir, sizeof(tdir), "%s/%s/%s",
+                                  db_root, part_dirs[templ], tname);
+                if (tn < 0 || (size_t)tn >= sizeof(tdir)) { err = RAY_ERR_RANGE; break; }
+                ray_t* full = ray_read_splayed(tdir, sym_path);
+                if (!full || RAY_IS_ERR(full)) {
+                    err = full ? ray_err_from_obj(full) : RAY_ERR_OOM;
+                    const char* detail = ray_err_msg(full);
+                    snprintf(cause, sizeof(cause), "table %s (partition %s): %s",
+                             tname, part_dirs[templ],
+                             detail && *detail ? detail : "template read failed");
+                    if (full) ray_error_free(full);
+                    break;
+                }
+                empty_tbl = empty_table_like(full);
+                ray_release(full);
+                if (!empty_tbl || RAY_IS_ERR(empty_tbl)) {
+                    err = empty_tbl ? ray_err_from_obj(empty_tbl) : RAY_ERR_OOM;
+                    const char* detail = ray_err_msg(empty_tbl);
+                    snprintf(cause, sizeof(cause), "table %s: %s", tname,
+                             detail && *detail ? detail : "empty table construction failed");
+                    if (empty_tbl) ray_error_free(empty_tbl);
+                    empty_tbl = NULL;
+                    break;
+                }
+            }
+
+            char ptdir[1024];
+            int ptn = snprintf(ptdir, sizeof(ptdir), "%s/%s/%s",
+                               db_root, part_dirs[p], tname);
+            if (ptn < 0 || (size_t)ptn >= sizeof(ptdir)) { err = RAY_ERR_RANGE; break; }
+            ray_err_t se = ray_splay_save(empty_tbl, ptdir, sym_path);
+            if (se != RAY_OK) {
+                err = se;
+                snprintf(cause, sizeof(cause), "table %s (partition %s): save failed",
+                         tname, part_dirs[p]);
+                break;
+            }
+            fixed[p] = 1;
+        }
+        if (empty_tbl) ray_release(empty_tbl);
+    }
+
+    /* Build the sorted SYM result of fixed partition names. */
+    ray_t* result = NULL;
+    if (err == RAY_OK) {
+        int64_t nfixed = 0;
+        for (int64_t p = 0; p < part_count; p++) if (fixed[p]) nfixed++;
+        result = ray_vec_new(RAY_SYM, nfixed);
+        if (!result || RAY_IS_ERR(result)) { err = RAY_ERR_OOM; }
+        else {
+            result->len = nfixed;
+            int64_t* out = (int64_t*)ray_data(result);
+            int64_t w = 0;
+            for (int64_t p = 0; p < part_count; p++)
+                if (fixed[p]) out[w++] = ray_sym_intern(part_dirs[p], strlen(part_dirs[p]));
+        }
+    }
+
+    for (int64_t i = 0; i < all_count; i++) ray_free_raw(all[i]);
+    ray_free_raw(all);
+    for (int64_t p = 0; p < part_count; p++) ray_free_raw(part_dirs[p]);
+    ray_free_raw(part_dirs);
+    ray_free_raw(fixed);
+
+    if (err != RAY_OK) {
+        if (result && !RAY_IS_ERR(result)) ray_release(result);
+        if (cause[0])
+            return ray_error(ray_err_code_str(err), "parted %s: fill failed: %s",
+                             db_root, cause);
+        return ray_error(ray_err_code_str(err), "parted %s: fill failed", db_root);
+    }
+    return result;
+}

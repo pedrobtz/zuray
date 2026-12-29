@@ -152,28 +152,38 @@ AOF storage are compiled but not exposed in v0.1.0 (Q3, Q4).
 ### 4.1 Vendoring
 
 `src/vendor/rayforce/` holds `src/` and `include/` from tag v3.6.0 (commit
-`518d7d12c8da06692a547f38dbd5879ed4662f18`, 2026-12-14), without
-`src/app/` (the REPL and `main`) and without the networking listed in
-D4. `tools/vendor.sh` copies the tree in and applies the patches in
-`tools/patches/`. `src/vendor/PROVENANCE` records the tag, the commit and
-the patches applied (D17).
+`518d7d12c8da06692a547f38dbd5879ed4662f18`, 2026-12-14), without the
+files in `tools/rayforce-exclude.txt`: the REPL and `main` in `src/app/`,
+the networking listed in D4, and `core/crash.c`, whose signal handlers
+nothing in the package would call. `tools/vendor.sh` copies the tree in and
+applies the patches in `tools/patches/`. `src/vendor/PROVENANCE` records the
+tag, the commit, a digest of the files taken and the patches applied (D17).
+`tools/verify-vendor` rebuilds the tree from upstream and compares.
 
 v3.6.0 needs the same kinds of patch as v3.0.2 and carries two more
 releases of fixes. It is about 347,000 lines, against 240,000. The spike's
 source package is 4 MB. Installed, it takes 6.1 MB on Windows, 6.8 MB on
-macOS and 30.2 MB on Linux, where the cause was not investigated (probably
-debug symbols).
+macOS and 30.2 MB on Linux. The Linux size is debug information: R compiles
+with `-g` there and keeps it in the library, 24 MB of it (measured 2026-12-29;
+without it the library is 7.4 MB). `R CMD check` reports the size as INFO, not
+as a NOTE, so nothing is done about it.
 
 The networking can be left out, but `ops/system.c` and others still refer
-to it. One small file of stubs supplies the missing symbols. Stubbing
-`ray_ipc_decompress` means that compressed journals cannot be read.
+to it. One small file of stubs, `src/zuray_net.c`, supplies the missing
+symbols. Stubbing `ray_ipc_decompress` means that compressed journals cannot
+be read.
 
 ### 4.2 Build
 
-`src/Makevars` and `src/Makevars.win` list the objects and pass only
-`-I`, `-D`, `-include` and `-pthread`. `DESCRIPTION` asks for C17 with
-`SystemRequirements: USE_C17`. R's checks flag any `-O`, `-f`, `-m` or
-`-std` flag in `PKG_CFLAGS`, so neither upstream's `-march=native` nor its
+`src/Makevars` lists the objects and passes only `-I`, `-include` and
+`-pthread`. It serves Windows too: every macro the engine needs is in
+`src/zuray_host.h`, the header put in front of each file (2026-12-29).
+`DESCRIPTION` does not ask for a C standard (2026-12-29; the spike used
+`USE_C17`). The engine is C17 and compiles cleanly as C23 too, R's default,
+with GCC 16 and with clang. With `USE_C17`, R takes the compiler and its flags
+from `CC17` and `C17FLAGS`. The shared analyzer and UBSan jobs set only `CC` and
+`CFLAGS`, so they did not work. R's checks flag any `-O`, `-f`, `-m` or `-std`
+flag in `PKG_CFLAGS`, so neither upstream's `-march=native` nor its
 per-file strict floating-point flags (`FP_STRICT_*`) carry over. Without
 them, sums and means were bit-identical to upstream's release build, and
 `dev` and `var` differed by about 1e-13 relative. One risk remains: gcc on
@@ -182,7 +192,7 @@ aarch64 may fuse multiply-adds in `enc_alp.c`.
 Windows needs small patches, because upstream has no Windows CI and its
 port has drifted: `timegm`, a variable named `far`, a missing include, and
 unguarded `sysconf`, `madvise` and `pread`. It also needs
-`_WIN32_WINNT=0x0A00` and `_FILE_OFFSET_BITS=64`. On Linux,
+`_WIN32_WINNT=0x0A00` and `_FILE_OFFSET_BITS=64`, which the header sets. On Linux,
 `canonicalize` in `datalog.c` clashes with glibc and is renamed.
 
 ### 4.3 Runtime and global state
@@ -212,17 +222,21 @@ and Windows (§9).
 
 - **`exit()`**, in `lang/syscmd.c` and `ops/builtins.c`: returns an error
   instead, as upstream's own fuzzing build does.
-- **`abort()`**, in `lang/eval.c`, `table/domain.c` and `ops/query.c`:
+- **`abort()`**, in `lang/eval.c`, `mem/heap.c` and `table/domain.c`:
   never replaced by `Rf_error()`. Some sites hold a lock, and a worker
-  thread can reach some of them. The out-of-memory sites keep the old
-  array, which is leaked but still valid for its readers. The others set a
-  sticky failure flag and request an interrupt, and the R error is raised
-  once the engine has returned.
+  thread can reach some of them. Three sites set a sticky failure flag and
+  request an interrupt, and the R error is raised once the engine has
+  returned. The four out-of-memory sites in `table/domain.c` leave the old
+  array off the list of things to free: it leaks, but stays valid for its
+  readers. They do not set the flag, because the engine stays correct
+  (2026-12-29). The calls left in the tree are inside `#ifdef DEBUG`.
 - **`stdout` and `stderr`**: a header added with `-include` redirects them
-  to a host sink, with no edits to upstream's files. Text from a worker is
-  queued, and the main thread prints it.
-- **`signal()` and `sigaction()`** remain only in `core/crash.c`, which
-  nothing in the package calls.
+  to a queue, with no edits to upstream's files. Text from every thread is
+  queued, the main thread's too, and R prints it once the engine has
+  returned. Printing in R can jump out, on an interrupt or a broken
+  `sink()`, and must not do so through the engine's frames (2026-12-29).
+- **`signal()` and `sigaction()`** were only in `core/crash.c`, which is
+  not vendored.
 - **`getenv()`** in `core/pool.c` is allowed. The thread count is set from
   R (§2, item 6).
 - **`system()` and `popen()`** are not flagged. `ray_eval()` disables

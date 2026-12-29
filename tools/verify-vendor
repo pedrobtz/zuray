@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Verify that src/vendor/rayforce is the pinned upstream commit plus exactly
+# the patches in tools/patches/, and that what the package says about it in
+# other places agrees. Run from the package root; CI runs it on every pull
+# request (vendor.yaml).
+#
+#   tools/verify-vendor            the gate
+#   tools/verify-vendor --canary   leave out each patch in turn and change one
+#                                  vendored byte: every one must be reported
+set -euo pipefail
+. tools/vendor-tree.sh
+
+PROV=src/vendor/PROVENANCE
+field() { awk -v k="  $1:" 'index($0, k) == 1 {print $NF}' "$PROV"; }
+VERSION=$(field Version)
+COMMIT=$(field Commit)
+
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+FAILURES="$WORK/failures"
+: > "$FAILURES"
+fail() { echo "FAIL: $*" >> "$FAILURES"; }
+
+got=$(fetch_upstream "$VERSION" "$WORK")
+[ "$got" = "$COMMIT" ] || fail "tag v$VERSION is commit $got upstream, PROVENANCE records $COMMIT"
+import_tree "$WORK/upstream" "$WORK/pristine"
+got=$(tree_digest "$WORK/pristine")
+[ "$got" = "$(field SHA-256)" ] || fail "the imported files have SHA-256 $got, PROVENANCE records $(field SHA-256)"
+
+# compare_tree <expected tree> <actual tree>: build products are ignored,
+# because R builds in place.
+compare_tree() { diff -rq -x '*.o' -x '*.d' "$1" "$2"; }
+
+ls tools/patches | grep '\.patch$' > "$WORK/present"
+awk '/^  Local patches:/ {on = 1; next} on && /\.patch$/ {print $1; next} on {exit}' "$PROV" > "$WORK/listed"
+
+if [ "${1:-}" = --canary ]; then
+  missed=0
+  while read -r p; do
+    grep -vxF "$p" "$WORK/present" > "$WORK/fewer" || true
+    rm -rf "$WORK/tree"; cp -R "$WORK/pristine" "$WORK/tree"
+    # A later patch that no longer applies without this one is a detection too.
+    if apply_patches "$WORK/tree" "$WORK/fewer" 2> /dev/null &&
+      compare_tree "$WORK/tree" src/vendor/rayforce > /dev/null; then
+      echo "CANARY FAILED: verification passes without $p" >&2; missed=1
+    fi
+  done < "$WORK/present"
+  rm -rf "$WORK/tree"; cp -R src/vendor/rayforce "$WORK/tree"
+  printf ' ' >> "$WORK/tree/include/rayforce.h"
+  if compare_tree "$WORK/tree" src/vendor/rayforce > /dev/null; then
+    echo "CANARY FAILED: verification passes with a changed byte" >&2; missed=1
+  fi
+  [ "$missed" -eq 0 ] || exit 1
+  echo "==> canary OK: each of $(wc -l < "$WORK/present" | tr -d ' ') patches left out, and a changed byte, are detected"
+  exit 0
+fi
+
+cmp -s "$WORK/listed" "$WORK/present" || fail "tools/patches/ is not the list of patches in $PROV"
+cp -R "$WORK/pristine" "$WORK/tree"
+apply_patches "$WORK/tree" "$WORK/present" || fail "the patches do not apply to v$VERSION"
+compare_tree "$WORK/tree" src/vendor/rayforce > "$WORK/diff" || while read -r line; do
+  fail "$line" | sed "s#$WORK/tree#upstream plus patches#"
+done < "$WORK/diff"
+
+# A patch says why it exists: text between its Files: line and the diff.
+while read -r p; do
+  awk '/^Files: / {on = 1; next} /^diff --git / {exit} on && NF {n++} END {exit n < 2}' "tools/patches/$p" ||
+    fail "tools/patches/$p gives no reason"
+done < "$WORK/present"
+
+# src/Makevars lists every vendored .c file, and no other.
+tr ' \\' '\n\n' < src/Makevars | grep '^vendor/rayforce/.*\.o$' | LC_ALL=C sort > "$WORK/objects"
+(cd src && find vendor/rayforce -name '*.c' | sed 's/\.c$/.o/') | LC_ALL=C sort > "$WORK/sources"
+diff "$WORK/sources" "$WORK/objects" > "$WORK/diff" || {
+  fail "OBJECTS in src/Makevars is not the vendored .c files:"
+  cat "$WORK/diff" >> "$FAILURES"
+}
+
+# The engine reports the version and commit src/zuray_host.h gives it.
+IFS=. read -r major minor patch <<< "$VERSION"
+for want in "RAYFORCE_VERSION \"$VERSION\"" "RAYFORCE_GIT_COMMIT \"$(echo "$COMMIT" | cut -c1-7)\"" \
+  "RAY_VERSION_MAJOR $major" "RAY_VERSION_MINOR $minor" "RAY_VERSION_PATCH $patch"; do
+  grep -qxF "#define $want" src/zuray_host.h || fail "src/zuray_host.h does not say: #define $want"
+done
+grep -qF "version $VERSION (" inst/COPYRIGHTS || fail "inst/COPYRIGHTS does not name version $VERSION"
+
+# src/zuray_host.h replaces the stdio functions the engine calls. One it does
+# not know would be handed a stream that is not a FILE. Comments and strings
+# are stripped roughly; a false alarm here is a line to look at.
+grep -rnE '(^|[^A-Za-z0-9_>.])(printf|vprintf|vfprintf|puts|putchar|putc|perror|fputs_unlocked|freopen|setbuf)[[:space:]]*\(' \
+  src/vendor/rayforce --include='*.c' --include='*.h' |
+  grep -vE '^[^:]*:[0-9]*:[[:space:]]*(\*|/\*|//)|format[[:space:]]*\((gnu_)?printf|__printf__|/\*[^*]*(printf|puts|putc|perror)[^*]*(\*/|$)' > "$WORK/stdio" || true
+while read -r line; do fail "stdio call src/zuray_host.h does not redirect: $line"; done < "$WORK/stdio"
+
+if [ -s "$FAILURES" ]; then
+  cat "$FAILURES" >&2
+  echo "==> vendored tree FAILED verification" >&2
+  exit 1
+fi
+echo "==> verified: Rayforce $VERSION ($(wc -l < "$WORK/sources" | tr -d ' ') .c files) plus $(wc -l < "$WORK/present" | tr -d ' ') patches"

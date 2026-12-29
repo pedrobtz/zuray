@@ -15,4 +15,6 @@
 ^_pkgdown\.yml$
 ^docs$
 ^pkgdown$
-^tools/ci-run-tests\.R$
+^tools$
+^\.covrignore$
+^tests/c$

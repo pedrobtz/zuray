@@ -1,0 +1,20 @@
+/* What the shims give test_host.c: a way to make the engine fail at the places
+ * tools/patches changes. */
+#ifndef ZT_SHIM_H
+#define ZT_SHIM_H
+#include <rayforce.h>
+
+/* domain_shim.c. From the `zt_retire_fail`-th on (0: never), an entry for the
+ * list of retired arrays cannot be allocated; zt_retire_failures counts the
+ * times that happened. */
+extern int zt_retire_fail, zt_retire_failures;
+/* Pretend a batch intern is reading `dom` (1) or has stopped (-1). */
+struct ray_sym_domain_s;
+void zt_domain_inflight(struct ray_sym_domain_s *dom, int by);
+
+/* eval_shim.c. The call of this name fails from its `zt_fail_at`-th on, once
+ * per runtime start: "sym_vec", "list", "dict", "bind", "bind_flat", "binary".
+ * zt_fails counts the failures. */
+extern const char *zt_fail_name;
+extern int zt_fail_at, zt_fail_times, zt_fails;
+#endif

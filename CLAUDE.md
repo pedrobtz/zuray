@@ -32,10 +32,10 @@ is settled, as is D1 (build the package); the others are proposals.
 
 ## Current state
 
-Stage 0 (package identity) of [.agents/roadmap.md](.agents/roadmap.md) is
-done: real `DESCRIPTION` metadata, `.agents/assurance.md`, the CI callers and
-the shuffled test runner. There is no functionality yet, and Rayforce is not
-vendored; Stage 1 does that. The spike (design §9) answered go.
+Stages 0 and 1 of [.agents/roadmap.md](.agents/roadmap.md) are done: Rayforce
+is vendored and compiles on every platform. No R function is exported yet.
+`zuray_smoke`, an internal entry point, starts the engine, runs one text and
+stops it; Stage 2 replaces it.
 
 ## Versions and dependents
 
@@ -45,26 +45,48 @@ Open version issue:
 ## Commands
 
 The shared commands, and the suite as the coverage job runs it (shuffled,
-against the installed package; `ZURAY_TEST_SEED` replays an order):
+against the installed package; `ZURAY_TEST_SEED` replays an order). The engine
+is 122 C files, so set `MAKEFLAGS=-j6`.
 
 ```sh
 R CMD INSTALL . && Rscript tools/ci-run-tests.R
+tools/vendor.sh [version]       # rebuild src/vendor, after changing a patch too
+tools/verify-vendor [--canary]  # upstream plus exactly tools/patches/
+make -C src -f ../tests/c/Makefile check                   # C tests, no R
+make -C src -f ../tests/c/Makefile FLAVOUR=sanitize check  # ASan and UBSan
+tools/ci/platform.sh macos      # the C tests and the symbol check
 ```
+
+**Never run upstream's `.rfl` tests on your own machine.** They start servers,
+and run `kill` and `rm`. `tests/c/rfl-suite.sh` refuses outside CI.
 
 ## Architecture
 
-To be written as stages land; see [.agents/design.md](.agents/design.md) §4.
-The scaffold set up a C layer (`src/zuray.c`, registered through
-`useDynLib(zuray, .registration = TRUE)`), with no entry points yet.
+[.agents/design.md](.agents/design.md) §4 has the reasons.
+
+- `src/vendor/rayforce/`: the engine. Never edit it; change a patch.
+- `src/zuray_host.h`: put in front of every C file with `-include`. It sends
+  the engine's `stdout` and `stderr` to a queue, replaces `abort()`, and holds
+  the version and platform macros.
+- `src/zuray_host.c`: the queue (`zuray_text_take()`) and the fatal flag
+  (`zuray_fatal_message()`). No R, so that `tests/c` can build it.
+- `src/zuray_net.c`: answers for the networking and REPL functions that are
+  not vendored.
+- `src/zuray.c`: the only file that sees both R and the engine.
+
+After every call into the engine, print the queue and check the fatal flag, in
+that order, with no engine call left on the stack.
 
 ## Invariants that are easy to break
 
-Fixed by the design, before any code exists. Add others when a stage
-establishes them.
+Fixed by the design. Add others when a stage establishes them.
 
 - **Only the main thread calls R.** The engine's workers are plain threads,
   and calling R from one corrupts the session. `Rf_error()` never replaces an
-  `abort()`: some sites run on a worker or hold a lock (§4.4).
+  `abort()`: some sites run on a worker or hold a lock. `Rprintf()` can jump
+  too, so all of the engine's text is queued (§4.4).
+- **`RAY_FATAL()` returns**, so the code after each use must be safe to run
+  (`tools/patches/0003-fatal-hook.patch`, `tests/c/test_host.c`).
 - **An interrupted query never returns a value**, even when the engine hands
   back a table: a cancelled window join returned wrong rows (§4.5).
 - **The engine does not run in a forked child.** Its threads do not survive the
@@ -85,16 +107,32 @@ establishes them.
 
 ## Testing
 
-No behaviour tests yet: no conformance suite, helpers or measured runtime. The planned
-oracles are `data.table`, base R, upstream's Rayfall tests and an unpatched
-upstream build (§8).
+- `tests/testthat/`: the engine through R. Seconds.
+- `tests/c/test_host.c`: the host side, and every place a patch changed. One
+  process per case, because the fatal flag cannot be cleared. `domain_shim.c`
+  and `eval_shim.c` include an engine file and make chosen calls in it fail.
+- `tests/c/rfl.c`: runs one of upstream's 1,417 `.rfl` files. CI runs them all
+  on this build and on upstream's own; `tests/c/rfl-known.txt` lists, with
+  reasons, the files that pass only there and the line where each stops, and
+  must stay exact.
+- Planned oracles: `data.table` and base R (§8).
 
 ## Continuous integration
 
 - `R-CMD-check.yaml` calls the shared r-actions workflow. Its `runners` add
-  Windows R-devel, which the full profile runs.
+  Windows R-devel, which the full profile runs. `tools/ci-binaries.R` gets
+  binaries of the dependencies on R-devel, here and for the sanitizers.
 - `coverage.yaml` calls the shared one, pinned to a commit, with `native: true`
   and `tools/ci-run-tests.R` as `native-run`.
+- `native-checks.yaml` calls the shared sanitizers, valgrind, lto, rchk,
+  analyzers and cran-special, and `gctorture.yaml` the shared gctorture (step
+  100 daily). The analyzers skip the engine, which they do not finish.
+- `platforms.yaml` calls the shared one, which runs `tools/ci/platform.sh` on
+  each system: the C tests and the symbol check, and under the full profile
+  sanitizers, valgrind and, on macOS and Windows, upstream's tests.
+- `vendor.yaml` and `vendor-upstream.yaml` call the shared ones.
+- `upstream-suite.yaml` is the package's own: upstream's tests on the patched
+  and the unpatched build, on Linux, under the full profile only.
 - `assurance.yaml` calls the shared one with `ungated-jobs: fail`; it checks
   `.agents/assurance.md`.
 - `cran-release.yaml` calls the shared one when `CRAN-SUBMISSION` is pushed.
@@ -103,9 +141,19 @@ upstream build (§8).
 
 ## Vendored native code
 
-Planned, not vendored yet: Rayforce v3.6.0 (commit `518d7d1`), MIT, Anton
-Kundenko, with no third-party code. Local patches: fill in when it is vendored;
-§4.2 and §4.4 list what needs one.
+Rayforce v3.6.0 (commit `518d7d1`), MIT, Anton Kundenko, with no third-party
+code, in `src/vendor/rayforce/`. `src/vendor/PROVENANCE` records it, and
+`tools/rayforce-exclude.txt` lists the files left out (§4.1). The patches, each
+with its reason at the top, are in `tools/patches/`:
 
-The tree goes in `src/vendor/rayforce/`, and `src/vendor/PROVENANCE` records the
-tag, commit and patches (§4.1).
+| Patch | What |
+| --- | --- |
+| 0001 | compile on Windows |
+| 0002 | rename a function that glibc also declares |
+| 0003 | `RAY_FATAL()` in place of `abort()` |
+| 0004 | leak an array that cannot be retired, instead of aborting |
+| 0005 | `RAY_NO_EXIT`: `exit` and `quit` are errors |
+| 0006 | mark GNU extensions, which `-pedantic` warns about |
+
+Never open an issue or pull request on Rayforce's repository without the
+maintainer's word.

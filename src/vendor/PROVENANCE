@@ -1,0 +1,25 @@
+Vendored dependency: Rayforce, a columnar analytics engine
+
+  Upstream:      https://github.com/RayforceDB/rayforce
+  Version:       3.6.0
+  Commit:        518d7d12c8da06692a547f38dbd5879ed4662f18
+  SHA-256:       4e6a26887e443976ddf0e79d4420748ee5a05fd230625187c2e70a0b1eea33ff
+  Imported:      2026-12-29
+  License:       MIT (see src/vendor/rayforce/LICENSE)
+  Local patches: applied in this order, from tools/patches/
+                 0001-windows-build.patch
+                 0002-canonicalize-name.patch
+                 0003-fatal-hook.patch
+                 0004-retire-oom-leaks.patch
+                 0005-no-exit.patch
+                 0006-gnu-extensions.patch
+
+src/vendor/rayforce/ is every .c and .h file under src/ and include/ of the
+commit above, less the files named in tools/rayforce-exclude.txt, plus
+upstream's LICENSE, with exactly these patches applied. Each patch says at its
+top why it exists.
+
+The SHA-256 is taken over the sorted list of the files' own SHA-256 digests,
+before patching. tools/vendor.sh writes this file and the tree;
+tools/verify-vendor derives both again from upstream and fails on any
+difference.
