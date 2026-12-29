@@ -512,13 +512,13 @@ static ray_t *copy_rows_in(void *data)
 /* A handle to an engine vector with the values of a checked column. */
 static SEXP zuray_column_in(SEXP x, SEXP kind, SEXP scale, SEXP lossy)
 {
-    SEXP no = NULL, v = PROTECT(new_handle());
+    SEXP v = PROTECT(new_handle());
     copy_in job = {.kind = kind_of(kind), .total = XLENGTH(x)};
     if (TYPEOF(x) != STRSXP) {
         zuray_source src = source_of(x, job.kind, scale, lossy);
         job.src = &src;
         job.n = job.total;
-        no = run_engine(copy_rows_in, &job, v);
+        SEXP no = run_engine(copy_rows_in, &job, v);
         UNPROTECT(1);
         return no ? no : v;
     }
@@ -536,16 +536,20 @@ static SEXP zuray_column_in(SEXP x, SEXP kind, SEXP scale, SEXP lossy)
         job.n = job.total - done < TEXT_CHUNK ? job.total - done : TEXT_CHUNK;
         for (int64_t i = 0; i < job.n; i++)
             if (!text_in(s[done + i], text + i)) Rf_error("a string changed while it was copied");
-        no = run_engine(copy_rows_in, &job, v);
+        SEXP no = run_engine(copy_rows_in, &job, v);
         vmaxset(vmax);
-        if (no) break;
+        if (no) {
+            PROTECT(no);
+            drop_handle(v); /* the rows copied before */
+            UNPROTECT(2);
+            return no;
+        }
         job.v = held(v);
         done += job.n;
         R_CheckUserInterrupt();
     } while (done < job.total);
-    if (no) drop_handle(v); /* the rows copied before */
     UNPROTECT(1);
-    return no ? no : v;
+    return v;
 }
 
 /* ---- tables ------------------------------------------------------------- */
@@ -572,16 +576,16 @@ static ray_t *make_table(void *data)
 static SEXP zuray_table_new(SEXP columns, SEXP names, SEXP template)
 {
     SEXP no = refusal();
+    if (no) return no;
     table_in in = {.n = LENGTH(columns)};
     in.names = (const char **)R_alloc((size_t)in.n + 1, sizeof *in.names);
     in.cols = (ray_t **)R_alloc((size_t)in.n + 1, sizeof *in.cols);
-    for (int i = 0; !no && i < in.n; i++) {
+    for (int i = 0; i < in.n; i++) {
         SEXP column = VECTOR_ELT(columns, i);
-        if ((no = handle_refusal(column))) break;
+        if ((no = handle_refusal(column))) return no;
         in.cols[i] = held(column);
         in.names[i] = Rf_translateCharUTF8(STRING_ELT(names, i));
     }
-    if (no) return no;
     SEXP x = PROTECT(new_handle());
     R_SetExternalPtrProtected(x, template);
     SEXP class = PROTECT(Rf_allocVector(STRSXP, 2));
@@ -770,18 +774,18 @@ static SEXP zuray_vector_out(SEXP x, SEXP column)
     }
     zuray_r_storage as = zuray_storage(w.type);
     SEXP out = PROTECT(Rf_allocVector(storage[as], (R_xlen_t)w.n));
+    if (as == ZURAY_AS_INT64) set_int64_class(out);
     if (as == ZURAY_AS_TEXT)
         no = read_text(&w, out);
     else {
         copy_out rows = {&w, as == ZURAY_AS_LOGICAL ? (void *)LOGICAL(out)
                              : as == ZURAY_AS_INT ? (void *)INTEGER(out) : (void *)REAL(out)};
         no = run_engine(copy_rows_out, &rows, NULL);
-        if (as == ZURAY_AS_INT64) set_int64_class(out);
     }
-    PROTECT(no ? no : out);
+    SEXP res = PROTECT(no ? no : out);
     drop_handle(v);
     UNPROTECT(3);
-    return no ? no : out;
+    return res;
 }
 
 /* ---- evaluation --------------------------------------------------------- */
@@ -872,19 +876,20 @@ static SEXP zuray_eval(SEXP text, SEXP call, SEXP names, SEXP values, SEXP singl
                        SEXP after)
 {
     SEXP no = refusal();
+    if (no) return no;
     eval_in in = {.text = Rf_translateCharUTF8(STRING_ELT(text, 0)),
                   .call = Rf_translateCharUTF8(STRING_ELT(call, 0)),
                   .n = LENGTH(values), .single = LOGICAL_RO(single)};
     in.names = (const char **)R_alloc((size_t)in.n + 1, sizeof *in.names);
     in.values = (ray_t **)R_alloc((size_t)in.n + 1, sizeof *in.values);
-    for (int i = 0; !no && i < in.n; i++) {
+    for (int i = 0; i < in.n; i++) {
         SEXP value = VECTOR_ELT(values, i);
         in.names[i] = Rf_translateCharUTF8(STRING_ELT(names, i));
         in.values[i] = NULL;
         if (value == R_NilValue) continue;
-        if (!(no = handle_refusal(value))) in.values[i] = held(value);
+        if ((no = handle_refusal(value))) return no;
+        in.values[i] = held(value);
     }
-    if (no) return no;
     SEXP x = PROTECT(new_handle());
     no = call_engine(eval_text, &in, x, during, after);
     UNPROTECT(1);

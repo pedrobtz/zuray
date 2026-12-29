@@ -4,13 +4,13 @@ test_that("scalars equal base R's answer to the same arithmetic", {
   expect_identical(ray_eval("(/ 1.0 3.0)"), 1 / 3)
   expect_identical(ray_eval("(* 1e300 1e-300)"), 1e300 * 1e-300)
   expect_identical(ray_eval("(- 0.1 0.3)"), 0.1 - 0.3)
-  expect_identical(ray_eval("(* 6 7)"), int64(6L * 7L))
-  expect_identical(ray_eval("(sum (til 1000))"), int64(sum(0:999)))
   expect_identical(ray_eval("(as 'I32 -7)"), -7L)
   expect_identical(ray_eval("(< 1 2)"), 1 < 2)
   expect_identical(ray_eval("(< 2 1)"), 2 < 1)
   expect_identical(ray_eval("(concat \"as\" \"of\")"), paste0("as", "of"))
   expect_identical(ray_eval("'trade"), "trade")
+  expect_identical(ray_eval("(* 6 7)"), int64(6L * 7L))
+  expect_identical(ray_eval("(sum (til 1000))"), int64(sum(0:999)))
 })
 
 test_that("the ends of each number type come back whole", {
@@ -22,26 +22,22 @@ test_that("the ends of each number type come back whole", {
     ray_eval("(as 'I32 -2147483647)"),
     -.Machine$integer.max
   )
-  # Above 2^53 a double would lose the last digit.
-  expect_identical(
-    as.character(ray_eval("9223372036854775807")),
-    "9223372036854775807"
-  )
-  expect_identical(
-    as.character(ray_eval("-9223372036854775807")),
-    "-9223372036854775807"
-  )
   expect_identical(ray_eval("1.7976931348623157e308"), .Machine$double.xmax)
   expect_identical(1 / ray_eval("-0.0"), -Inf)
+  # Above 2^53 a double would lose the last digit.
+  skip_if_not_installed("zuint")
+  for (text in c("9223372036854775807", "-9223372036854775807")) {
+    expect_identical(as.character(ray_eval(text)), text)
+  }
 })
 
 test_that("a null is NA of the type, and the null object is NULL", {
-  expect_identical(ray_eval("0Nl"), int64(NA))
   expect_identical(ray_eval("0Ni"), NA_integer_)
   expect_identical(ray_eval("0Nf"), NA_real_)
   expect_identical(ray_eval("(as 'SYM \"\")"), NA_character_)
   expect_identical(ray_eval("\"\""), NA_character_)
   expect_null(ray_eval("null"))
+  expect_identical(ray_eval("0Nl"), int64(NA))
 })
 
 test_that("a 64-bit integer prints as one although nothing loaded zuint", {
