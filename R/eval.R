@@ -23,18 +23,23 @@
 #' under the same name keeps its own, also in the functions the text calls. A
 #' name cannot be that of one of the engine's functions, nor that of a column of
 #' a table in `...`: it would hide the column. A variable set with `let` ends
-#' with the call too; `set` makes one that stays.
+#' with the call too; `set` makes one that stays. `src` and `times` are arguments
+#' of `ray_eval()`, so a value needs another name than those.
 #'
 #' Text becomes a symbol. Where Rayfall wants a string, such as a pattern for
 #' `like`, convert it in the text: `(as 'STR x)`.
 #'
 #' @param src Rayfall source text, one string.
 #' @param ... Values for the text, each with a name.
+#' @param times `NULL`, or `"zutempo"` to read all dates and times of the result
+#'   as the types of the zutempo package, to the nanosecond: see "Exact times" in
+#'   [ray_table()].
 #' @return The value of the last expression, as an R object:
 #'
 #'   * A table is a data frame, and a vector or a single value a vector. The
-#'     types are those of [ray_table()], in the other direction. A `TIMESTAMP`
-#'     has the time zone UTC, and a `TIMESPAN` the unit seconds.
+#'     types are those of [ray_table()], in the other direction. A date or time
+#'     is base R's or an `hms`, unless `times` says otherwise. A `TIMESTAMP` has
+#'     the time zone UTC, and a `TIMESPAN` the unit seconds.
 #'   * Types that only the engine makes: `U8` and `I16` are integers, `F32` is
 #'     double, and `GUID` is text.
 #'   * A null is `NA`, and so is the empty string, which the engine does not
@@ -61,13 +66,19 @@
 #'
 #' trades <- data.frame(sym = c("a", "b", "a"), price = c(1, 2, 4))
 #' ray_eval("(select {high: (max price) from: t by: sym})", t = trades)
+#'
+#' @examplesIf requireNamespace("zutempo", quietly = TRUE)
+#' ray_eval("2024.02.29D09:30:00.123456789", times = "zutempo")
 #' @export
-ray_eval <- function(src, ...) {
+ray_eval <- function(src, ..., times = NULL) {
   call <- sys.call()
   values <- list(...)
   # First, for `ray_eval("(+ s 1)", s = 1)` has 1 for `src`.
   check_named(values, call)
-  value_out(eval_handle(check_text(src, "src", call), values, call), call)
+  note <- "; a value for the text needs another name"
+  times <- check_times(times, call, note)
+  handle <- eval_handle(check_text(src, "src", call), values, call)
+  value_out(handle, call, times)
 }
 
 # A handle to what the text gives. `during` and `after` are the tests' way into a
@@ -178,11 +189,13 @@ value_in <- function(x, name, call) {
 
 # A vector of length one is a single value to Rayfall, unless it is in I().
 is_single <- function(x) {
-  is.atomic(x) && length(x) == 1 && !inherits(x, "AsIs")
+  vector <- is.atomic(x) || inherits(x, "zutempo_duration")
+  vector && !inherits(x, "AsIs") && count_values(x) == 1
 }
 
 # What a handle holds, in R: the handle itself when R has nothing for it.
-value_out <- function(handle, call) {
+# `times` is check_times()'s answer.
+value_out <- function(handle, call, times = FALSE) {
   type <- engine_value(.Call(zuray_value_type, handle), call)
   if (!type %in% c("NULL", "TABLE", vector_types)) {
     return(handle)
@@ -192,27 +205,14 @@ value_out <- function(handle, call) {
     return(NULL)
   }
   if (type == "TABLE") {
-    return(frame_out(handle, call))
+    return(frame_out(handle, call, times = times))
   }
   subject <- subject("the result", NULL, "", call)
-  value <- copy_out(handle, 0L, type, subject)
-  load_methods(type, call)
+  exact <- is_exact(type, NULL, times)
+  value <- copy_out(handle, 0L, type, subject, exact = exact)
+  load_methods(type, exact, call)
   value
 }
-
-# To R a 64-bit integer is a double. Only with zuint's methods loaded does it
-# print and compute as the integer it is.
-need_zuint <- function(call = NULL) {
-  if (!has_zuint()) {
-    warning(warningCondition(
-      "R shows 64-bit integers wrongly without the zuint package; install it",
-      class = "zuray_zuint_warning",
-      call = call
-    ))
-  }
-}
-
-has_zuint <- function() requireNamespace("zuint", quietly = TRUE)
 
 #' @export
 format.zuray_handle <- function(x, ...) {

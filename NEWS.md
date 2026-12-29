@@ -11,5 +11,9 @@
   Results come back as vectors and data frames, with 64-bit integers as
   zuint's `int64`.
 
+* The dates and times of the zutempo package go in and come back to the
+  nanosecond. `times = "zutempo"` in `ray_eval()`, `as.data.frame()` and
+  `as_tibble()` reads any result's times as them.
+
 * `ray_set_threads()` sets how many threads the engine uses, and
   `ray_runtime_info()` reports those, its version and its memory.

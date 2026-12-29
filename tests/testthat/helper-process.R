@@ -102,11 +102,12 @@ send_ctrl_c <- function(process) {
 }
 
 # Send Ctrl-C to a fresh R process while it copies a table again and again,
-# "in" to the engine or "out" of it. Returns what became of the copy, and what
-# the process still held and answered afterwards.
-interrupt_copy <- function(direction) {
+# "in" to the engine or "out" of it. With `exact`, the table has zutempo's times
+# alone, for which the process needs no zutempo. Returns what became of the copy,
+# and what the process still held and answered afterwards.
+interrupt_copy <- function(direction, exact = FALSE) {
   process <- in_process(
-    function(direction) {
+    function(direction, exact) {
       .Call(zuray:::zuray_test_hear_ctrl_c, TRUE)
       n <- 2e6
       df <- data.frame(
@@ -114,10 +115,28 @@ interrupt_copy <- function(direction) {
         sym = rep_len(sprintf("s%d", 1:5000), n),
         price = seq_len(n) / 4
       )
+      if (exact) {
+        at <- complex(real = seq_len(n), imaginary = seq_len(n))
+        span <- rep(list(numeric(n)), 10)
+        names(span) <- c(
+          c("years", "months", "weeks", "days", "hours", "minutes", "seconds"),
+          c("milliseconds", "microseconds", "nanoseconds")
+        )
+        span$hours <- as.numeric(seq_len(n))
+        df <- structure(
+          list(
+            at = structure(at, class = "zutempo_instant"),
+            span = structure(span, class = "zutempo_duration")
+          ),
+          class = "data.frame",
+          row.names = .set_row_names(n)
+        )
+      }
+      as_frame <- function(x) suppressWarnings(as.data.frame(x))
       rt <- ray_table(df)
       copy <- list(
         "in" = function() ray_table(df),
-        out = function() as.data.frame(rt)
+        out = function() as_frame(rt)
       )[[direction]]
       # Twice, for what the engine keeps after its first.
       copy()
@@ -140,7 +159,7 @@ interrupt_copy <- function(direction) {
         interrupt = function(e) class(e)
       )
       stopped <- as.numeric(Sys.time())
-      whole <- is.null(value) || identical(as.data.frame(value), df)
+      whole <- is.null(value) || identical(as_frame(value), df)
       value <- NULL
       gc()
       after <- ray_runtime_info()
@@ -149,11 +168,11 @@ interrupt_copy <- function(direction) {
         stopped = stopped,
         whole = whole,
         bytes = after$used_bytes - before$used_bytes,
-        next_copy = identical(as.data.frame(ray_table(df)), df),
-        table = identical(as.data.frame(rt), df)
+        next_copy = identical(as_frame(ray_table(df)), df),
+        table = identical(as_frame(rt), df)
       )
     },
-    list(direction),
+    list(direction, exact),
     start = callr::r_bg
   )
   send_ctrl_c(process)

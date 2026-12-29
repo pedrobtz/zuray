@@ -30,6 +30,16 @@ seconds_per <- c(
   weeks = 604800
 )
 
+# zutempo's class for each of the engine's types of time. zuray reads and makes
+# their storage itself, as zutempo's design has it in section 4.1, so that they
+# need no zutempo.
+zutempo_class <- c(
+  DATE = "zutempo_plain_date",
+  TIME = "zutempo_plain_time",
+  TIMESTAMP = "zutempo_instant",
+  TIMESPAN = "zutempo_duration"
+)
+
 # How a vector goes into the engine: `kind`, one of those in src/zuray.c, the
 # plain `data`, and the `scale` in seconds of a unit of time. `template` is what
 # the engine does not keep.
@@ -54,6 +64,8 @@ column_plan <- function(x, subject, as_string = FALSE) {
       refuse(subject, "is a difftime without units that zuray knows")
     }
     scale <- seconds_per[[units]]
+  } else if (kind == "zt_duration") {
+    x <- duration_fields(x, subject)
   }
   if (as_string) {
     if (kind != "symbol") {
@@ -82,7 +94,9 @@ plain_kind <- function(x, subject) {
 # `inherits()` rather than the first class, so that data.table's IDate is a Date.
 class_kind <- function(x, class, subject) {
   number <- typeof(x) %in% c("integer", "double")
-  if (inherits(x, "factor")) {
+  if (any(startsWith(class, "zutempo_"))) {
+    zutempo_kind(x, class, subject)
+  } else if (inherits(x, "factor")) {
     "factor"
   } else if (inherits(x, "Date") && number) {
     "date"
@@ -104,6 +118,58 @@ class_kind <- function(x, class, subject) {
   } else {
     refuse_class(class, subject)
   }
+}
+
+zutempo_kind <- function(x, class, subject) {
+  if ("zutempo_zoned_date_time" %in% class) {
+    problem <- paste(
+      "is a zoned_date_time, and the engine has no time zones;",
+      "`temporal_to_instant()` keeps the moment"
+    )
+    refuse(subject, problem)
+  }
+  if ("zutempo_plain_date_time" %in% class) {
+    problem <- paste(
+      "is a plain_date_time, which is no moment without a time zone;",
+      "make it a zoned_date_time and then an instant"
+    )
+    refuse(subject, problem)
+  }
+  known <- intersect(class, zutempo_class)
+  if (length(known) == 0) {
+    refuse_class(class, subject)
+  }
+  form <- switch(
+    known[1],
+    zutempo_plain_date = c("integer", "zt_date"),
+    zutempo_plain_time = c("double", "zt_time"),
+    zutempo_instant = c("complex", "zt_instant"),
+    zutempo_duration = c("list", "zt_duration")
+  )
+  if (typeof(x) != form[1]) {
+    refuse(subject, sprintf("is not a valid %s", known[1]))
+  }
+  form[2]
+}
+
+# The ten vectors of a duration.
+duration_fields <- function(x, subject) {
+  fields <- unclass(x)
+  names <- c("years", "months", "weeks", "days", "hours", "minutes", "seconds")
+  names <- c(names, "milliseconds", "microseconds", "nanoseconds")
+  ok <- identical(names(fields), names) &&
+    all(vapply(fields, is.double, NA)) &&
+    length(unique(lengths(fields))) == 1
+  if (!ok) {
+    refuse(subject, "is not a valid zutempo_duration")
+  }
+  fields
+}
+
+# The number of values in a vector. Not length() alone, which needs zutempo to
+# see more in a duration than the list of its fields.
+count_values <- function(x) {
+  if (is.list(x)) length(unclass(x)[[1]]) else length(x)
 }
 
 refuse_class <- function(class, subject) {
@@ -147,6 +213,19 @@ check_column <- function(plan, lossy, subject) {
       where
     ),
     range = sprintf("is outside the range of the engine's type %s", where),
+    calendar = sprintf(
+      "has years, months or weeks %s, which have no fixed length; %s",
+      where,
+      paste(
+        "`temporal_round()` with `largest_unit = \"day\"` and `relative_to`",
+        "turns them into days"
+      )
+    ),
+    invalid = sprintf(
+      "is not a valid %s %s",
+      intersect(plan$template$attributes$class, zutempo_class)[1],
+      where
+    ),
     encoding = sprintf("has text %s that is not valid UTF-8", where)
   )
   refuse(subject, problem, bad$row)
@@ -177,15 +256,24 @@ vector_types <- c(
   c("SYM", "STR", "GUID")
 )
 
+# Whether a vector comes back as zutempo's class: when it went in as one, or
+# when the user asked for `all` times so.
+is_exact <- function(type, template, all) {
+  type %in%
+    names(zutempo_class) &&
+    (all || zutempo_class[[type]] %in% template$attributes$class)
+}
+
 # The value a handle holds, or column number `column` of a table. `template` is
-# from column_plan(), when the column came from R.
+# from column_plan(), when the column came from R. `exact` is is_exact()'s answer.
 copy_out <- function(
   handle,
   column,
   type,
   subject,
   template = NULL,
-  factors = FALSE
+  factors = FALSE,
+  exact = FALSE
 ) {
   if (!type %in% vector_types) {
     refuse(
@@ -193,11 +281,33 @@ copy_out <- function(
       sprintf("has the engine type %s, which R has nothing for", type)
     )
   }
-  x <- engine_value(.Call(zuray_vector_out, handle, column), subject$call)
+  x <- .Call(zuray_vector_out, handle, column, exact)
+  x <- engine_value(x, subject$call)
   if (inherits(x, "zuray_misfit")) {
     row <- x$row
-    problem <- "has text in row %.0f with a NUL byte, which R cannot hold"
+    problem <- if (exact) {
+      paste0(
+        "has a ",
+        if (type == "DATE") "date" else "time",
+        " in row %.0f that zutempo's ",
+        sub("zutempo_", "", zutempo_class[[type]]),
+        " cannot hold"
+      )
+    } else {
+      "has text in row %.0f with a NUL byte, which R cannot hold"
+    }
     refuse(subject, sprintf(problem, row), row)
+  }
+  if (exact) {
+    if (zutempo_class[[type]] %in% template$attributes$class) {
+      attributes(x) <- template$attributes
+    } else {
+      if (type != "TIMESPAN") {
+        names(x) <- template$attributes$names
+      }
+      class(x) <- zutempo_class[[type]]
+    }
+    return(x)
   }
   if (is.null(template)) {
     return(with_class(x, type, factors))
@@ -233,13 +343,48 @@ with_class <- function(x, type, factors) {
   )
 }
 
-# Load the packages whose methods the results need. Without hms a time prints as
-# the difftime it also is.
-load_methods <- function(types, call) {
+# Load the packages whose methods the results need. `exact` says which of them
+# are zutempo's. Without hms a time prints as the difftime it also is.
+load_methods <- function(types, exact, call) {
   if ("I64" %in% types) {
     need_zuint(call)
   }
-  if ("TIME" %in% types) {
+  if (any(exact)) {
+    need_zutempo(call)
+  }
+  if ("TIME" %in% types[!exact]) {
     requireNamespace("hms", quietly = TRUE)
   }
+}
+
+# To R a 64-bit integer is a double. Only with zuint's methods loaded does it
+# print and compute as the integer it is.
+need_zuint <- function(call = NULL) {
+  if (!has_zuint()) {
+    warning(warningCondition(
+      "R shows 64-bit integers wrongly without the zuint package; install it",
+      class = "zuray_zuint_warning",
+      call = call
+    ))
+  }
+}
+
+has_zuint <- function() requireNamespace("zuint", quietly = TRUE)
+
+# Likewise for zutempo's classes, which are complex numbers and lists to R.
+need_zutempo <- function(call = NULL) {
+  if (!has_zutempo()) {
+    warning(warningCondition(
+      "R shows zutempo's times wrongly without the zutempo package; install it",
+      class = "zuray_zutempo_warning",
+      call = call
+    ))
+  }
+}
+
+# Version 0.1.0 is the first whose storage zuray knows. requireNamespace() can
+# check that itself, but before R 4.6 not for a package that is loaded already.
+has_zutempo <- function() {
+  requireNamespace("zutempo", quietly = TRUE) &&
+    package_version(getNamespaceVersion("zutempo")) >= "0.1.0"
 }

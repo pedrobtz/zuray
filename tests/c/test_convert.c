@@ -240,6 +240,215 @@ static void in_nulls(void)
     ray_runtime_destroy(rt);
 }
 
+/* ---- zutempo's times, R to engine --------------------------------------- */
+
+#define NS_DAY INT64_C(86400000000000)
+
+/* Row 0 of a duration: `x` in the field `f`, and `y` in the last field. The row
+ * lasts until the next call. */
+enum { DAYS = 3, HOURS, MINUTES, SECONDS, MILLIS, MICROS, NANOS };
+static zuray_source duration(int f, double x, double y)
+{
+    static double cells[ZURAY_FIELDS];
+    zuray_source src = {.kind = ZURAY_ZT_DURATION};
+    memset(cells, 0, sizeof cells);
+    cells[NANOS] = y;
+    cells[f] = x;
+    for (int i = 0; i < ZURAY_FIELDS; i++) src.fields[i] = cells + i;
+    return src;
+}
+
+/* Why the first value of a source is refused, or ZURAY_OK. */
+static zuray_reason why_first(const zuray_source *src)
+{
+    zuray_reason why;
+    int64_t row = zuray_check(src, 0, 1, &why);
+    CHECK(row == (why ? 0 : -1));
+    return why;
+}
+
+/* What the first value is in the engine. */
+static int64_t first_cell(const zuray_source *src)
+{
+    ray_t *v = filled(src, 1);
+    int64_t got = ray_elem_size(v->type) == 4 ? ((int32_t *)ray_data(v))[0] : ((int64_t *)ray_data(v))[0];
+    ray_release(v);
+    return got;
+}
+
+static zuray_source instant(double s, double ns)
+{
+    static double x[2];
+    x[0] = s;
+    x[1] = ns;
+    return (zuray_source){.kind = ZURAY_ZT_INSTANT, .data = x};
+}
+
+static zuray_source plain_date(int day)
+{
+    static int x;
+    x = day;
+    return (zuray_source){.kind = ZURAY_ZT_DATE, .is_int = 1, .data = &x};
+}
+
+#define CELL(source) (src = (source), first_cell(&src))
+#define WHY(source) (src = (source), why_first(&src))
+
+static void zt_known(void)
+{
+    ray_runtime_t *rt = start();
+    const double at[][2] = {{-1, 999999999}, {NAN, NAN}, {1709210096, 123456789}, {NAN, 0}, {0, NAN}};
+    zuray_source src = {.kind = ZURAY_ZT_INSTANT, .data = at};
+    CHECK(holds(&src, 5, "[1969.12.31D23:59:59.999999999 0Np 2024.02.29D12:34:56.123456789 0Np 0Np]"));
+    const int days[] = {-1, INT_MIN, 19782};
+    src = (zuray_source){.kind = ZURAY_ZT_DATE, .is_int = 1, .data = days};
+    CHECK(holds(&src, 3, "[1969.12.31 0Nd 2024.02.29]"));
+    const double times[] = {0, 45296789e6, NAN, 86399999e6};
+    src = (zuray_source){.kind = ZURAY_ZT_TIME, .data = times};
+    CHECK(holds(&src, 4, "[00:00:00.000 12:34:56.789 0Nt 23:59:59.999]"));
+    /* Years, months, weeks, days .. nanoseconds, by column. */
+    const double none[] = {0, 0, NAN}, day[] = {1, -1, NAN}, two[] = {2, -2, NAN}, one[] = {1, -1, NAN};
+    src = (zuray_source){.kind = ZURAY_ZT_DURATION,
+                         .fields = {none, none, none, day, two, two, two, one, one, one}};
+    CHECK(holds(&src, 3, "[1D02:02:02.001001001 -1D02:02:02.001001001 0Nn]"));
+    ray_t *v = filled(&src, 2);
+    CHECK(!(v->attrs & RAY_ATTR_HAS_NULLS));
+    ray_release(v);
+    v = filled(&src, 3);
+    CHECK(v->attrs & RAY_ATTR_HAS_NULLS);
+    ray_release(v);
+    ray_runtime_destroy(rt);
+}
+
+/* The last value that fits and the first that does not, both ways. */
+static void zt_limits(void)
+{
+    ray_runtime_t *rt = start();
+    zuray_source src;
+    /* 2292-04-10T23:47:16.854775807Z and 1707-09-22T00:12:43.145224193Z. */
+    CHECK(CELL(instant(10170056836, 854775807)) == INT64_MAX);
+    CHECK(WHY(instant(10170056836, 854775808)) == ZURAY_RANGE);
+    CHECK(WHY(instant(10170056837, 0)) == ZURAY_RANGE);
+    CHECK(CELL(instant(-8276687237, 145224193)) == -INT64_MAX);
+    CHECK(WHY(instant(-8276687237, 145224192)) == ZURAY_RANGE); /* the null */
+    CHECK(WHY(instant(-8276687237, 145224191)) == ZURAY_RANGE);
+    CHECK(WHY(instant(-8276687238, 999999999)) == ZURAY_RANGE);
+    CHECK(WHY(instant(8.64e12, 0)) == ZURAY_RANGE && WHY(instant(-8.64e12, 0)) == ZURAY_RANGE);
+    CHECK(WHY(instant(1e300, 0)) == ZURAY_RANGE);
+
+    CHECK(CELL(plain_date(100000000)) == 100000000 - 10957);
+    CHECK(WHY(plain_date(100000001)) == ZURAY_INVALID);
+    CHECK(CELL(plain_date(-100000001)) == -100000001 - 10957);
+    CHECK(WHY(plain_date(-100000002)) == ZURAY_INVALID);
+    CHECK(WHY(plain_date(INT_MAX)) == ZURAY_INVALID && WHY(plain_date(-INT_MAX)) == ZURAY_INVALID);
+
+    CHECK(cell(ZURAY_ZT_TIME, 0) == 0 && cell(ZURAY_ZT_TIME, 1e6) == 1);
+    CHECK(cell(ZURAY_ZT_TIME, 86399999e6) == 86399999);
+    CHECK(why_not(ZURAY_ZT_TIME, 86399999e6 - 1) == ZURAY_FRACTION);
+    CHECK(why_not(ZURAY_ZT_TIME, 86399999e6 + 1) == ZURAY_FRACTION);
+    CHECK(why_not(ZURAY_ZT_TIME, 86400000e6) == ZURAY_INVALID);
+    CHECK(why_not(ZURAY_ZT_TIME, -1e6) == ZURAY_INVALID);
+    CHECK(why_not(ZURAY_ZT_TIME, 1) == ZURAY_FRACTION && why_not(ZURAY_ZT_TIME, 999999) == ZURAY_FRACTION);
+
+    /* 2^63 - 1 ns is 2562047 h 47 min 16.854775807 s. */
+    for (int sign = -1; sign <= 1; sign += 2) {
+        const double hours = 2562047.0 * sign, rest = 2836854775807.0 * sign;
+        CHECK(CELL(duration(HOURS, hours, rest)) == INT64_MAX * sign);
+        CHECK(WHY(duration(HOURS, hours, rest + sign)) == ZURAY_RANGE); /* below, the null */
+        CHECK(WHY(duration(HOURS, hours, rest + 2 * sign)) == ZURAY_RANGE);
+        CHECK(WHY(duration(HOURS, hours + sign, 0)) == ZURAY_RANGE);
+        CHECK(CELL(duration(DAYS, 106751 * sign, 0)) == 106751 * NS_DAY * sign);
+        CHECK(WHY(duration(DAYS, 106752 * sign, 0)) == ZURAY_RANGE);
+        CHECK(CELL(duration(MINUTES, 153722867 * sign, 0)) == 153722867 * INT64_C(60000000000) * sign);
+        CHECK(WHY(duration(MINUTES, 153722868 * sign, 0)) == ZURAY_RANGE);
+        CHECK(CELL(duration(SECONDS, 9223372036.0 * sign, 0)) == 9223372036 * INT64_C(1000000000) * sign);
+        CHECK(WHY(duration(SECONDS, 9223372037.0 * sign, 0)) == ZURAY_RANGE);
+        CHECK(CELL(duration(MILLIS, 9223372036854.0 * sign, 0)) == 9223372036854 * INT64_C(1000000) * sign);
+        CHECK(WHY(duration(MILLIS, 9223372036855.0 * sign, 0)) == ZURAY_RANGE);
+        CHECK(CELL(duration(MICROS, 9223372036854774.0 * sign, 0)) == INT64_C(9223372036854774000) * sign);
+        CHECK(WHY(duration(MICROS, 9223372036854776.0 * sign, 0)) == ZURAY_RANGE);
+        /* The doubles next to 2^63. */
+        CHECK(CELL(duration(NANOS, 9223372036854774784.0 * sign, 0)) == INT64_C(9223372036854774784) * sign);
+        CHECK(WHY(duration(NANOS, 0x1p63 * sign, 0)) == ZURAY_RANGE);
+    }
+    /* Past 2^64 in one field, in a product and in a sum. */
+    CHECK(WHY(duration(NANOS, 0x1p64, 0)) == ZURAY_RANGE && WHY(duration(NANOS, -0x1p64, 0)) == ZURAY_RANGE);
+    CHECK(WHY(duration(DAYS, 0x1p63, 0)) == ZURAY_RANGE && WHY(duration(DAYS, -1e300, 0)) == ZURAY_RANGE);
+    CHECK(WHY(duration(HOURS, 5000000, 0x1p63)) == ZURAY_RANGE);
+    ray_runtime_destroy(rt);
+}
+
+/* A field may be past 2^53, where doubles skip integers: the sum may not. */
+static void zt_exact_sum(void)
+{
+    ray_runtime_t *rt = start();
+    zuray_source src;
+    CHECK(0x1p60 + 1000 == 0x1p60 + 1024 && 0x1p60 + 1 == 0x1p60);
+    double cells[ZURAY_FIELDS] = {[MICROS] = 1, [NANOS] = 0x1p60};
+    src = (zuray_source){.kind = ZURAY_ZT_DURATION};
+    for (int f = 0; f < ZURAY_FIELDS; f++) src.fields[f] = cells + f;
+    CHECK(first_cell(&src) == (INT64_C(1) << 60) + 1000);
+    for (int f = 0; f < ZURAY_FIELDS; f++) cells[f] = f < DAYS ? 0 : -1;
+    CHECK(first_cell(&src) == -INT64_C(90061001001001));
+    ray_runtime_destroy(rt);
+}
+
+/* What no value of zutempo's is. Nothing of it may reach the engine. */
+static void zt_invalid(void)
+{
+    ray_runtime_t *rt = start();
+    zuray_source src;
+    static const double bad[][2] = {{0.5, 0}, {0, 0.5}, {0, -1}, {0, 1e9}, {INFINITY, 0}, {-INFINITY, 0},
+        {0, INFINITY}, {0, -INFINITY}, {-0.5, 5}};
+    for (int64_t i = 0; i < COUNT(bad); i++) CHECK(WHY(instant(bad[i][0], bad[i][1])) == ZURAY_INVALID);
+    CHECK(WHY(instant(0, 999999999)) == ZURAY_OK && WHY(instant(-0.0, -0.0)) == ZURAY_OK);
+    static const double times[] = {0.5, INFINITY, -INFINITY, -1, 1e300};
+    for (int64_t i = 0; i < COUNT(times); i++) CHECK(why_not(ZURAY_ZT_TIME, times[i]) == ZURAY_INVALID);
+    for (int f = 0; f < ZURAY_FIELDS; f++) {
+        CHECK(WHY(duration(f, 0.5, 0)) == ZURAY_INVALID);
+        CHECK(WHY(duration(f, INFINITY, 0)) == ZURAY_INVALID);
+        CHECK(WHY(duration(f, -INFINITY, 0)) == ZURAY_INVALID);
+        CHECK(WHY(duration(f, NAN, 0)) == ZURAY_INVALID); /* not all of them */
+        CHECK(WHY(duration(f, -0.0, 0)) == ZURAY_OK);
+        if (f == NANOS) continue;
+        CHECK(WHY(duration(f, 1, -1)) == ZURAY_INVALID && WHY(duration(f, -1, 1)) == ZURAY_INVALID);
+        CHECK(WHY(duration(f, 1, 1)) == (f < DAYS ? ZURAY_CALENDAR : ZURAY_OK));
+        CHECK(WHY(duration(f, -1, 0)) == (f < DAYS ? ZURAY_CALENDAR : ZURAY_OK));
+    }
+    /* `lossy` is for infinity where it is a value. */
+    src = instant(INFINITY, 0);
+    src.lossy = 1;
+    CHECK(why_first(&src) == ZURAY_INVALID);
+    ray_runtime_destroy(rt);
+}
+
+/* The row reported is the first bad one, wherever the blocks end. */
+static void zt_first_bad(void)
+{
+    static const int64_t rows[] = {0, 1, 511, 512, 513, 1500, 1999};
+    static double x[2000][2], ns[2000], zero[2000];
+    static int day[2000];
+    for (int64_t i = 0; i < COUNT(rows); i++) {
+        int64_t r = rows[i];
+        zuray_reason why;
+        x[1999][1] = x[r][1] = ns[1999] = ns[r] = -1;
+        day[1999] = day[r] = INT_MAX;
+        zero[r] = 1;
+        zuray_source src = {.kind = ZURAY_ZT_INSTANT, .data = x};
+        CHECK(zuray_check(&src, 0, 2000, &why) == r && why == ZURAY_INVALID);
+        CHECK(zuray_check(&src, r, 2000 - r, &why) == r && zuray_check(&src, 0, r, &why) == -1);
+        src = (zuray_source){.kind = ZURAY_ZT_TIME, .data = ns};
+        CHECK(zuray_check(&src, 0, 2000, &why) == r && why == ZURAY_INVALID);
+        src = (zuray_source){.kind = ZURAY_ZT_DATE, .is_int = 1, .data = day};
+        CHECK(zuray_check(&src, 0, 2000, &why) == r && why == ZURAY_INVALID);
+        src = (zuray_source){.kind = ZURAY_ZT_DURATION};
+        for (int f = 0; f < ZURAY_FIELDS; f++) src.fields[f] = f == NANOS ? ns : zero;
+        CHECK(zuray_check(&src, 0, 2000, &why) == r && why == ZURAY_INVALID);
+        x[1999][1] = x[r][1] = ns[1999] = ns[r] = zero[r] = 0;
+        day[1999] = day[r] = 0;
+    }
+}
+
 /* ---- text --------------------------------------------------------------- */
 
 static void text_in(void)
@@ -411,6 +620,88 @@ static void out_numbers(void)
     ray_runtime_destroy(rt);
 }
 
+/* ---- zutempo's times, engine to R --------------------------------------- */
+
+/* Up to eight rows of what Rayfall makes, as zutempo stores them. A missing int
+ * is -7, a missing double too. */
+typedef struct { int64_t n, bad; int days[8]; double ns[8], instant[8][2], fields[ZURAY_FIELDS][8]; } rows8;
+static int exact(const char *src, int8_t type, rows8 *r)
+{
+    ray_t *v = ray_eval_str(src);
+    zuray_view w;
+    int ok = zuray_view_of(v, &w) && w.type == type && w.n <= 8;
+    memset(r, 0x55, sizeof *r); /* a cell not written is no value */
+    zuray_exact out;
+    if (type == RAY_DATE) out.days = r->days;
+    else if (type == RAY_TIME) out.ns = r->ns;
+    else if (type == RAY_TIMESTAMP) out.instant = r->instant;
+    else for (int f = 0; f < ZURAY_FIELDS; f++) out.fields[f] = r->fields[f];
+    if (ok) ok = zuray_read_exact(&w, &out, -7, -7, &r->bad) == NULL;
+    r->n = w.n;
+    if (!ok) say("  %s is not read\n", src);
+    drop(v);
+    return ok;
+}
+
+/* The duration in row `i` as days .. nanoseconds; -0 is no 0 here. */
+static int fields_are(const rows8 *r, int i, double h, double m, double s, double ms, double us, double ns)
+{
+    const double want[ZURAY_FIELDS] = {0, 0, 0, 0, h, m, s, ms, us, ns};
+    int ok = 1;
+    for (int f = 0; f < ZURAY_FIELDS; f++)
+        ok &= r->fields[f][i] == want[f] && !(want[f] == 0 && signbit(r->fields[f][i]));
+    return ok;
+}
+
+static void zt_out(void)
+{
+    ray_runtime_t *rt = start();
+    rows8 r;
+    CHECK(exact("[1969.12.31D23:59:59.999999999 0Np 2024.02.29D12:34:56.123456789]", RAY_TIMESTAMP, &r));
+    CHECK(r.n == 3 && r.bad == -1);
+    CHECK(r.instant[0][0] == -1 && r.instant[0][1] == 999999999);
+    CHECK(r.instant[1][0] == -7 && r.instant[1][1] == -7);
+    CHECK(r.instant[2][0] == 1709210096 && r.instant[2][1] == 123456789);
+    CHECK(exact("(as 'TIMESTAMP [9223372036854775807 -9223372036854775807])", RAY_TIMESTAMP, &r));
+    CHECK(r.instant[0][0] == 10170056836 && r.instant[0][1] == 854775807);
+    CHECK(r.instant[1][0] == -8276687237 && r.instant[1][1] == 145224193);
+    CHECK(exact("1970.01.01D00:00:00.000000000", RAY_TIMESTAMP, &r) && r.n == 1);
+    CHECK(r.instant[0][0] == 0 && !signbit(r.instant[0][0]) && r.instant[0][1] == 0);
+    CHECK(exact("0Np", RAY_TIMESTAMP, &r) && r.instant[0][0] == -7 && r.instant[0][1] == -7);
+
+    CHECK(exact("[1969.12.31 0Nd 2024.02.29]", RAY_DATE, &r) && r.bad == -1);
+    CHECK(r.days[0] == -1 && r.days[1] == -7 && r.days[2] == 19782);
+    CHECK(exact("0Nd", RAY_DATE, &r) && r.days[0] == -7);
+    CHECK(exact("2000.01.01", RAY_DATE, &r) && r.days[0] == 10957);
+    CHECK(exact("(as 'DATE [99989043 -100010958])", RAY_DATE, &r) && r.bad == -1);
+    CHECK(r.days[0] == 100000000 && r.days[1] == -100000001);
+    CHECK(exact("(as 'DATE [0 99989044])", RAY_DATE, &r) && r.bad == 1);
+    CHECK(exact("(as 'DATE [0 0Nl -100010959])", RAY_DATE, &r) && r.bad == 2);
+    CHECK(exact("(as 'DATE 2147483647)", RAY_DATE, &r) && r.bad == 0);
+
+    CHECK(exact("[00:00:00.000 0Nt 23:59:59.999]", RAY_TIME, &r) && r.bad == -1);
+    CHECK(r.ns[0] == 0 && r.ns[1] == -7 && r.ns[2] == 86399999e6);
+    CHECK(exact("12:34:56.789", RAY_TIME, &r) && r.ns[0] == 45296789e6);
+    CHECK(exact("0Nt", RAY_TIME, &r) && r.ns[0] == -7);
+    CHECK(exact("(as 'TIME [0 86400000])", RAY_TIME, &r) && r.bad == 1);
+    CHECK(exact("(as 'TIME [0 1 -1])", RAY_TIME, &r) && r.bad == 2);
+    CHECK(exact("(as 'TIME -1)", RAY_TIME, &r) && r.bad == 0);
+
+    CHECK(exact("(as 'TIMESPAN [5400000000000 -1 0Nl 0 9223372036854775807 -9223372036854775807 "
+                "93784005006007])", RAY_TIMESPAN, &r) && r.bad == -1);
+    CHECK(fields_are(&r, 0, 1, 30, 0, 0, 0, 0));
+    CHECK(fields_are(&r, 1, 0, 0, 0, 0, 0, -1));
+    for (int f = 0; f < ZURAY_FIELDS; f++) CHECK(r.fields[f][2] == -7);
+    CHECK(fields_are(&r, 3, 0, 0, 0, 0, 0, 0));
+    CHECK(fields_are(&r, 4, 2562047, 47, 16, 854, 775, 807));
+    CHECK(fields_are(&r, 5, -2562047, -47, -16, -854, -775, -807));
+    CHECK(fields_are(&r, 6, 26, 3, 4, 5, 6, 7));
+    CHECK(exact("(as 'TIMESPAN -86400000000000)", RAY_TIMESPAN, &r) && fields_are(&r, 0, -24, 0, 0, 0, 0, 0));
+    CHECK(exact("0Nn", RAY_TIMESPAN, &r));
+    for (int f = 0; f < ZURAY_FIELDS; f++) CHECK(r.fields[f][0] == -7);
+    ray_runtime_destroy(rt);
+}
+
 /* `src` gives these strings, joined with '|', and a null as '~'. */
 static int reads_text(const char *src, int8_t type, const char *want)
 {
@@ -509,6 +800,51 @@ static void there_and_back(void)
     ray_runtime_destroy(rt);
 }
 
+/* Any nanosecond of the engine's range, over more rows than a block has. The
+ * integer is compared, so that no double is in between. */
+static void zt_there_and_back(void)
+{
+    ray_runtime_t *rt = start();
+    enum { N = 200000 };
+    ray_t *v = ray_vec_new(RAY_TIMESTAMP, N);
+    int64_t *in = ray_data(v);
+    for (int i = 0; i < N; i++) {
+        uniform();
+        in[i] = i % 1000 == 7 ? NULL_I64 : i % 3 ? (int64_t)seed : (int64_t)(seed % 4000000000u) - 2000000000;
+    }
+    v->len = N;
+    double (*at)[2] = malloc(N * sizeof *at), *cells = malloc(ZURAY_FIELDS * N * sizeof *cells);
+    zuray_exact out = {.instant = at};
+    zuray_view w;
+    int64_t bad;
+    CHECK(zuray_view_of(v, &w) && zuray_read_exact(&w, &out, 0, NAN, &bad) == NULL && bad == -1);
+    zuray_source src = {.kind = ZURAY_ZT_INSTANT, .data = at};
+    ray_t *back = filled(&src, N);
+    CHECK(memcmp(ray_data(back), in, N * sizeof *in) == 0);
+    ray_release(back);
+
+    v->type = RAY_TIMESPAN;
+    src = (zuray_source){.kind = ZURAY_ZT_DURATION};
+    for (int f = 0; f < ZURAY_FIELDS; f++) src.fields[f] = out.fields[f] = cells + f * N;
+    CHECK(zuray_view_of(v, &w) && zuray_read_exact(&w, &out, 0, NAN, &bad) == NULL && bad == -1);
+    back = filled(&src, N);
+    CHECK(memcmp(ray_data(back), in, N * sizeof *in) == 0);
+    ray_release(back);
+    ray_release(v);
+
+    /* A bad row past the first block. */
+    v = zuray_new_vector(ZURAY_TIME, N);
+    memset(ray_data(v), 0, N * sizeof(int32_t));
+    v->len = N;
+    ((int32_t *)ray_data(v))[70000] = ((int32_t *)ray_data(v))[N - 1] = -1;
+    out.ns = cells;
+    CHECK(zuray_view_of(v, &w) && zuray_read_exact(&w, &out, 0, NAN, &bad) == NULL && bad == 70000);
+    ray_release(v);
+    free(cells);
+    free(at);
+    ray_runtime_destroy(rt);
+}
+
 /* ---- stopping ----------------------------------------------------------- */
 
 /* A copy that is told to stop ends within a block, says so, and leaves nothing
@@ -530,6 +866,16 @@ static void interrupted(void)
     CHECK(zuray_view_of(v, &w));
     ray_request_interrupt();
     CHECK(refuses(zuray_read(&w, x, 0, 0), "cancel"));
+    ray_t *t = ray_vec_new(RAY_TIMESTAMP, N);
+    memset(ray_data(t), 0, N * sizeof(int64_t));
+    t->len = N;
+    double (*at)[2] = calloc(N, sizeof *at);
+    zuray_exact out = {.instant = at};
+    int64_t bad = 0;
+    CHECK(zuray_view_of(t, &w) && refuses(zuray_read_exact(&w, &out, 0, 0, &bad), "cancel"));
+    CHECK(bad == -1 && at[0][0] == 946684800 && at[N / 2][0] == 0);
+    ray_release(t);
+    free(at);
     zuray_cache *cache = calloc(1, sizeof *cache);
     ray_t *s = zuray_new_vector(ZURAY_STRING, 1);
     const zuray_text_in text = {"longer than twelve bytes", 24, 1};
@@ -547,8 +893,9 @@ static void interrupted(void)
 
 static const test_case cases[] = {
     CASE(in_known), CASE(in_limits), CASE(in_rounding), CASE(in_first_bad), CASE(in_nulls),
-    CASE(text_in), CASE(text_cache), CASE(text_utf8), CASE(out_numbers), CASE(out_text),
-    CASE(first_element), CASE(there_and_back), CASE(interrupted)};
+    CASE(zt_known), CASE(zt_limits), CASE(zt_exact_sum), CASE(zt_invalid), CASE(zt_first_bad),
+    CASE(text_in), CASE(text_cache), CASE(text_utf8), CASE(out_numbers), CASE(out_text), CASE(zt_out),
+    CASE(first_element), CASE(there_and_back), CASE(zt_there_and_back), CASE(interrupted)};
 
 int main(int argc, char **argv)
 {

@@ -13,10 +13,11 @@ ray_table(df, strings = NULL, lossy = "error")
   row.names = NULL,
   optional = FALSE,
   ...,
-  stringsAsFactors = FALSE
+  stringsAsFactors = FALSE,
+  times = NULL
 )
 
-\method{as_tibble}{zuray_table}(x, ...)
+\method{as_tibble}{zuray_table}(x, ..., times = NULL)
 }
 \arguments{
 \item{df}{A data frame. Column names must be unique.}
@@ -37,6 +38,9 @@ tibble's method for data frames.}
 
 \item{stringsAsFactors}{Whether text comes back as factors. One that was a
 factor gets its own levels.}
+
+\item{times}{\code{NULL}, or \code{"zutempo"} to read all dates and times as zutempo's
+types, which needs that package. By default they come back as they went in.}
 }
 \value{
 \code{ray_table()} returns an engine handle. It keeps the table in the
@@ -62,6 +66,10 @@ These are the types:\tabular{lll}{
    \link{POSIXct} \tab \code{TIMESTAMP} \tab before 1707-09-22 or after 2292-04-10 \cr
    \link{difftime} \tab \code{TIMESPAN} \tab more than 292 years \cr
    \code{hms::hms} \tab \code{TIME} \tab a part of a millisecond, more than 24 days \cr
+   \code{instant} of zutempo \tab \code{TIMESTAMP} \tab as \link{POSIXct} \cr
+   \code{plain_date} of zutempo \tab \code{DATE} \tab  \cr
+   \code{plain_time} of zutempo \tab \code{TIME} \tab a part of a millisecond \cr
+   \code{duration} of zutempo \tab \code{TIMESPAN} \tab years, months, weeks; more than 292 years \cr
 }
 
 
@@ -76,9 +84,9 @@ with it. \code{""} is refused because the engine cannot tell it from \code{NA}. 
 \code{lossy = "null"} both are stored as \code{NA}.
 }
 
-Times are stored to the nearest nanosecond. That is finer than a \code{POSIXct} of
-today, which comes back equal. A \code{difftime} in another unit than seconds is
-converted to seconds, and its last digit can change.
+Times of base R are stored to the nearest nanosecond. That is finer than a
+\code{POSIXct} of today, which comes back equal. A \code{difftime} in another unit than
+seconds is converted to seconds, and its last digit can change.
 
 A 64-bit integer column comes back as zuint's \code{int64}, also one that went in
 as bit64's \code{integer64}: the values are the same, the class is not. zuint's
@@ -93,6 +101,27 @@ tibble, are dropped.
 session. The engine joins on symbols only. Name columns of free text, with
 few repeats, in \code{strings}: the engine frees that text with the table.
 }
+\section{Exact times}{
+
+Base R's times are doubles, and a double cannot hold a nanosecond of today.
+Those of the \href{https://pedrobtz.github.io/zutempo/}{zutempo} package are whole
+nanoseconds, as the engine's are, so they pass without rounding.
+\itemize{
+\item A column that went in as one of zutempo's types comes back as that type.
+\code{times = "zutempo"} reads the others so too: a date as a \code{plain_date}, a
+time of day as a \code{plain_time}, a \code{POSIXct} as an \code{instant} and a \code{difftime}
+as a \code{duration}. An \code{instant} has no time zone.
+\item A \code{duration} keeps its length and not its fields. The engine stores one
+number, so \code{PT90M} comes back as \code{PT1H30M}, and \code{P1D} as \code{PT24H}.
+\item The engine has times of day before midnight and after 24 hours, and dates
+outside the years -271,821 to 275,760. Read as zutempo's, they are a
+\code{zuray_value_error}.
+\item zutempo's \code{zoned_date_time} and \code{plain_date_time} are refused, because the
+engine stores no time zone. Its \code{plain_year_month} and \code{plain_month_day} have
+no engine type.
+}
+}
+
 \examples{
 trades <- data.frame(
   sym = c("AAPL", "MSFT", NA),
@@ -104,6 +133,13 @@ rt
 identical(as.data.frame(rt), trades)
 
 try(ray_table(data.frame(ok = c(TRUE, NA))))
+
+\dontshow{if (requireNamespace("zutempo", quietly = TRUE)) withAutoprint(\{ # examplesIf}
+# To the nanosecond
+exact <- data.frame(at = zutempo::instant("2024-02-29T09:30:00.123456789Z"))
+as.data.frame(ray_table(exact))
+as.data.frame(rt, times = "zutempo")
+\dontshow{\}) # examplesIf}
 }
 \seealso{
 \code{\link[=ray_eval]{ray_eval()}} to query a table with Rayfall.
