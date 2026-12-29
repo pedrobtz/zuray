@@ -99,27 +99,52 @@ expect_interrupted <- function(result, answer) {
 }
 
 # Run `fun` in a process that may map only `spare` bytes more than it has when
-# `ready` has run.
+# `ready` has run. There, more_memory() lifts the limit.
 with_little_memory <- function(ready, fun, spare) {
   in_process(
-    function(ready, fun, spare) {
+    function(ready, fun, spare, address_space) {
       environment(ready) <- environment(fun) <- globalenv()
       ready()
-      status <- readLines("/proc/self/status")
-      size <- as.numeric(gsub(
-        "[^0-9]",
-        "",
-        grep("^VmSize", status, value = TRUE)
-      ))
-      limit <- sprintf("--as=%.0f:", size * 1024 + spare)
-      stopifnot(system2("prlimit", c("--pid", Sys.getpid(), limit)) == 0)
+      # Without memory R cannot start a process, so one that lifts the limit
+      # waits from now on. It ends with this process.
+      asked <- tempfile()
+      pid <- Sys.getpid()
+      # In parentheses, for system() puts a `&` after it.
+      lift <- paste(
+        "(while kill -0 %d 2>/dev/null && [ ! -e '%s' ]; do sleep 0.05; done;",
+        "prlimit --pid %d --as=unlimited: 2>/dev/null)"
+      )
+      system(sprintf(lift, pid, asked, pid), wait = FALSE)
+      limited <- function() {
+        limits <- readLines("/proc/self/limits")
+        !grepl("space +unlimited", grep("^Max address", limits, value = TRUE))
+      }
+      more_memory <- function() {
+        file.create(asked)
+        while (limited()) {
+          Sys.sleep(0.01)
+        }
+      }
+      assign("more_memory", more_memory, globalenv())
+
+      limit <- sprintf("--as=%.0f:", address_space() + spare)
+      stopifnot(system2("prlimit", c("--pid", pid, limit)) == 0, limited())
       fun()
     },
-    list(ready, fun, spare)
+    list(ready, fun, spare, address_space)
   )
 }
+
+# Bytes of address space this process has mapped (Linux).
+address_space <- function() {
+  size <- grep("^VmSize", readLines("/proc/self/status"), value = TRUE)
+  as.numeric(gsub("[^0-9]", "", size)) * 1024
+}
+
 skip_unless_limits_work <- function() {
   skip_on_os(c("windows", "mac", "solaris")) # no limit on the address space
   skip_if_not_installed("callr")
   skip_if_not(nzchar(Sys.which("prlimit")), "util-linux's prlimit")
+  # It ends a process that is refused memory. It also maps terabytes.
+  skip_if(address_space() > 2^40, "AddressSanitizer")
 }

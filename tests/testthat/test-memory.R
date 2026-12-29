@@ -80,9 +80,7 @@ test_that("a start that runs out of memory part of the way ends well too", {
           )
         }
         utils::capture.output(short <- c(outcome(), outcome()))
-        stopifnot(
-          system2("prlimit", c("--pid", Sys.getpid(), "--as=unlimited:")) == 0
-        )
+        more_memory()
         c(short, outcome())
       },
       spare = spare * 1024^2

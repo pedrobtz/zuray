@@ -30,9 +30,11 @@ test_that("with_little_memory() leaves no more than it says", {
     function() {
       # In bytes: well over the room there is, and well under it.
       fits <- function(n) is.raw(tryCatch(raw(n), error = function(e) NULL))
-      c(fits(200e6), fits(10e6))
+      before <- c(fits(200e6), fits(10e6))
+      more_memory()
+      c(before, fits(200e6))
     },
     spare = 100 * 1024^2
   )
-  expect_identical(seen, c(FALSE, TRUE))
+  expect_identical(seen, c(FALSE, TRUE, TRUE))
 })
