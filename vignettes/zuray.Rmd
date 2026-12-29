@@ -18,8 +18,8 @@ knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
 
 zuray runs the Rayforce columnar engine inside R. It is for time-stamped
 tables: matching each trade to the latest quote, and querying tables on disk
-without loading them. This page shows the interface on a few trades. Groups,
-joins and the store are not built yet: code without output shows what is planned.
+without loading them. This page shows the interface on a few trades. The as-of
+join and the store are not built yet: code without output shows what is planned.
 
 ```{r setup}
 library(zuray)
@@ -74,10 +74,23 @@ ray_filter(rt, Qty >= 75) |>
   ray_collect()
 ```
 
-`ray_group()` will do the same for groups.
+`ray_group()` gives one row for each group, in no particular order.
+`ray_pivot()` puts the groups side by side.
 
-```{r, eval = FALSE}
+```{r}
 ray_group(rt, .by = "Symbol", qty = sum(Qty), price = mean(Price)) |>
+  ray_arrange(Symbol) |>
+  ray_collect()
+```
+
+`ray_join()` adds the columns of another table. A left join keeps the trades that
+have no match.
+
+```{r}
+names <- ray_table(data.frame(Symbol = "AAA", Name = "Triple A"))
+
+ray_join(rt, names, on = "Symbol", how = "left") |>
+  ray_arrange(Time) |>
   ray_collect()
 ```
 

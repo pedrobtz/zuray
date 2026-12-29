@@ -33,8 +33,10 @@ jobs:
       # treats 0 as false.
       test-timeout-minutes: ${{ (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') && 10 || 0 }}
       # The default of 500 ran past the budget once the verbs' grid of some 3,300
-      # queries was in the suite. Step 100 still runs all of it, daily.
-      quick-step: 1500
+      # queries was in the suite, and 1500 did on a slow runner once groups, joins
+      # and pivots were. Nearly all of the time is collections, so 4000 takes about
+      # half of what 1500 does. Step 100 still runs all of it, daily.
+      quick-step: 4000
       timeout-minutes: 240
       env: |
         MAKEFLAGS=-j4

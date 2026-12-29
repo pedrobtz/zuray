@@ -17,6 +17,16 @@
   are R's, also for `NA` and for integers out of range. A function that has no
   translation is an error that names it.
 
+* `ray_group()` aggregates groups of rows with `sum()`, `mean()`, `median()`,
+  `sd()`, `var()`, `min()`, `max()`, `first()`, `last()` and `n()`. As in R, `NA`
+  makes an aggregate `NA` unless it has `na.rm = TRUE`. The sum of an integer is
+  64-bit.
+
+* `ray_join()` joins two tables, inner or left, by columns of the same name. `NA`
+  matches `NA`. Keys of types that cannot match are an error.
+
+* `ray_pivot()` makes a wide table, with a column for each value of another one.
+
 * The dates and times of the zutempo package go in and come back to the
   nanosecond. `times = "zutempo"` in `ray_eval()`, `as.data.frame()` and
   `as_tibble()` reads any result's times as them.

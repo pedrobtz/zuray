@@ -27,11 +27,26 @@ kinds <- c(
 
 numbers <- c("logical", "integer", "double", "int64")
 
+# The aggregates of ray_group(), by the name in R, and the kinds that each takes.
+aggregates <- list(
+  n = character(),
+  sum = c(numbers, "duration"),
+  mean = c(numbers, "duration", "datetime"),
+  median = c(numbers, "duration", "datetime"),
+  sd = numbers,
+  var = numbers,
+  min = names(kinds),
+  max = names(kinds),
+  first = names(kinds),
+  last = names(kinds)
+)
+
 # What an expression can refer to: the columns of a query, then the variables of
-# `env`, the caller's.
-new_scope <- function(columns, env, call) {
+# `env`, the caller's. `taker` is what refuses an aggregate, in messages. The scope
+# of ray_group() has more: see group_scope() in R/group.R.
+new_scope <- function(columns, env, call, taker = "this verb") {
   names(columns) <- column_names(columns)
-  list(columns = columns, env = env, call = call)
+  list(columns = columns, env = env, call = call, taker = taker)
 }
 
 translate <- function(expr, scope) {
@@ -45,6 +60,9 @@ translate <- function(expr, scope) {
   name <- if (is.symbol(head)) as.character(head) else ""
   fn <- if (nzchar(name)) translators[[name]]
   if (is.null(fn)) {
+    if (name %in% names(aggregates) && !is.null(scope$groups)) {
+      return(translate_aggregate(name, expr, scope))
+    }
     refuse_function(head, scope)
   }
   parts <- unname(as.list(expr)[-1])
@@ -91,13 +109,11 @@ called <- function(name) {
   sprintf(if (operator) "`%s`" else "`%s()`", name)
 }
 
-aggregates <- c("sum", "mean", "min", "max", "n", "first", "last")
-aggregates <- c(aggregates, "sd", "var", "median")
-
 refuse_function <- function(head, scope) {
   name <- called(if (is.symbol(head)) as.character(head) else shown(head))
-  message <- if (is.symbol(head) && as.character(head) %in% aggregates) {
-    paste(name, "gives one value for many rows, which this verb does not take")
+  message <- if (is.symbol(head) && as.character(head) %in% names(aggregates)) {
+    message <- "%s gives one value for many rows, which %s does not take"
+    sprintf(message, name, scope$taker)
   } else {
     paste(
       name,
@@ -129,6 +145,13 @@ translate_name <- function(expr, scope) {
   column <- scope$columns[[name]]
   if (!is.null(column)) {
     return(column_node(column, expr, scope))
+  }
+  if (name %in% names(scope$rows$columns)) {
+    message <- paste(
+      "`%s` has many values in a group; an aggregate, such as `first(%s)`,",
+      "gives one"
+    )
+    refuse_expr(sprintf(message, name, name), scope)
   }
   found <- exists(name, envir = scope$env)
   value <- if (found) get(name, envir = scope$env)
@@ -359,6 +382,8 @@ none_of <- function(x) {
     "false"
   } else if (identical(x, "false")) {
     "true"
+  } else if (is.list(x) && identical(x[[1]], "not")) {
+    x[[2]]
   } else {
     list("not", x)
   }
@@ -488,15 +513,19 @@ as_string <- function(node) {
 
 translate_is_na <- function(name, args, scope) {
   x <- as_node(args[[1]], scope)
-  if (!x$nullable) {
-    return(logical_node("false", "true", nullable = FALSE))
-  }
-  if (x$kind == "logical") {
-    known <- any_of(x$yes, x$no)
-    return(logical_node(none_of(known), known, nullable = FALSE))
-  }
-  missing <- list("nil?", x$value)
+  missing <- missing_tree(x)
   logical_node(missing, none_of(missing), nullable = FALSE)
+}
+
+# Where a node is NA.
+missing_tree <- function(node) {
+  if (!node$nullable) {
+    "false"
+  } else if (node$kind == "logical") {
+    none_of(any_of(node$yes, node$no))
+  } else {
+    list("nil?", node$value)
+  }
 }
 
 # ---- membership ---------------------------------------------------------------

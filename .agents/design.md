@@ -356,8 +356,10 @@ Decided in Stage 4, for the row verbs (2026-12-29):
 - **Aggregates are refused by name** in the row verbs: they have one value for
   many rows.
 - **`ray_select()`** keeps a plain column under its name, and any other
-  expression needs one. All see the columns of `.rt`, not each other, for that is
-  what the engine does. No column at all, or two of one name, is an error.
+  expression needs one. All see the columns of `.rt`, not each other. The engine
+  does otherwise: in its `select` an expression reads a column made before it, if
+  one has the name. So a new column's name in the query is always a new one. No
+  column at all, or two of one name, is an error.
 - **`ray_arrange()`** takes `desc()` for high to low, dplyr's word. It is not a
   function of zuray's. `NA` is last either way, as in dplyr and data.table.
 - **`ray_filter()`** takes one condition, which must be a logical. `NA` drops the
@@ -369,6 +371,48 @@ Decided in Stage 4, for the row verbs (2026-12-29):
   the engine at each call.
 - **`as_tibble()` has a method for a query** and makes the check that it makes for
   a table (#23). Without one, tibble would take the data frame unchecked.
+
+Decided in Stage 5, for groups, joins and pivots (2026-12-29):
+
+- **The rows of a result are in no particular order.** The engine's order depends
+  on the route that it takes. `ray_arrange()` sorts.
+- **`.by = NULL` is one group of all rows**, also of a table with none, as
+  `sum(integer())` is 0. No aggregate gives the distinct keys, as in dplyr's
+  `distinct()`.
+- **An expression in `ray_group()` can combine aggregates**: `sum(x) / n()`.
+  Outside one only the columns in `.by` have a value. Inside one a value from R
+  alone is refused, because its sum over the rows is seldom meant.
+- **`sum()` takes numbers, logicals and durations; `mean()` and `median()` also
+  date-times; `sd()` and `var()` only numbers and logicals.** The mean of dates or
+  times of day can be a part of a day or millisecond, which the engine's type
+  cannot hold. zutempo defines no `mean()` or `median()`, so its types have none.
+- **`min()` and `max()` refuse a factor that is not ordered**, as R does. They
+  compare an ordered one by its levels, and text by its bytes, as a sort does.
+- **`median()` of numbers is always a double.** R's is an integer for some data and
+  a double for other.
+- **`.by`, `on`, `rows`, `cols` and `value` refuse a named vector.** dplyr reads
+  the names as a renaming; nothing here would, and silence would hide that.
+- **A join's keys come from `x`**, with its type, time zone and levels, as in
+  dplyr. The columns are those of `x`, then those of `y` without its keys.
+- **Keys of two types match as R's `==` has them, or are refused.** An integer, a
+  logical, a double and an `int64` are made the wider of the two, but an `int64` and
+  a double are refused, for a double is not exact above 2^53. A factor is its text.
+- **A logical column of `y` can become `NA` in a left join**, so it is passed as an
+  integer and made a logical again.
+- **`ray_pivot()` reads the distinct values of `cols` when it is called**, as
+  dbplyr's `pivot_wider()` does: a query must know its columns. All else is lazy.
+- **`fun` is the name of an aggregate**, bare or a string. An R function could not
+  be translated.
+- **An empty cell is what `fun` gives for no values**, as in `dcast()`: 0 for `sum`
+  and `n`, else `NA`. There is no `na.rm`; `ray_filter()` takes `NA` away before.
+- **New columns are sorted by value**, factors by their levels and `NA` last, as
+  `ray_arrange()` sorts. More than one column in `cols` gives names joined by `_`,
+  as in `dcast()` and tidyr.
+- **Their names are the same in every session**: numbers with 15 digits, or 17 if
+  two would look alike, dates and times in ISO 8601, date-times in UTC. Two alike,
+  or one like a column of `rows`, is an error, not a changed name.
+- **A pivot of no rows has only the columns in `rows`**, for there are no values to
+  name others.
 
 `ray_eval()` returns a scalar or a vector as an R vector, with the types of §6,
 and a table as a data frame. A dict, a list or a function, for which R has no
@@ -424,6 +468,11 @@ Decided in Stage 4 (2026-12-29):
   more than 63 of those beside its table is an error, by `ray_eval()`'s limit.
 - **`ray_explain()` returns text that runs.** Comments above it say what `c1` and
   `v1` stand for, the values as R code that is exact to the last bit.
+- **A group is two `select`s** (Stage 5). The inner one has `by` and the plain
+  aggregates, and the outer one the guards on them. Both in one took ten times as
+  long. A user sees it only in `ray_explain()`.
+- **In a join the columns of `y` get the numbers after those of `x`** (Stage 5), and
+  a key that both must change to match is a helper column, `k1`..`kn`.
 - **Filters are merged, other steps nest.** Two filters in a row are one `where`,
   and a selection goes in the same `select`. After that a verb reads the result
   of the one before. A chain of some 150 nested steps is an error of the engine's.
@@ -442,14 +491,20 @@ rules differ:
   `!` need no guards of their own, and a filter uses the first alone.
 - **`%in%`.** `NA` never goes into the set. It is tested separately.
 - **Aggregates.** The engine skips nulls. `na.rm = FALSE`, the default,
-  also counts them and returns `NA` if there are any. `first` and `last`
-  need a row-number route on columns with nulls. `sd` and `var` use the
+  also counts them and returns `NA` if there are any. `sd` and `var` use the
   sample forms.
+- **`first` and `last` (2026-12-29).** The engine's skip nulls too. The first of
+  `(nil? x)`, which has none, says whether the first value was one. So the route by
+  row numbers, which was planned here, is not needed.
+- **Aggregates of no values (2026-12-29).** `sum` is 0, and all others are `NA`:
+  the engine has no infinite number for R's `min()` and `max()`, and no `NaN` for
+  its `mean()`. There is no warning, for a query cannot tell R of one group.
 - **Integers.** The engine wraps on overflow. Integer `+`, `-` and `*` run
   in 64 bits and become `NA` outside R's range. `sum()` of an integer
   column is 64-bit.
 - **64-bit integers (2026-12-29).** They follow zuint. Its result out of range is
-  `NA`, found by a second computation in doubles. A whole double from R is an
+  `NA`, found by a second computation in doubles. A sum that wraps round is 2^64
+  from the same sum in doubles. A whole double from R is an
   `int64` too. An `int64` with another double is refused: the engine compares and
   adds the two as doubles, which is wrong above 2^53. `x / 1` makes it a double.
 - **Doubles (2026-12-29).** `x %/% y` is the lower of the engine's `div` and a

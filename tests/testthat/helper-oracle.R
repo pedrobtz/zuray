@@ -177,6 +177,28 @@ edge_values <- function() {
   values
 }
 
+# Names that mean something to Rayfall, to R or to zuray's own queries.
+odd_names <- function() {
+  c(
+    c("by", "where", "sum", "Sepal.Length", "from", "select", "asc", "desc"),
+    c("c1", "c2", "t", "v", "v1", "v_1", "k1", "x", "y", "if", "TRUE", "NA"),
+    c(
+      "a b",
+      " ",
+      "h\u00e9",
+      "'sym",
+      "\"",
+      "\\",
+      "(",
+      "nil?",
+      ";",
+      "a\nb",
+      "1i"
+    ),
+    c("names", "I32", "count", "`", "set", "fn", "}")
+  )
+}
+
 # Every pair of the values of `x` and `y`, as columns.
 all_pairs <- function(x, y) {
   at <- expand.grid(x = seq_along(x), y = seq_along(y))
@@ -268,4 +290,218 @@ run_explained <- function(q, ...) {
   values <- lapply(bound, function(x) eval(parse(text = x[3])))
   names(values) <- vapply(bound, `[`, "", 2)
   do.call(ray_eval, c(list(text), list(...), values))
+}
+
+# The aggregates that the columns of each kind take.
+kind_aggregates <- function(kind) {
+  any <- c("min", "max", "first", "last")
+  of_numbers <- c("sum", "mean", "median", "sd", "var")
+  switch(
+    kind,
+    number = c(any, of_numbers),
+    span = c(any, "sum", "mean", "median"),
+    moment = c(any, "mean", "median"),
+    label = c("first", "last"),
+    any
+  )
+}
+
+# A column's values as they can be compared with data.table's: without a class, a
+# 64-bit integer as its digits, and NA for what the engine has no other value for.
+plain_values <- function(x) {
+  if (is.factor(x) || inherits(x, "integer64")) {
+    return(as.character(x))
+  }
+  if (is.character(x)) {
+    return(x)
+  }
+  x <- as.numeric(unclass(x))
+  x[!is.finite(x)] <- NA
+  x
+}
+
+# `dt[, j, by = by]`. From a package that does not import it, data.table takes that
+# for the `[` of a data frame, so it is evaluated outside of one.
+by_groups <- function(dt, j, by) {
+  env <- list2env(list(dt = dt, by = by), parent = globalenv())
+  suppressWarnings(eval(bquote(dt[, .(j), by = by]), env))
+}
+
+# Groups of the rows of `values`, by name: all of the values, all NA, some NA, one
+# row, one row that is NA, and one whose key is NA.
+in_groups <- function(values) {
+  sizes <- c(all = 8, none = 3, some = 6, one = 1, na = 1)
+  key <- c(rep(names(sizes), sizes), NA, NA)
+  key <- key[order(rep_len(1:5, length(key)), method = "radix")]
+  columns <- lapply(values, function(x) {
+    x <- rep_len(x, length(key))
+    x[which(key %in% c("none", "na"))] <- NA
+    x[which(key %in% "some")[c(1, 4, 6)]] <- NA
+    x
+  })
+  data.frame(key = key, twos = rep_len(c(2L, NA, 1L), length(key)), columns)
+}
+
+# Each aggregate of the columns in `kinds`, with `na.rm` false and true, in one
+# query, against data.table on the same groups. `kinds` has the kind of each column.
+# Only sums, means and deviations have a tolerance (relative, `1e-9`): R's own differ
+# by platform.
+expect_groups_like_dt <- function(df, by, kinds, strings = NULL) {
+  dt <- data.table::as.data.table(df)
+  # data.table sums an integer as one, and does not know zuint's class.
+  wide <- names(dt)[vapply(dt, inherits, NA, what = "zu_int64")]
+  for (name in wide) {
+    text <- as.character(dt[[name]])
+    data.table::set(dt, j = name, value = bit64::as.integer64(text))
+  }
+  plan <- expand.grid(
+    name = names(kinds),
+    fun = kind_aggregates("number"),
+    na_rm = c(FALSE, TRUE),
+    stringsAsFactors = FALSE
+  )
+  takes <- lapply(kinds, kind_aggregates)
+  plan <- plan[mapply(function(x, f) f %in% takes[[x]], plan$name, plan$fun), ]
+  exprs <- lapply(seq_len(nrow(plan)), function(i) {
+    call(plan$fun[i], as.name(plan$name[i]), na.rm = plan$na_rm[i])
+  })
+  names(exprs) <- sprintf("e%d", seq_along(exprs))
+  rt <- engine_table(df, strings)
+  got <- do.call(ray_group, c(list(rt, by), exprs, list(rows = quote(n()))))
+  got <- ray_collect(got)
+  sizes <- by_groups(dt, quote(list(rows = .N)), by)
+  if (is.null(by)) {
+    testthat::expect_identical(got$rows, nrow(df))
+    at <- 1L
+  } else {
+    text <- function(x) {
+      parts <- lapply(by, function(name) plain_values(x[[name]]))
+      do.call(paste, c(parts, sep = "\r"))
+    }
+    at <- match(text(sizes), text(got))
+    testthat::expect_identical(sort(at), seq_len(nrow(got)))
+    testthat::expect_identical(got$rows[at], sizes$rows)
+  }
+  want <- lapply(seq_len(nrow(plan)), function(i) {
+    fun <- plan$fun[i]
+    x <- as.name(plan$name[i])
+    held <- dt[[plan$name[i]]]
+    na_rm <- plan$na_rm[i]
+    if (fun == "sum" && is.integer(held)) {
+      x <- bquote(bit64::as.integer64(.(x)))
+    } else if (!fun %in% c("sum", "min", "max", "first", "last")) {
+      if (!is.double(held) || bit64::is.integer64(held)) {
+        x <- call("as.double", x)
+      }
+    }
+    expr <- if (fun == "first") {
+      if (na_rm) bquote(.(x)[!is.na(.(x))][1L]) else bquote(.(x)[1L])
+    } else if (fun == "last") {
+      if (na_rm) {
+        bquote(rev(.(x)[!is.na(.(x))])[1L])
+      } else {
+        bquote(.(x)[max(.N, 1L)])
+      }
+    } else if (fun %in% c("min", "max") && bit64::is.integer64(held)) {
+      # bit64 has the largest or least integer in place of an infinite number.
+      bquote(
+        if (all(is.na(.(x)))) {
+          .(x)[NA_integer_][1L]
+        } else {
+          .(call(fun, x, na.rm = na_rm))
+        }
+      )
+    } else {
+      call(fun, x, na.rm = na_rm)
+    }
+    if (nrow(df) == 0 && is.null(by)) {
+      # data.table gives no row for no rows, and R's functions give one value.
+      .N <- 0L
+      return(plain_values(suppressWarnings(eval(expr, dt))))
+    }
+    plain_values(by_groups(dt, bquote(list(v = .(expr))), by)$v)
+  })
+  got <- lapply(names(exprs), function(name) plain_values(got[[name]])[at])
+  for (i in seq_along(want)) {
+    if (
+      plan$fun[i] %in% c("sum", "mean", "sd", "var") && is.double(want[[i]])
+    ) {
+      near <- abs(got[[i]] - want[[i]]) <= 1e-9 * abs(want[[i]])
+      got[[i]][which(near)] <- want[[i]][which(near)]
+    }
+  }
+  if (identical(got, want)) {
+    return(testthat::succeed())
+  }
+  for (i in which(!mapply(identical, got, want))) {
+    label <- paste(deparse(exprs[[i]]), "by", paste(by, collapse = ", "))
+    testthat::expect_identical(got[[i]], want[[i]], label = label)
+  }
+}
+
+# Keys as text, so that data.table compares those of two types as R does.
+key_text <- function(x) {
+  if (inherits(x, "difftime")) {
+    units(x) <- "secs"
+  }
+  x <- plain_values(x)
+  if (is.character(x)) {
+    return(x)
+  }
+  text <- sprintf("%.17g", x + 0)
+  text[is.na(x)] <- NA
+  text
+}
+
+# Tables of trades: `sym` and `day` are for rows, `side` and `size` for columns.
+some_trades <- function(n) {
+  some <- function(x) sample(x, n, replace = TRUE)
+  data.frame(
+    sym = some(c("AAA", "BBB", "CCC", NA)),
+    day = some(as.Date("2026-01-05") + 0:2),
+    side = some(c("buy", "sell", "Buy", NA)),
+    size = some(c(100L, -5L, 100000L, NA)),
+    i = some(c(1:3, .Machine$integer.max, NA)),
+    x = some(c(0.5, 1 / 3, -2, NA)),
+    l = some(c(TRUE, FALSE)),
+    s = some(c("p", "Q", NA)),
+    mins = as.difftime(some(c(1, 30, NA)), units = "mins")
+  )
+}
+
+# Both joins of `a` and `b`, two data frames without columns called `r` and `s`,
+# against merge() of data.table. The rows are compared by their numbers, and then the
+# columns with what the two tables have in those rows.
+expect_joins_like_dt <- function(a, b, on, strings = list(NULL, NULL)) {
+  a$r <- seq_len(nrow(a))
+  b$s <- seq_len(nrow(b))
+  x <- engine_table(a, strings[[1]])
+  y <- engine_table(b, strings[[2]])
+  keys <- function(df, row) {
+    data.table::as.data.table(c(lapply(df[on], key_text), df[row]))
+  }
+  rest <- setdiff(names(b), on)
+  sides <- list(a = ray_collect(ray_filter(x, r > 0L)))
+  sides$b <- ray_collect(ray_filter(y, s > 0L))[rest]
+  label <- paste(
+    vapply(c(a[on], b[on]), function(x) class(x)[1], ""),
+    collapse = " "
+  )
+  for (how in c("inner", "left")) {
+    got <- ray_collect(ray_arrange(ray_join(x, y, on, how), r, s))
+    want <- merge(
+      keys(a, "r"),
+      keys(b, "s"),
+      by = on,
+      all.x = how == "left",
+      allow.cartesian = TRUE
+    )
+    want <- as.data.frame(want)[order(want$r, want$s), c("r", "s")]
+    rows <- cbind(
+      sides$a[want$r, , drop = FALSE],
+      sides$b[want$s, , drop = FALSE]
+    )
+    row.names(rows) <- NULL
+    testthat::expect_identical(got, rows, label = paste(how, "join by", label))
+  }
 }

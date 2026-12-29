@@ -586,26 +586,35 @@ test_that("a rebound function of the engine is an error that names it", {
   rebound <- function(name) {
     in_process(
       function(name) {
-        rt <- ray_table(data.frame(x = c(1, NA, 3)))
-        q <- ray_filter(rt, x < 2 & !is.na(x))
-        before <- ray_collect(q)$x
-        check <- function() zuray:::check_builtins(name, NULL)
-        check()
+        rt <- ray_table(data.frame(g = c("a", "a", "b"), x = c(1, NA, 3)))
+        # `sum` is called for whether there was an NA, and `first` is only named.
+        queries <- list(
+          `<` = ray_filter(rt, x < 2 & !is.na(x)),
+          sum = ray_group(rt, NULL, x = mean(x)),
+          `inner-join` = ray_join(rt, ray_select(rt, g), "g"),
+          first = ray_pivot(rt, "x", "g", "x", max)
+        )
+        queries$select <- queries[["<"]]
+        queries[["nil?"]] <- queries[["<"]]
+        q <- queries[[name]]
+        before <- nrow(ray_collect(q))
         ray_eval(sprintf("(set %s count)", name))
-        after <- tryCatch(ray_collect(q), error = identity)
-        list(before, after, tryCatch(check(), error = identity))
+        list(before, tryCatch(ray_collect(q), error = identity))
       },
       list(name)
     )
   }
-  # No query calls `sum` yet, so this one still runs.
-  got <- rebound("sum")
-  expect_identical(got[[2]]$x, 1)
-  expect_s3_class(got[[3]], "zuray_engine_error")
-  expect_match(conditionMessage(got[[3]]), "`sum`", fixed = TRUE)
-  for (name in c("<", "select", "nil?")) {
+  rows <- c(
+    `<` = 1,
+    select = 1,
+    `nil?` = 1,
+    sum = 1,
+    `inner-join` = 5,
+    first = 3
+  )
+  for (name in names(rows)) {
     got <- rebound(name)
-    expect_identical(got[[1]], 1)
+    expect_equal(got[[1]], rows[[name]])
     expect_s3_class(got[[2]], "zuray_engine_error")
     label <- sprintf("`%s`", name)
     expect_match(conditionMessage(got[[2]]), label, fixed = TRUE)

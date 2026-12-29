@@ -24,7 +24,14 @@ test_that("the query that is shown gives the rows that ray_collect() gives", {
     ray_filter(rt, by != 1L) |>
       ray_select(s, by, x = Sepal.Length / by) |>
       ray_filter(x > third) |>
-      ray_arrange(desc(x), s)
+      ray_arrange(desc(x), s),
+    ray_group(rt, c("s", "by"), n = n(), up = max(Sepal.Length + third)) |>
+      ray_arrange(s, by),
+    ray_group(rt, NULL, last = max(at), below = sum(at < later)),
+    ray_join(rt, ray_group(rt, "s", total = sum(by)), "s", "left") |>
+      ray_arrange(s, by, at, Sepal.Length),
+    ray_pivot(rt, "s", "by", "Sepal.Length", sum) |> ray_arrange(s),
+    ray_pivot(rt, "by", "s", "at", "first") |> ray_arrange(by)
   )
   if (requireNamespace("zuint", quietly = TRUE)) {
     wide <- zuint::int64(c("-1", "-2", "9223372036854775807"))
@@ -56,6 +63,19 @@ test_that("a query and its text print as Rayfall with the names it stands for", 
     ray_explain(ray_arrange(rt, Symbol, desc(Qty)))
     ray_explain(ray_filter(rt, Qty %in% many))
   })
+  small <- ray_table(data.frame(sym = "a", side = "b", qty = 1L, price = 1.5))
+  names <- ray_table(data.frame(sym = "a", name = "Aa"))
+  grouped <- ray_group(small, "sym", qty = sum(qty), mean = mean(price))
+  joined <- ray_join(small, names, "sym", "left")
+  expect_snapshot({
+    ray_explain(grouped)
+    ray_explain(joined)
+    ray_explain(ray_pivot(small, "sym", "side", "price", max))
+    ray_explain(ray_pivot(small, "sym", "side", "qty", sum))
+  })
+  want <- data.frame(sym = "a", side = "b", qty = 1L, price = 1.5, name = "Aa")
+  got <- run_explained(joined, t = small, t2 = names)
+  expect_identical(unname(as.list(got)), unname(as.list(want)))
   expect_s3_class(ray_explain(q), c("zuray_rayfall", "character"), exact = TRUE)
   expect_output(expect_invisible(print(ray_explain(q))))
   expect_output(expect_invisible(print(q)))

@@ -1,22 +1,5 @@
 test_that("columns with any name give what plain names give", {
-  odd <- c(
-    c("by", "where", "sum", "Sepal.Length", "from", "select", "asc", "desc"),
-    c("c1", "c2", "t", "v", "v1", "v_1", "k1", "x", "y", "if", "TRUE", "NA"),
-    c(
-      "a b",
-      " ",
-      "h\u00e9",
-      "'sym",
-      "\"",
-      "\\",
-      "(",
-      "nil?",
-      ";",
-      "a\nb",
-      "1i"
-    ),
-    c("names", "I32", "count", "`", "set", "fn", "}")
-  )
+  odd <- odd_names()
   bound <- as.Date("2026-01-06")
   run <- function(p, q, r) {
     df <- data.frame(c(3L, NA, 1L, 2L), c("a", "b", NA, "a"), 4:1 / 2)
@@ -49,6 +32,42 @@ test_that("columns with any name give what plain names give", {
       label = label
     )
   }
+})
+
+test_that("groups, joins and pivots take columns with any name", {
+  odd <- odd_names()
+  run <- function(names) {
+    columns <- lapply(seq_along(names), function(i) c(1L, 2L, 1L, NA) + i)
+    df <- structure(
+      columns,
+      names = names,
+      class = "data.frame",
+      row.names = 1:4
+    )
+    rt <- ray_table(df)
+    lapply(c(1, 13, 25, 37), function(at) {
+      keys <- names[at + 0:1]
+      rest <- setdiff(names, keys)
+      sums <- lapply(setNames(nm = rest), function(x) call("sum", as.name(x)))
+      sorted <- function(q) {
+        ray_collect(do.call(ray_arrange, c(list(q), lapply(keys[1], as.name))))
+      }
+      grouped <- do.call(ray_group, c(list(rt, keys), sums))
+      one <- do.call(ray_select, c(list(rt), lapply(keys, as.name)))
+      two <- do.call(ray_select, c(list(rt), lapply(c(keys, rest), as.name)))
+      wide <- ray_pivot(rt, keys[1], keys[2], rest[1], "last")
+      got <- list(
+        sorted(grouped),
+        sorted(ray_join(one, two, keys)),
+        sorted(wide)
+      )
+      expect_named(got[[1]], c(keys, rest))
+      expect_named(got[[2]], c(keys, rest))
+      expect_named(got[[3]], c(keys[1], paste(c(1, 2, NA) + at + 1)))
+      lapply(got, function(x) unname(lapply(x, as.character)))
+    })
+  }
+  expect_identical(run(odd), run(paste0("plain", seq_along(odd))))
 })
 
 test_that("a new column can take a name that is in use", {
