@@ -16,9 +16,10 @@ test_that("a file that is cut anywhere is an error", {
       size <- length(whole)
       # A STR column has a second header after its values, before the text.
       ends <- c(header_ends, size - 32, size)
-      cuts <- sort(unique(outer(c(-1, 0, 1), ends, `+`)))
+      cuts <- sort(unique(as.vector(outer(c(-1, 0, 1), ends, `+`))))
+      expect_true(all(c(size - 1, 31, 33) %in% cuts))
       for (cut in c(0, cuts[cuts > 0 & cuts < size])) {
-        change_file(path, function(x) x[seq_len(cut)])
+        change_file(path, function(x) whole[seq_len(cut)])
         expect_damaged(store, info = paste(basename(path), cut, "of", size))
       }
       change_file(path, function(x) whole)
@@ -227,22 +228,30 @@ test_that("a symbol file that claims more than it has is an error", {
   for (store in damage_stores(local_store())) {
     path <- file.path(store$root, ".sym")
     whole <- readBin(path, "raw", file.size(path))
-    # The number of texts, in 8 bytes after the mark, and the length of the first.
+    # The number of texts is in 8 bytes after the mark. Each takes 4 bytes or more,
+    # so the engine is not asked to make room for more than that.
+    most <- (length(whole) - 12) %/% 4
+    small <- function(n) {
+      c(writeBin(as.integer(n), raw(), endian = "little"), raw(4))
+    }
+    # The texts here are so short that this is their number.
+    expect_identical(whole[5:12], small(most))
     counts <- list(
-      c(0xff, 0xff, 0xff, 0x7f, 0, 0, 0, 0),
-      rep(0xff, 8),
-      c(9, 0, 0, 0)
+      small(most + 1),
+      small(.Machine$integer.max),
+      as.raw(rep(0xff, 8))
     )
-    for (bytes in counts) {
+    for (i in seq_along(counts)) {
       change_file(path, function(x) {
-        whole[4 + seq_along(bytes)] <- as.raw(bytes)
+        whole[5:12] <- counts[[i]]
         whole
       })
       gc()
       before <- used_bytes()
-      expect_damaged(store, info = bytes)
+      expect_damaged(store, info = i, words = "symbol file is cut short")
       expect_lte(used_bytes(), before)
     }
+    # The length of the first text.
     change_file(path, function(x) {
       whole[13:16] <- as.raw(0xff)
       whole
@@ -253,6 +262,25 @@ test_that("a symbol file that claims more than it has is an error", {
     change_file(path, function(x) whole)
     expect_identical(read_store(store$dir), stored_trades())
   }
+})
+
+test_that("each number of texts but the right one is an error", {
+  dir <- local_store()
+  df <- data.frame(k = c("a text of some length", "b", "another long text"))
+  ray_write_splayed(ray_table(df), dir)
+  path <- file.path(dir, ".sym")
+  whole <- readBin(path, "raw", file.size(path))
+  # The three and "", which is always the first.
+  expect_identical(whole[5:12], as.raw(c(4, rep(0, 7))))
+  for (n in setdiff(0:((length(whole) - 12) %/% 4 + 1), 4)) {
+    change_file(path, function(x) {
+      whole[5] <- as.raw(n)
+      whole
+    })
+    expect_error(ray_open(dir), class = "zuray_store_error", info = n)
+  }
+  change_file(path, function(x) whole)
+  expect_identical(as.data.frame(ray_open(dir)), df)
 })
 
 test_that("a list of columns cannot name a file elsewhere, or one twice", {
