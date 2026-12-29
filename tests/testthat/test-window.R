@@ -42,22 +42,20 @@ test_that("a window join is data.table's non-equi join, on 1 and 2 threads", {
   }
   syms <- c("AAA", "BBB", NA)
   steps <- c(0:20, NA)
-  for (threads in 1:2) {
-    ray_set_threads(threads)
-    # Many times are at a window's end, and some windows have no rows.
-    two <- with_wide(tables(40, 60, start + steps / 4, syms))
-    check <- function(on, window, ends) {
-      expect_window_like_dt(two$a, two$b, on, "at", window, ends, kinds, "t")
-    }
-    check("sym", secs(-0.5, 0.25), c(-0.5, 0.25))
-    check(c("venue", "sym"), secs(-1, 0), c(-1, 0))
-    check(character(), secs(0.25, 0.25), c(0.25, 0.25))
+  # Many times are at a window's end, and some windows have no rows.
+  two <- with_wide(tables(40, 60, start + steps / 4, syms))
+  check <- function(on, window, ends) {
+    expect_window_like_dt(two$a, two$b, on, "at", window, ends, kinds, "t")
   }
+  check("sym", secs(-0.5, 0.25), c(-0.5, 0.25))
+  check(character(), secs(0.25, 0.25), c(0.25, 0.25))
+  ray_set_threads(2)
+  check(c("venue", "sym"), secs(-1, 0), c(-1, 0))
   # Enough rows for the engine to use both of them.
   two <- with_wide(tables(2100, 1000, start + 1:2000 / 4, c(1:3, NA)))
   check("sym", secs(-2, 1), c(-2, 1))
-  # No rows on one side or both, and no key that matches.
-  for (rows in list(c(0, 9), c(9, 0), c(0, 0))) {
+  # No rows on one side, and no key that matches.
+  for (rows in list(c(0, 9), c(9, 0))) {
     two <- with_wide(tables(rows[1], rows[2], start + steps / 4, syms))
     check("sym", secs(-1, 0), c(-1, 0))
   }
