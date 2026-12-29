@@ -16,7 +16,7 @@ Its branches are throwaway; Stage 1 rebuilds the work properly.
 | 1 | [Vendored engine](#stage-1--vendored-engine) | full | [#3](https://github.com/pedrobtz/zuray/issues/3) | [#16](https://github.com/pedrobtz/zuray/pull/16) | 2026-12-29 |
 | 2 | [Runtime and interrupts](#stage-2--runtime-and-interrupts) | full | [#4](https://github.com/pedrobtz/zuray/issues/4) | [#18](https://github.com/pedrobtz/zuray/pull/18) | 2026-12-29 |
 | 3 | [Tables and types](#stage-3--tables-and-types) | full | [#5](https://github.com/pedrobtz/zuray/issues/5) | [#19](https://github.com/pedrobtz/zuray/pull/19) | 2026-12-29 |
-| 3b | [Exact times with zutempo](#stage-3b--exact-times-with-zutempo) | full | [#20](https://github.com/pedrobtz/zuray/issues/20) | | 2026-12-29 |
+| 3b | [Exact times with zutempo](#stage-3b--exact-times-with-zutempo) | full | [#20](https://github.com/pedrobtz/zuray/issues/20) | [#22](https://github.com/pedrobtz/zuray/pull/22) | 2026-12-29 |
 | 4 | [Row verbs](#stage-4--row-verbs) | quick | [#6](https://github.com/pedrobtz/zuray/issues/6) | | |
 | 5 | [Groups, joins and pivot](#stage-5--groups-joins-and-pivot) | quick | [#7](https://github.com/pedrobtz/zuray/issues/7) | | |
 | 6 | [As-of and window joins](#stage-6--as-of-and-window-joins) | quick | [#8](https://github.com/pedrobtz/zuray/issues/8) | | |
