@@ -168,6 +168,9 @@ Fixed by the design. Add others when a stage establishes them.
   column's id again for another one, and put helper columns first (§5).
 - **The engine's aggregates skip nulls**, `first` and `last` too, but not `false`.
   A sum of 64-bit integers wraps round in silence (§5.2).
+- **Never put one of the engine's aggregates in the argument of another.** By two
+  keys, `min` and `max` of a `STR` column beside it are then null or a bad pointer,
+  and reading them can crash R. No verb does it, but the text of `ray_eval()` can.
 - **An engine function passed as an argument** is a `rayfall_function()` in the
   tree, or the check for rebound ones does not see it.
 - **The engine sorts -0 before 0**, so a double is sorted as `x + 0.0`.
@@ -215,7 +218,7 @@ Fixed by the design. Add others when a stage establishes them.
   and `tools/ci-run-tests.R` as `native-run`.
 - `native-checks.yaml` calls the shared sanitizers, valgrind, lto, rchk,
   analyzers, threadcheck and cran-special, and `gctorture.yaml` the shared
-  gctorture (step 100 daily, 1500 on a pull request). The analyzers skip the
+  gctorture (step 100 daily, 4000 on a pull request). The analyzers skip the
   engine, which they do not finish.
 - `platforms.yaml` calls the shared one, which runs `tools/ci/platform.sh` on
   each system: the C tests and the symbol check, and under the full profile
