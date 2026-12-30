@@ -34,12 +34,14 @@ the package); the others are proposals.
 
 ## Current state
 
-Stages 0 to 7 of
+Stages 0 to 9 of
 [.agents/roadmap.md](https://pedrobtz.github.io/zuray/.agents/roadmap.md)
 are done: Rayforce is vendored, R runs Rayfall text in it, data frames
 go in and come back, with zutempo’s times to the nanosecond, the verbs
 build queries on rows, groups and two tables, by equal keys and by time,
-and tables are written to disk and opened again. Exported:
+and tables are written to disk and opened again. Every check that
+`.agents/assurance.md` asks for runs, and the full CI set is green.
+Exported:
 [`ray_table()`](https://pedrobtz.github.io/zuray/reference/ray_table.md),
 [`ray_eval()`](https://pedrobtz.github.io/zuray/reference/ray_eval.md),
 [`ray_filter()`](https://pedrobtz.github.io/zuray/reference/ray_filter.md),
@@ -82,6 +84,7 @@ tools/vendor.sh [version]       # rebuild src/vendor, after changing a patch too
 tools/verify-vendor [--canary]  # upstream plus exactly tools/patches/
 make -C src -f ../tests/c/Makefile check                   # C tests, no R
 make -C src -f ../tests/c/Makefile FLAVOUR=sanitize check  # ASan and UBSan
+make -C src -f ../tests/c/Makefile FLAVOUR=mutants MULL_CC=<clang with Mull> mutants
 make -C src -f ../tests/c/Makefile FLAVOUR=fuzz CC=<clang with libFuzzer> fuzz
 TMPDIR=<scratch> tests/c/build/fuzz/fuzz_store <corpus> tests/c/seeds
 tools/ci/platform.sh macos      # the C tests and the symbol check
@@ -278,6 +281,11 @@ Fixed by the design. Add others when a stage establishes them.
   function in a fresh R process with this build of the package,
   `interrupt_query()` and `interrupt_copy()` send one Ctrl-C, and
   `with_little_memory()` limits the memory of one (Linux).
+- Some CI builds are sixty times as slow. So a query that has to take a
+  while is measured first, as in `slow_query()`, and never repeated a
+  fixed number of times. `unless_torture(n, few)` is a smaller size
+  under gctorture, only for where more rows or values take the same way
+  through the C.
 - `helper-table.R`: `column_types()` has a column of every type, for
   loops over them all; add a new type there. A test that needs zutempo
   begins with `skip_without_zutempo()`. `engine_text()` is what the
@@ -317,6 +325,16 @@ Fixed by the design. Add others when a stage establishes them.
   engine file and make chosen calls in it fail. `join_shim.c` and
   `query_shim.c` raise a cancel at a chosen look for one: a new loop
   over rows in a patch goes in `cancel_asof` or `cancel_window`.
+- `tests/c/test_store.c`: a store written while the disk fails, at each
+  call in turn, or before a kill or a power cut, and one opened while
+  another process replaces it. The oracle: the old table, the new one,
+  or one refused as cut off, and writing again mends it. `disk.c` is the
+  disk, in front of libc’s functions; not on Windows. `ZT_STEP=5` takes
+  one call in five, and the last.
+- `tests/c/mutants.sh`: which tests run for a mutant, by its file. The
+  survivors that are known are in `.agents/assurance.md`.
+- `tools/alloc-exercise.R`: runs once for each allocation that fails,
+  and checks its own results.
 - `tests/c/rfl.c`: runs one of upstream’s 1,417 `.rfl` files. CI runs
   them all on this build and on upstream’s own; `tests/c/rfl-known.txt`
   lists, with reasons, the files that pass only there and the line where
@@ -327,8 +345,13 @@ Fixed by the design. Add others when a stage establishes them.
 
 - `R-CMD-check.yaml` calls the shared r-actions workflow. Its `runners`
   add Windows R-devel, which the full profile runs.
-  `tools/ci-binaries.R` gets binaries of the dependencies on R-devel,
-  here and for the sanitizers.
+  `tools/ci/pre-install.sh`, here and for the sanitizers, gets binaries
+  of the dependencies on R-devel (`tools/ci-binaries.R`) and ccache, for
+  a check compiles the engine twice.
+- R packages come from Posit’s mirror. cloud.r-project.org is only for a
+  download that failed, and r-universe for the siblings and for
+  R-devel’s binaries, which Posit has not. `tools/ci/install-packages.R`
+  does so where no shared step does.
 - `coverage.yaml` calls the shared one, pinned to a commit, with
   `native: true` and `tools/ci-run-tests.R` as `native-run`.
 - `native-checks.yaml` calls the shared sanitizers, valgrind, lto, rchk,
@@ -345,8 +368,8 @@ Fixed by the design. Add others when a stage establishes them.
   `reach-floor` counts `src/zuray_store.c` alone.
 - `alloc-failure.yaml` and `mutation.yaml` call the shared ones, weekly
   and by dispatch. The first fails for a crash, a wrong result or an
-  error that does not say why, the second never. Neither touches the
-  engine’s own C.
+  error that does not say why, the second only when the tests fail
+  without a mutant. Neither touches the engine’s own C.
 - `upstream-suite.yaml` is the package’s own: upstream’s tests on the
   patched and the unpatched build, on Linux, and the exchange of stores,
   under the full profile only.

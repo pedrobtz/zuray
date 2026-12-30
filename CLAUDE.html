@@ -54,7 +54,7 @@
 </div>
 <div class="section level2">
 <h2 id="current-state">Current state<a class="anchor" aria-label="anchor" href="#current-state"></a></h2>
-<p>Stages 0 to 7 of <a href=".agents/roadmap.html">.agents/roadmap.md</a> are done: Rayforce is vendored, R runs Rayfall text in it, data frames go in and come back, with zutempo’s times to the nanosecond, the verbs build queries on rows, groups and two tables, by equal keys and by time, and tables are written to disk and opened again. Exported: <code><a href="reference/ray_table.html">ray_table()</a></code>, <code><a href="reference/ray_eval.html">ray_eval()</a></code>, <code><a href="reference/ray_filter.html">ray_filter()</a></code>, <code><a href="reference/ray_filter.html">ray_select()</a></code>, <code><a href="reference/ray_filter.html">ray_arrange()</a></code>, <code><a href="reference/ray_group.html">ray_group()</a></code>, <code><a href="reference/ray_join.html">ray_join()</a></code>, <code><a href="reference/ray_asof_join.html">ray_asof_join()</a></code>, <code><a href="reference/ray_window_join.html">ray_window_join()</a></code>, <code><a href="reference/ray_pivot.html">ray_pivot()</a></code>, <code><a href="reference/ray_collect.html">ray_collect()</a></code>, <code><a href="reference/ray_collect.html">ray_explain()</a></code>, <code><a href="reference/ray_write_splayed.html">ray_write_splayed()</a></code>, <code><a href="reference/ray_open.html">ray_open()</a></code>, <code><a href="reference/ray_runtime_info.html">ray_runtime_info()</a></code>, <code><a href="reference/ray_runtime_info.html">ray_set_threads()</a></code>. A table and a query have <code><a href="https://rdrr.io/r/base/as.data.frame.html" class="external-link">as.data.frame()</a></code> and <code>as_tibble()</code> methods.</p>
+<p>Stages 0 to 9 of <a href=".agents/roadmap.html">.agents/roadmap.md</a> are done: Rayforce is vendored, R runs Rayfall text in it, data frames go in and come back, with zutempo’s times to the nanosecond, the verbs build queries on rows, groups and two tables, by equal keys and by time, and tables are written to disk and opened again. Every check that <code>.agents/assurance.md</code> asks for runs, and the full CI set is green. Exported: <code><a href="reference/ray_table.html">ray_table()</a></code>, <code><a href="reference/ray_eval.html">ray_eval()</a></code>, <code><a href="reference/ray_filter.html">ray_filter()</a></code>, <code><a href="reference/ray_filter.html">ray_select()</a></code>, <code><a href="reference/ray_filter.html">ray_arrange()</a></code>, <code><a href="reference/ray_group.html">ray_group()</a></code>, <code><a href="reference/ray_join.html">ray_join()</a></code>, <code><a href="reference/ray_asof_join.html">ray_asof_join()</a></code>, <code><a href="reference/ray_window_join.html">ray_window_join()</a></code>, <code><a href="reference/ray_pivot.html">ray_pivot()</a></code>, <code><a href="reference/ray_collect.html">ray_collect()</a></code>, <code><a href="reference/ray_collect.html">ray_explain()</a></code>, <code><a href="reference/ray_write_splayed.html">ray_write_splayed()</a></code>, <code><a href="reference/ray_open.html">ray_open()</a></code>, <code><a href="reference/ray_runtime_info.html">ray_runtime_info()</a></code>, <code><a href="reference/ray_runtime_info.html">ray_set_threads()</a></code>. A table and a query have <code><a href="https://rdrr.io/r/base/as.data.frame.html" class="external-link">as.data.frame()</a></code> and <code>as_tibble()</code> methods.</p>
 </div>
 <div class="section level2">
 <h2 id="versions-and-dependents">Versions and dependents<a class="anchor" aria-label="anchor" href="#versions-and-dependents"></a></h2>
@@ -69,9 +69,10 @@
 <span id="cb1-3"><a href="#cb1-3" tabindex="-1"></a><span class="ex">tools/verify-vendor</span> <span class="pp">[--</span><span class="ss">canary</span><span class="pp">]</span>  <span class="co"># upstream plus exactly tools/patches/</span></span>
 <span id="cb1-4"><a href="#cb1-4" tabindex="-1"></a><span class="fu">make</span> <span class="at">-C</span> src <span class="at">-f</span> ../tests/c/Makefile check                   <span class="co"># C tests, no R</span></span>
 <span id="cb1-5"><a href="#cb1-5" tabindex="-1"></a><span class="fu">make</span> <span class="at">-C</span> src <span class="at">-f</span> ../tests/c/Makefile FLAVOUR=sanitize check  <span class="co"># ASan and UBSan</span></span>
-<span id="cb1-6"><a href="#cb1-6" tabindex="-1"></a><span class="fu">make</span> <span class="at">-C</span> src <span class="at">-f</span> ../tests/c/Makefile FLAVOUR=fuzz CC=<span class="op">&lt;</span>clang with libFuzzer<span class="op">&gt;</span> fuzz</span>
-<span id="cb1-7"><a href="#cb1-7" tabindex="-1"></a><span class="va">TMPDIR</span><span class="op">=&lt;</span>scratch<span class="op">&gt;</span> tests/c/build/fuzz/fuzz_store <span class="op">&lt;</span>corpus<span class="op">&gt;</span> tests/c/seeds</span>
-<span id="cb1-8"><a href="#cb1-8" tabindex="-1"></a><span class="ex">tools/ci/platform.sh</span> macos      <span class="co"># the C tests and the symbol check</span></span></code></pre></div>
+<span id="cb1-6"><a href="#cb1-6" tabindex="-1"></a><span class="fu">make</span> <span class="at">-C</span> src <span class="at">-f</span> ../tests/c/Makefile FLAVOUR=mutants MULL_CC=<span class="op">&lt;</span>clang with Mull<span class="op">&gt;</span> mutants</span>
+<span id="cb1-7"><a href="#cb1-7" tabindex="-1"></a><span class="fu">make</span> <span class="at">-C</span> src <span class="at">-f</span> ../tests/c/Makefile FLAVOUR=fuzz CC=<span class="op">&lt;</span>clang with libFuzzer<span class="op">&gt;</span> fuzz</span>
+<span id="cb1-8"><a href="#cb1-8" tabindex="-1"></a><span class="va">TMPDIR</span><span class="op">=&lt;</span>scratch<span class="op">&gt;</span> tests/c/build/fuzz/fuzz_store <span class="op">&lt;</span>corpus<span class="op">&gt;</span> tests/c/seeds</span>
+<span id="cb1-9"><a href="#cb1-9" tabindex="-1"></a><span class="ex">tools/ci/platform.sh</span> macos      <span class="co"># the C tests and the symbol check</span></span></code></pre></div>
 <p><strong>Never run upstream’s <code>.rfl</code> tests on your own machine.</strong> They start servers, and run <code>kill</code> and <code>rm</code>. <code>tests/c/rfl-suite.sh</code> refuses outside CI.</p>
 </div>
 <div class="section level2">
@@ -192,6 +193,7 @@
 <h2 id="testing">Testing<a class="anchor" aria-label="anchor" href="#testing"></a></h2>
 <ul><li>
 <code>tests/testthat/</code>: the engine through R. Seconds. <code>eval_with(text, during, after)</code> calls R functions in the middle of a query, or before its result is returned. <code>in_process()</code> runs a function in a fresh R process with this build of the package, <code>interrupt_query()</code> and <code>interrupt_copy()</code> send one Ctrl-C, and <code>with_little_memory()</code> limits the memory of one (Linux).</li>
+<li>Some CI builds are sixty times as slow. So a query that has to take a while is measured first, as in <code>slow_query()</code>, and never repeated a fixed number of times. <code>unless_torture(n, few)</code> is a smaller size under gctorture, only for where more rows or values take the same way through the C.</li>
 <li>
 <code>helper-table.R</code>: <code>column_types()</code> has a column of every type, for loops over them all; add a new type there. A test that needs zutempo begins with <code>skip_without_zutempo()</code>. <code>engine_text()</code> is what the engine prints, the oracle against two opposite errors. <code>refused()</code> also checks that nothing stayed in the engine.</li>
 <li>
@@ -209,13 +211,20 @@
 <li>
 <code>tests/c/test_host.c</code>: the host side, and every place a patch changed. Both programs run one process per case (<code>cases.h</code>), because the fatal flag cannot be cleared. <code>domain_shim.c</code> and <code>eval_shim.c</code> include an engine file and make chosen calls in it fail. <code>join_shim.c</code> and <code>query_shim.c</code> raise a cancel at a chosen look for one: a new loop over rows in a patch goes in <code>cancel_asof</code> or <code>cancel_window</code>.</li>
 <li>
+<code>tests/c/test_store.c</code>: a store written while the disk fails, at each call in turn, or before a kill or a power cut, and one opened while another process replaces it. The oracle: the old table, the new one, or one refused as cut off, and writing again mends it. <code>disk.c</code> is the disk, in front of libc’s functions; not on Windows. <code>ZT_STEP=5</code> takes one call in five, and the last.</li>
+<li>
+<code>tests/c/mutants.sh</code>: which tests run for a mutant, by its file. The survivors that are known are in <code>.agents/assurance.md</code>.</li>
+<li>
+<code>tools/alloc-exercise.R</code>: runs once for each allocation that fails, and checks its own results.</li>
+<li>
 <code>tests/c/rfl.c</code>: runs one of upstream’s 1,417 <code>.rfl</code> files. CI runs them all on this build and on upstream’s own; <code>tests/c/rfl-known.txt</code> lists, with reasons, the files that pass only there and the line where each stops, and must stay exact.</li>
 <li>Oracles: base R, and <code>data.table</code> for sorting, groups and joins (§8).</li>
 </ul></div>
 <div class="section level2">
 <h2 id="continuous-integration">Continuous integration<a class="anchor" aria-label="anchor" href="#continuous-integration"></a></h2>
 <ul><li>
-<code>R-CMD-check.yaml</code> calls the shared r-actions workflow. Its <code>runners</code> add Windows R-devel, which the full profile runs. <code>tools/ci-binaries.R</code> gets binaries of the dependencies on R-devel, here and for the sanitizers.</li>
+<code>R-CMD-check.yaml</code> calls the shared r-actions workflow. Its <code>runners</code> add Windows R-devel, which the full profile runs. <code>tools/ci/pre-install.sh</code>, here and for the sanitizers, gets binaries of the dependencies on R-devel (<code>tools/ci-binaries.R</code>) and ccache, for a check compiles the engine twice.</li>
+<li>R packages come from Posit’s mirror. cloud.r-project.org is only for a download that failed, and r-universe for the siblings and for R-devel’s binaries, which Posit has not. <code>tools/ci/install-packages.R</code> does so where no shared step does.</li>
 <li>
 <code>coverage.yaml</code> calls the shared one, pinned to a commit, with <code>native: true</code> and <code>tools/ci-run-tests.R</code> as <code>native-run</code>.</li>
 <li>
@@ -227,7 +236,7 @@
 <li>
 <code>fuzz.yaml</code> calls the shared one on <code>tests/c/fuzz_store.c</code>: half a minute on a pull request, half an hour under the full profile. <code>reach-floor</code> counts <code>src/zuray_store.c</code> alone.</li>
 <li>
-<code>alloc-failure.yaml</code> and <code>mutation.yaml</code> call the shared ones, weekly and by dispatch. The first fails for a crash, a wrong result or an error that does not say why, the second never. Neither touches the engine’s own C.</li>
+<code>alloc-failure.yaml</code> and <code>mutation.yaml</code> call the shared ones, weekly and by dispatch. The first fails for a crash, a wrong result or an error that does not say why, the second only when the tests fail without a mutant. Neither touches the engine’s own C.</li>
 <li>
 <code>upstream-suite.yaml</code> is the package’s own: upstream’s tests on the patched and the unpatched build, on Linux, and the exchange of stores, under the full profile only.</li>
 <li>
