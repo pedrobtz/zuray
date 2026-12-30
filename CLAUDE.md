@@ -258,6 +258,11 @@ Fixed by the design. Add others when a stage establishes them.
 - **Files that are in place never change.** A new table has new files,
   for an open one maps the old ones. The list of columns, `.d`, is
   written last (§7).
+- **A new name is on the disk only when its own directory is flushed.**
+  The engine’s `ray_file_sync_dir(path)` flushes the one above `path`:
+  use `flush_dir()`. And the symbol file is complete and flushed before
+  any other file is written, for the table that is there reads it too
+  (§7).
 - **A stored column of symbols has its own symbol table.** Its numbers
   are not those of the session. Compare text, or have the engine
   translate (patch 0011).
@@ -338,6 +343,10 @@ Fixed by the design. Add others when a stage establishes them.
 - `fuzz.yaml` calls the shared one on `tests/c/fuzz_store.c`: half a
   minute on a pull request, half an hour under the full profile.
   `reach-floor` counts `src/zuray_store.c` alone.
+- `alloc-failure.yaml` and `mutation.yaml` call the shared ones, weekly
+  and by dispatch. The first fails for a crash, a wrong result or an
+  error that does not say why, the second never. Neither touches the
+  engine’s own C.
 - `upstream-suite.yaml` is the package’s own: upstream’s tests on the
   patched and the unpatched build, on Linux, and the exchange of stores,
   under the full profile only.
@@ -374,6 +383,7 @@ records it, and `tools/rayforce-exclude.txt` lists the files left out
 | 0014 | a symbol file that replaced another at its path is noticed (Windows) |
 | 0015 | a file can be read while another process replaces it or adds to it (Windows) |
 | 0016 | a symbol file that another process is just adding to is not refused |
+| 0017 | a symbol file that a full disk cut is cut back to what it was |
 
 The C test build keeps the shell (`-DZURAY_SHELL`), which upstream’s
 tests use. On Windows `tests/c/win_sh.c` sends their commands to Rtools’

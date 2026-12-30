@@ -182,6 +182,8 @@
 <li>
 <strong>Files that are in place never change.</strong> A new table has new files, for an open one maps the old ones. The list of columns, <code>.d</code>, is written last (§7).</li>
 <li>
+<strong>A new name is on the disk only when its own directory is flushed.</strong> The engine’s <code>ray_file_sync_dir(path)</code> flushes the one above <code>path</code>: use <code>flush_dir()</code>. And the symbol file is complete and flushed before any other file is written, for the table that is there reads it too (§7).</li>
+<li>
 <strong>A stored column of symbols has its own symbol table.</strong> Its numbers are not those of the session. Compare text, or have the engine translate (patch 0011).</li>
 <li>
 <strong>A column of a partitioned table is in parts</strong> (<code>RAY_PARTED_BASE</code>, <code>RAY_MAPCOMMON</code>). Read its type with <code>zuray_column_type()</code> and its values with <code>zuray_flat_column()</code>.</li>
@@ -224,6 +226,8 @@
 <code>vendor.yaml</code> and <code>vendor-upstream.yaml</code> call the shared ones.</li>
 <li>
 <code>fuzz.yaml</code> calls the shared one on <code>tests/c/fuzz_store.c</code>: half a minute on a pull request, half an hour under the full profile. <code>reach-floor</code> counts <code>src/zuray_store.c</code> alone.</li>
+<li>
+<code>alloc-failure.yaml</code> and <code>mutation.yaml</code> call the shared ones, weekly and by dispatch. The first fails for a crash, a wrong result or an error that does not say why, the second never. Neither touches the engine’s own C.</li>
 <li>
 <code>upstream-suite.yaml</code> is the package’s own: upstream’s tests on the patched and the unpatched build, on Linux, and the exchange of stores, under the full profile only.</li>
 <li>
@@ -276,6 +280,8 @@
 <td>a file can be read while another process replaces it or adds to it (Windows)</td>
 </tr><tr><td>0016</td>
 <td>a symbol file that another process is just adding to is not refused</td>
+</tr><tr><td>0017</td>
+<td>a symbol file that a full disk cut is cut back to what it was</td>
 </tr></tbody></table><p>The C test build keeps the shell (<code>-DZURAY_SHELL</code>), which upstream’s tests use. On Windows <code>tests/c/win_sh.c</code> sends their commands to Rtools’ <code>sh</code>.</p>
 <p>Never open an issue or pull request on Rayforce’s repository without the maintainer’s word.</p>
 </div>
