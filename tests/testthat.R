@@ -6,7 +6,13 @@
 # * https://r-pkgs.org/testing-design.html#sec-tests-files-overview
 # * https://testthat.r-lib.org/articles/special-files.html
 
-library(testthat)
-library(zuray)
+# testthat and withr are only suggested, and the nosuggests check has neither.
+if (
+  requireNamespace("testthat", quietly = TRUE) &&
+    requireNamespace("withr", quietly = TRUE)
+) {
+  library(testthat)
+  library(zuray)
 
-test_check("zuray")
+  test_check("zuray")
+}

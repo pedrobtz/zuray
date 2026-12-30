@@ -3,9 +3,7 @@
 # pedrobtz/r-actions; `profile: auto` skips the slow legs on an ordinary pull
 # request. gctorture has its own caller, gctorture.yaml.
 #
-# MAKEFLAGS: the vendored engine is 122 C files. lto and rchk have no `env` input
-# and compile it with one process. In sanitizers a scheduled or dispatched run
-# compiles it once before `env` is applied, so `pre-install` sets it too.
+# MAKEFLAGS: the vendored engine is 122 C files, and a runner has four cores.
 on:
   # No `push:`: a pull request already checks its merge with main, and the
   # schedule checks main (r-actions README, "Pushes to main").
@@ -42,8 +40,7 @@ jobs:
       # Above the default of 15 for a pull request with `full-ci`: gcc-asan takes 21.
       pr-timeout-minutes: 35
       # Binaries of the Suggests for R-devel, and ccache for the later compiles.
-      pre-install: >-
-        tools/ci/pre-install.sh && echo MAKEFLAGS=-j4 >> "$GITHUB_ENV"
+      pre-install: tools/ci/pre-install.sh
 
   # Only definite and indirect leaks count: "possibly lost" includes interior
   # pointers into live blocks, which the engine's allocator hands out.
@@ -59,6 +56,9 @@ jobs:
       profile: auto
       # It took 50 minutes with the tests of stores on disk, and 25 to 30 before.
       timeout-minutes: 90
+      # With `full-ci` it takes 12 of the default 15 minutes. Once a slow mirror of
+      # Ubuntu's packages took the rest, and the job was stopped.
+      pr-timeout-minutes: 25
       env: |
         MAKEFLAGS=-j4
       valgrind-opts: >-
@@ -74,6 +74,9 @@ jobs:
         || contains(github.event.pull_request.labels.*.name, 'ci:minimal')
         || contains(github.event.pull_request.labels.*.name, 'skip-ci:lto'))
     uses: pedrobtz/r-actions/.github/workflows/lto.yml@v1
+    with:
+      env: |
+        MAKEFLAGS=-j4
 
   rchk:
     if: >-
@@ -85,6 +88,8 @@ jobs:
     uses: pedrobtz/r-actions/.github/workflows/rchk.yml@v1
     with:
       fail-on-findings: true
+      env: |
+        MAKEFLAGS=-j4
 
   # gcc -fanalyzer, over the package's own C. It cannot do the engine: in 45
   # minutes it finished 34 of 122 files, and the largest were still to come.
@@ -129,5 +134,7 @@ jobs:
     uses: pedrobtz/r-actions/.github/workflows/cran-special.yml@v1
     with:
       profile: auto
+      # As for valgrind: the default is 15, and rcnst has taken 9 to 14.
+      pr-timeout-minutes: 25
       env: |
         MAKEFLAGS=-j4
