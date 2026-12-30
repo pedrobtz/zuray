@@ -553,7 +553,8 @@ and missing times.
 
 - No issue was opened upstream for the engine's faults: that waits for the
   maintainer. They are in
-  [#28](https://github.com/pedrobtz/zuray/issues/28).
+  [#28](https://github.com/pedrobtz/zuray/issues/28). **Resolved** in zuray's copy by
+  patches 0018 and 0019 (2026-12-30).
 - Ctrl-C does not stop an as-of join, nor the sort in a window join
   ([§4.5](design.md#45-interrupts)). The result is dropped, but late: after up to 7.3 s
   for 10 million rows in no order. The documentation says so. The acceptance
