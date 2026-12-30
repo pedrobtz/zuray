@@ -250,11 +250,13 @@ static void map_while_writing(void)
     remove(path);
 }
 
-/* A symbol file of three texts, whose header says how many of them count. */
+/* A symbol file of three texts, whose header says how many of them count. One that is
+ * there is written in place: Windows lets no one cut a file that is mapped. */
 static int put_symbols(const char *path, const char *name, int64_t count)
 {
     const char *texts[] = {"", name, "late"};
-    FILE *f = fopen(path, "wb");
+    FILE *f = fopen(path, "r+b");
+    if (!f) f = fopen(path, "wb");
     int ok = f && fwrite("STRL", 1, 4, f) == 4 && fwrite(&count, 8, 1, f) == 1;
     for (int i = 0; ok && i < 3; i++) {
         uint32_t len = (uint32_t)strlen(texts[i]);
