@@ -2,3 +2,41 @@ url: https://pedrobtz.github.io/zuray/
 template:
   bootstrap: 5
 
+articles:
+  - title: Concepts
+    navbar: ~
+    contents:
+      - articles/benchmark
+
+reference:
+  - title: Data in and out
+    desc: Copy a data frame into the engine and back, and run a query.
+    contents:
+      - ray_table
+      - ray_collect
+      - ray_explain
+  - title: Rows and columns
+    contents:
+      - ray_filter
+      - ray_select
+      - ray_arrange
+  - title: Groups
+    contents:
+      - ray_group
+      - ray_pivot
+  - title: Joins
+    contents:
+      - ray_asof_join
+      - ray_window_join
+      - ray_join
+  - title: Tables on disk
+    contents:
+      - ray_write_splayed
+      - ray_open
+  - title: The engine
+    desc: Run its own language, set its threads, and handle its errors.
+    contents:
+      - ray_eval
+      - ray_runtime_info
+      - ray_set_threads
+      - zuray-conditions

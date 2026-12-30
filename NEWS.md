@@ -1,6 +1,6 @@
-# zuray 0.0.0.9000
+# zuray 0.1.0
 
-* Initial CRAN submission.
+* First release.
 
 * `ray_table()` copies a data frame into the engine and `as.data.frame()`
   copies it back. A value that the engine cannot hold is an error that names
@@ -8,7 +8,7 @@
 
 * `ray_eval()` runs Rayfall source in the engine. Ctrl-C stops it. R values can
   be given names for the source to use: `ray_eval("(sum x)", x = c(1.5, 2))`.
-  Results come back as vectors and data frames, with 64-bit integers as
+  Vectors and tables come back as vectors and data frames, with 64-bit integers as
   zuint's `int64`.
 
 * `ray_filter()`, `ray_select()` and `ray_arrange()` build a query from R
@@ -31,17 +31,19 @@
   its time, such as the quote in force at each trade. `NA` matches nothing.
 
 * `ray_window_join()` adds aggregates of the rows of another table in a window
-  around each row's time. Both ends of the window are included, to the nanosecond.
+  around each row's time, those of `ray_group()` but for `median()`. Both ends of the
+  window are included, to the nanosecond.
 
-* The dates and times of the zutempo package go in and come back to the
-  nanosecond. `times = "zutempo"` in `ray_eval()`, `as.data.frame()` and
-  `as_tibble()` reads any result's times as them.
+* The dates and times of the zutempo package go in and come back without rounding,
+  or are an error. `times = "zutempo"` in `ray_eval()`, `ray_collect()`,
+  `as.data.frame()` and `as_tibble()` reads any result's times as them.
 
 * `ray_write_splayed()` writes a table or a query to disk, a file for each column,
   and a directory for each date with `partition_by`. `ray_open()` opens it in
-  another session without loading it, and every verb works on it. All that R knows
-  of a column comes back: levels, time zones, units and classes. A damaged file is a
-  `zuray_store_error`. Rayforce can read these tables, and zuray those of Rayforce.
+  another session without loading it, and every verb works on it. A column comes back
+  with its levels, time zone, units and class. A file that is missing, cut off or
+  points outside itself is a `zuray_store_error`. Rayforce can read these tables, and
+  zuray those of Rayforce that have no compressed columns, lists or links.
 
 * `ray_set_threads()` sets how many threads the engine uses, and
   `ray_runtime_info()` reports those, its version and its memory.
