@@ -166,9 +166,6 @@ test_that("the package stops the engine when it is unloaded, and starts again", 
       again <- function() {
         library("zuray", lib.loc = path, character.only = TRUE)
       }
-      if (!file.exists(file.path(path, "zuray", "Meta"))) {
-        return("source")
-      }
       out <- list()
       ray_eval("(set x 5)")
       unloadNamespace("zuray")
@@ -184,9 +181,6 @@ test_that("the package stops the engine when it is unloaded, and starts again", 
     },
     env = c("_R_CHECK_LIMIT_CORES_" = "TRUE")
   )
-  if (identical(seen, "source")) {
-    skip("the installed package only")
-  }
   expect_true(seen$library_unloaded)
   expect_identical(seen$new_engine, rep("name", 3))
   expect_identical(seen$threads, rep(2L, 3))

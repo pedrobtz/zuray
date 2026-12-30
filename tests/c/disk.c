@@ -141,7 +141,9 @@ static name *note(change what, const char *path, const char *from)
     struct stat st;
     parent(path, dir);
     if (stat(dir, &st) == 0) { n->dev = st.st_dev; n->dir = st.st_ino; }
-    if ((what == MOVED || what == GONE) && lstat(path, &st) == 0 && !S_ISDIR(st.st_mode))
+    /* Only a power cut asks for it, and a link takes long on macOS. */
+    if (disk.fault == DISK_LOSES && (what == MOVED || what == GONE) && lstat(path, &st) == 0 &&
+        !S_ISDIR(st.st_mode))
         save(path, n->saved);
     return n;
 }

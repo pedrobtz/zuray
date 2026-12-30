@@ -12,9 +12,10 @@ int64 <- function(x) {
   zuint::int64(x)
 }
 
-# A query over a million rows, repeated so that it takes a while. Its answer is
-# the sum of the values 0 to 999,999.
-slow_query <- function(times = 200) {
+# A query over a million rows, repeated so that it takes about a second here: a
+# build for coverage is sixty times as slow as another. Its answer is the sum of
+# the values 0 to 999,999.
+slow_query <- function(times = slow_times()) {
   paste(
     "(set zt_slow (table [k v]",
     "  (list (% (* (til 1000000) 7919) 100003) (til 1000000))))",
@@ -24,6 +25,15 @@ slow_query <- function(times = 200) {
     )
   )
 }
+slow_times <- function() {
+  if (is.null(slow$times)) {
+    once <- function() handle_release(eval_handle(slow_query(1)))
+    took <- min(replicate(3, system.time(once())[["elapsed"]]))
+    slow$times <- max(2, ceiling(1 / max(took, 0.001)))
+  }
+  slow$times
+}
+slow <- new.env()
 slow_answer <- sum(0:999999)
 
 # The class of the error or interrupt that `expr` raises, or "none". Not

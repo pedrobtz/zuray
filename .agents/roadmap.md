@@ -753,6 +753,18 @@ read.
 **Design.** [§8](design.md#8-testing-and-validation),
 [§11](design.md#11-acceptance-criteria-for-v010).
 
+**What the full set found** (2026-12-30).
+
+- One test of a long path failed where the temporary directory has one of a hundred
+  lengths: its second table was then in a directory above that of the first. Each has
+  names of its own now.
+- Slow jobs spent their time on tests that did a fixed amount of work, for a query slow
+  enough to interrupt. They measure the query first now. No test is gone.
+- A check compiles the engine twice. ccache makes the second a copy.
+- r-actions stops a job of a pull request after 15 minutes, one with `full-ci` too. The
+  platforms and the sanitizers have more, for the full profile needs it.
+- `mutation` stayed green when the tests failed without a mutant. It fails now.
+
 ## Stage 10 — v0.1.0 readiness
 
 **Issue.** [#12](https://github.com/pedrobtz/zuray/issues/12), sub-issue of
