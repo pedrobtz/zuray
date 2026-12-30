@@ -6,7 +6,9 @@
 # vignette, and `R CMD check` installs the tarball. With ccache in front of the
 # compilers the second is a copy of the first, warnings included. Nothing is kept
 # between jobs. Both install from a directory of their own, which debug information
-# names, so ccache is told not to count it. Without ccache a job is only slower.
+# names, so ccache is told not to count it. Nor does it count the flags that pkgbuild,
+# which rcmdcheck builds with, adds to the first alone. They change no code, and the
+# warnings that they give come with the copy. Without ccache a job is only slower.
 set -euo pipefail
 Rscript tools/ci-binaries.R
 
@@ -16,7 +18,10 @@ if as_root apt-get update -qq && as_root apt-get install -y -qq ccache > /dev/nu
   as_root /usr/sbin/update-ccache-symlinks
   ls /usr/lib/ccache
   echo /usr/lib/ccache >> "$GITHUB_PATH"
-  echo CCACHE_NOHASHDIR=1 >> "$GITHUB_ENV"
+  {
+    echo CCACHE_NOHASHDIR=1
+    echo "CCACHE_IGNOREOPTIONS=-Wall -pedantic -fdiagnostics-color*"
+  } >> "$GITHUB_ENV"
 else
   echo "::warning::ccache could not be installed: the package is compiled twice"
 fi

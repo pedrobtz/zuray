@@ -760,7 +760,9 @@ read.
   names of its own now.
 - Slow jobs spent their time on tests that did a fixed amount of work, for a query slow
   enough to interrupt. They measure the query first now. No test is gone.
-- A check compiles the engine twice. ccache makes the second a copy.
+- A check compiles the engine twice. ccache makes the second a copy. In
+  [#36](https://github.com/pedrobtz/zuray/pull/36) it did not yet: rcmdcheck adds
+  `-Wall -pedantic` to the first alone, so no file was the same.
 - r-actions stops a job of a pull request after 15 minutes, one with `full-ci` too. The
   platforms and the sanitizers have more, for the full profile needs it.
 - `mutation` stayed green when the tests failed without a mutant. It fails now.
