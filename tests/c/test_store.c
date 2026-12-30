@@ -3,7 +3,9 @@
  * Every call that changes a file is made to fail in its turn, or the disk is full from
  * there on, or the process ends there, or the power is cut (disk.h). Then the store has
  * the table from before or the new one, whole, or readers are told that a write was cut
- * off; and writing again mends it. */
+ * off; and writing again mends it.
+ *
+ * And opening one, while another process replaces it before each call in its turn. */
 #include <rayforce.h>
 
 #include "cases.h"
@@ -32,6 +34,7 @@ static struct {
     char error[200], state[600]; /* the write's, or "", and what the store has then */
     char files[8000];            /* and which files */
     char error_2[200], state_2[600]; /* the same after another write */
+    _Atomic int turn;            /* 1: the other process may write; 2: it has */
 } *told;
 
 /* Run `fn` in a process of its own, for what a fault leaves in the engine's memory is of
@@ -143,10 +146,10 @@ static ray_t *open_store(const char *root, int parted, char *state, char record[
         snprintf(files, sizeof files, "%s/.current", root);
         if (access(path, F_OK) != 0 && access(files, F_OK) != 0) { strcpy(state, "none"); return NULL; }
         ray_t *t = zuray_store_dir(root, files, sizeof files);
-        if (!t) t = zuray_open_splayed(root, files, 1);
+        if (t) return t;
         snprintf(path, sizeof path, "%.500s/.zuray", files);
         contents(path, record, 32);
-        return t;
+        return zuray_open_splayed(root, files, 1);
     }
     const char *days[DAYS];
     int32_t key[DAYS];
@@ -173,10 +176,8 @@ static ray_t *open_store(const char *root, int parted, char *state, char record[
 }
 
 /* The values, and the record, which has to be that of these values. */
-static void look(const char *root, int parted, char *state)
+static void put_table(ray_t *t, const char *record, char *state)
 {
-    char record[32];
-    ray_t *t = open_store(root, parted, state, record);
     if (!t) return;
     size_t room = sizeof told->state;
     if (RAY_IS_ERR(t)) snprintf(state, room, "error: %s", ray_err_msg(t) ? ray_err_msg(t) : ray_err_code(t));
@@ -184,6 +185,13 @@ static void look(const char *root, int parted, char *state)
     size_t n = strlen(state);
     snprintf(state + n, room - n, " (%s)", record);
     drop(t);
+}
+
+static void look(const char *root, int parted, char *state)
+{
+    char record[32];
+    ray_t *t = open_store(root, parted, state, record);
+    put_table(t, record, state);
 }
 
 static int by_name(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
@@ -333,8 +341,16 @@ static void copy_dir(const char *from, const char *to)
 /* The new table is in its place, but maybe not for good. */
 static int is_dir_flush(const char *call)
 {
-    size_t n = strlen(call);
-    return strcmp(call, "fsync a directory") == 0 || (strncmp(call, "open ", 5) == 0 && is_dir(call + 5)) || !n;
+    return strcmp(call, "fsync a directory") == 0 || (strncmp(call, "open ", 5) == 0 && is_dir(call + 5));
+}
+
+/* The store as `test` finds it. */
+static void make_base(const write_test *test, const char *base, const char *side)
+{
+    mkdir(home, 0755);
+    mkdir(side, 0755);
+    if (test->before)
+        apart(do_write, &(job){.root = base, .table = test->before, .record = "old", .parted = test->parted, .side = side});
 }
 
 static const char *const fault_names[] = {"no fault", "failed", "full from", "ended before", "power cut before"};
@@ -346,14 +362,8 @@ static void check_writes(const write_test *test, disk_fault fault, int one_flush
     disk_one_flush = one_flush;
     snprintf(base, sizeof base, "%s/base", home);
     snprintf(side, sizeof side, "%s-side", home);
-    mkdir(home, 0755);
-    mkdir(side, 0755);
-    if (test->before) {
-        apart(do_write, &(job){.root = base, .table = test->before, .record = "old", .parted = test->parted, .side = side});
-        snprintf(old, sizeof old, "%s (old)", test->old);
-    } else {
-        strcpy(old, test->old);
-    }
+    make_base(test, base, side);
+    snprintf(old, sizeof old, "%s%s", test->old, test->before ? " (old)" : "");
     if (test->empty) {
         char dir[PATH + 64];
         snprintf(dir, sizeof dir, "%s/%s/t", base, test->empty);
@@ -502,6 +512,106 @@ static void write_to_a_file_that_cannot_grow(void)
     }
 }
 
+/* ---- opening one while something happens -------------------------------- */
+
+static void let_write(void)
+{
+    told->turn = 1;
+    while (told->turn == 1) usleep(100);
+}
+
+/* Open the store as ray_open() does in one try, and write it in another process before
+ * call `at`, or ask for a stop there when there is no table to write. */
+static void do_open(void *arg)
+{
+    const job *in = arg;
+    char record[32], now[32] = "", path[PATH + 64], *state = told->state;
+    /* A session that has it open knows its symbols already. */
+    ray_t *open = in->same ? open_store(in->root, in->parted, told->state_2, record) : NULL;
+    pid_t writer = in->table ? fork() : -1;
+    if (writer == 0) {
+        while (!told->turn) usleep(100);
+        if (told->turn == 1) {
+            write_store(in, DISK_WORKS, told->error);
+            told->turn = 2;
+        }
+        _exit(0);
+    }
+    disk_meanwhile = in->table ? let_write : ray_request_interrupt;
+    int before = open_files();
+    disk_watch(home, in->side, DISK_WAITS, in->at, 0);
+    ray_t *t = open_store(in->root, in->parted, state, record);
+    /* The record of a table in parts counts the writes, and R looks at it again. */
+    snprintf(path, sizeof path, "%s/.zuray-t", in->root);
+    if (in->parted) contents(path, now, sizeof now);
+    told->calls = disk_calls;
+    disk_watch("", "", DISK_WORKS, 0, 0);
+    ray_clear_interrupt();
+    if (!told->turn) told->turn = 3;
+    if (writer > 0) waitpid(writer, NULL, 0);
+    const char *code = t && RAY_IS_ERR(t) ? ray_err_code(t) : "";
+    if (in->parted && strcmp(now, record) != 0) code = "changed";
+    if (code[0]) {
+        snprintf(state, sizeof told->state, "%s", code);
+        drop(t);
+    } else {
+        put_table(t, record, state);
+    }
+    told->left_open = open_files() - before;
+    look(in->root, in->parted, told->state_2);
+    if (open) drop(open);
+}
+
+static void check_opens(const write_test *test, int replace)
+{
+    char root[PATH + 8], side[PATH + 8], old[600], new[600];
+    snprintf(root, sizeof root, "%s/store", home);
+    snprintf(side, sizeof side, "%s-side", home);
+    snprintf(old, sizeof old, "%s (old)", test->old);
+    snprintf(new, sizeof new, "%s (new)", test->new);
+    int olds = 0, news = 0, stopped = 0, calls = 1;
+    for (int at = 1; at <= calls + 1 && !failures; at++) {
+        for (int same = 0; same < 2; same++) {
+            make_base(test, root, side);
+            memset(told, 0, sizeof *told);
+            CHECK(apart(do_open, &(job){.root = root, .table = replace ? test->after : NULL, .record = "new",
+                .parted = test->parted, .side = side, .at = at, .same = same}) == 0);
+            if (told->calls > calls) calls = told->calls;
+            int is_old = strcmp(told->state, old) == 0, is_new = strcmp(told->state, new) == 0;
+            int is_stopped = strcmp(told->state, replace ? "changed" : "cancel") == 0;
+            olds += is_old;
+            news += is_new;
+            stopped += is_stopped;
+            CHECK(is_old || is_new || is_stopped);
+            CHECK(at <= told->calls || is_old || is_stopped);
+            CHECK(told->error[0] == '\0' && told->left_open == 0);
+            /* The next try has it. */
+            CHECK(strcmp(told->state_2, told->turn == 2 ? new : old) == 0);
+            if (failures) say("  call %d of %d, %s, open before: %d; %d files stay open\n    %s\n    %s\n    %s\n", at,
+                told->calls, told->last, same, told->left_open, told->error, told->state, told->state_2);
+            ray_splay_remove_tree(home);
+            ray_splay_remove_tree(side);
+        }
+    }
+    CHECK(calls > 2 && olds > 0 && stopped > 0 && (news > 0) == replace);
+    if (getenv("ZT_SAY")) say("  %d calls: %d old, %d new, %d stopped\n", calls, olds, news, stopped);
+}
+
+static void open_while_it_is_replaced(void)
+{
+    prepare();
+    check_opens(&splayed_over, 1);
+    check_opens(&parted_add, 1);
+    check_opens(&parted_over, 1);
+}
+
+static void open_until_a_stop(void)
+{
+    prepare();
+    check_opens(&splayed_over, 0);
+    check_opens(&parted_over, 0);
+}
+
 /* A row with a date that is not among the partitions is an error, not a row less, or one
  * in another partition. The dates come from zuray_store_days(), so R never asks for it. */
 static void write_a_date_without_a_partition(void)
@@ -534,6 +644,7 @@ int main(int argc, char **argv)
         CASE(write_with_a_failure), CASE(write_to_a_full_disk),
         CASE(write_that_is_killed), CASE(write_in_a_power_cut),
         CASE(write_to_a_file_that_cannot_grow), CASE(write_a_date_without_a_partition),
+        CASE(open_while_it_is_replaced), CASE(open_until_a_stop),
     };
     return run_case(argc, argv, cases, sizeof cases / sizeof *cases);
 }

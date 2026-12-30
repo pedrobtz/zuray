@@ -1,7 +1,7 @@
 /* A disk that fails, for test_store.c: disk.c stands in front of the C library's
  * functions that change files, and counts their calls below one directory. At the
- * chosen call the disk is full, or the program ends, or the power is cut. Not for
- * Windows, where the engine calls others. */
+ * chosen call the disk is full, or the program ends, or the power is cut, or another
+ * program comes in between. Not for Windows, where the engine calls others. */
 #ifndef ZT_DISK_H
 #define ZT_DISK_H
 
@@ -10,8 +10,10 @@ typedef enum {
     DISK_FAILS, /* this one call */
     DISK_FULL,  /* this call and all later ones that need room */
     DISK_STOPS, /* the process ends just before the call */
-    DISK_LOSES  /* and what was not flushed is lost, or a part of it: see below */
+    DISK_LOSES, /* and what was not flushed is lost, or a part of it: see below */
+    DISK_WAITS  /* disk_meanwhile() runs just before the call, and nothing fails */
 } disk_fault;
+extern void (*disk_meanwhile)(void);
 
 /* What is lost at a power cut, for `disk_lose`. A file system may write back in any
  * order what nobody has flushed. */

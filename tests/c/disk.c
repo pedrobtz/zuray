@@ -27,6 +27,7 @@
 
 int disk_calls, disk_failures, disk_one_flush = -1;
 char *disk_last;
+void (*disk_meanwhile)(void);
 
 static struct { char dir[1024], side[1024]; disk_fault fault; int at, lose, saved; } disk;
 
@@ -38,7 +39,7 @@ void disk_watch(const char *dir, const char *side, disk_fault fault, int at, int
     disk.at = at;
     disk.lose = lose;
     disk_calls = disk_failures = 0;
-    disk_last[0] = '\0';
+    if (fault != DISK_WORKS) disk_last[0] = '\0'; /* else the last one is still asked for */
 }
 
 static int watched(const char *path)
@@ -281,6 +282,10 @@ static int fails(const char *what, const char *path, int room, int err)
     disk_calls++;
     if (disk.fault == DISK_WORKS || disk_calls < disk.at) return 0;
     if (disk_calls == disk.at) snprintf(disk_last, 1200, "%s %.1000s", what, path);
+    if (disk.fault == DISK_WAITS) {
+        if (disk_calls == disk.at) disk_meanwhile();
+        return 0;
+    }
     if (disk.fault == DISK_FULL ? !room : disk_calls > disk.at) return 0;
     if (disk.fault == DISK_STOPS) _exit(DISK_ENDED);
     if (disk.fault == DISK_LOSES) _exit(disk_cut() ? DISK_ENDED : DISK_NO_DIR);
@@ -300,7 +305,9 @@ static int stream_of(FILE *f)
 
 FILE *fopen(const char *path, const char *mode)
 {
-    if (!watched(path) || (mode[0] == 'r' && !strchr(mode, '+'))) return real_fopen(path, mode);
+    int only_read = mode[0] == 'r' && !strchr(mode, '+');
+    if (only_read && disk.fault == DISK_WAITS && watched(path)) fails("fopen", path, 0, 0);
+    if (!watched(path) || only_read) return real_fopen(path, mode);
     struct stat st;
     int is_new = lstat(path, &st) != 0;
     if (fails("fopen", path, is_new, EACCES)) return NULL;
