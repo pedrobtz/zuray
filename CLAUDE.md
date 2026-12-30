@@ -32,12 +32,12 @@ is settled, as is D1 (build the package); the others are proposals.
 
 ## Current state
 
-Stages 0 to 9 of [.agents/roadmap.md](.agents/roadmap.md) are done: Rayforce
+Stages 0 to 10 of [.agents/roadmap.md](.agents/roadmap.md) are done: Rayforce
 is vendored, R runs Rayfall text in it, data frames go in and come back, with
 zutempo's times to the nanosecond, the verbs build queries on rows, groups
 and two tables, by equal keys and by time, and tables are written to disk and
-opened again. Every check that `.agents/assurance.md` asks for runs, and the full
-CI set is green.
+opened again. Every check that `.agents/assurance.md` asks for runs. The version is
+0.1.0, and it is not published anywhere yet: the review (Stage 11) comes first.
 Exported: `ray_table()`, `ray_eval()`, `ray_filter()`, `ray_select()`,
 `ray_arrange()`, `ray_group()`, `ray_join()`, `ray_asof_join()`,
 `ray_window_join()`, `ray_pivot()`, `ray_collect()`, `ray_explain()`,
@@ -49,10 +49,12 @@ A table and a query have `as.data.frame()` and `as_tibble()` methods.
 Open version issue:
 [v0.1.0 (#1)](https://github.com/pedrobtz/zuray/issues/1). Dependents: none.
 
-[zuint](https://github.com/pedrobtz/zuint), a sibling, is in `Suggests` and
-`Remotes`: 64-bit results are its `int64` (D18). So is
+[zuint](https://github.com/pedrobtz/zuint), a sibling, is in `Suggests`: 64-bit
+results are its `int64` (D18). So is
 [zutempo](https://github.com/pedrobtz/zutempo), 0.1.0 or later: its times pass
-exactly (D19). Neither is on CRAN yet.
+exactly (D19). Neither is on CRAN yet, so `Additional_repositories` names their
+r-universe. `pak` does not read that field: `.Rprofile` adds the repository to a session
+that starts here, in CI too. Do not remove it.
 
 ## Commands
 
@@ -279,9 +281,10 @@ Fixed by the design. Add others when a stage establishes them.
 ## Continuous integration
 
 - `R-CMD-check.yaml` calls the shared r-actions workflow. Its `runners` add
-  Windows R-devel, which the full profile runs. `tools/ci/pre-install.sh`, here and
-  for the sanitizers, gets binaries of the dependencies on R-devel
-  (`tools/ci-binaries.R`) and ccache, for a check compiles the engine twice.
+  Windows R-devel, which the full profile runs, as it does `nosuggests`: the examples
+  without a suggested package. `tools/ci/pre-install.sh`, here and for the sanitizers,
+  gets binaries of the dependencies on R-devel (`tools/ci-binaries.R`) and ccache, for
+  a check compiles the engine twice.
 - R packages come from Posit's mirror. cloud.r-project.org is only for a download that
   failed, and r-universe for the siblings and for R-devel's binaries, which Posit has
   not. `tools/ci/install-packages.R` does so where no shared step does.
