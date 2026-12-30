@@ -1,12 +1,13 @@
-# zuray: As-of Joins and Splayed Tables with the 'Rayforce' Engine
+# zuray: Interface to the 'Rayforce' Columnar Database
 
-Embeds the 'Rayforce' columnar analytics engine
-<https://github.com/RayforceDB/rayforce> for work with time-stamped
-tables. Data frames are copied into and out of the engine. Tables can be
-stored on disk, splayed by column and partitioned by date in the manner
-of 'kdb+', then opened with memory mapping and queried without reading
-them into R first. Joins include as-of and window joins, for example to
-match each trade with the latest quote at or before its time.
+'Rayforce' <https://rayforcedb.com/> is a high-performance columnar
+database designed for analytics and data operations. Its core is written
+in pure C and combines columnar storage with vectorized execution, for
+time series and other large tables. This package provides bindings to
+the C engine, which is included. Functions that can be chained filter,
+sort, group, join and reshape data frames and tables stored on disk.
+Joins by time match each row to the latest earlier one, such as a trade
+to its last quote, or summarise the rows in a time window around it.
 
 ## See also
 
