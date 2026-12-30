@@ -111,7 +111,12 @@ expect_damaged <- function(store, ..., info = NULL, words = our_words) {
     }
     expect_s3_class(e, "zuray_store_error")
     expect_match(said, words, info = paste(info, check))
-    fail(sprintf("%s (%s, check = %s)", said, paste(info, collapse = " "), check))
+    fail(sprintf(
+      "%s (%s, check = %s)",
+      said,
+      paste(info, collapse = " "),
+      check
+    ))
   }
 }
 
