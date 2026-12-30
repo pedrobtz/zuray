@@ -50,7 +50,7 @@ check_times <- function(times, call, note = "") {
   if (!has_zutempo()) {
     message <- paste(
       "`times = \"zutempo\"` needs the zutempo package,",
-      "version 0.1.0 or later; install it"
+      "version 0.1.0 or later; install it from https://pedrobtz.r-universe.dev"
     )
     zuray_abort(message, "argument", call)
   }

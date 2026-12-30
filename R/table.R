@@ -201,7 +201,8 @@ check_tibble <- function(names, templates, call) {
       name <- names[i]
       problem <- paste(
         "is a duration, which a tibble cannot hold without the zutempo package,",
-        "version 0.1.0 or later; install it, or use `as.data.frame()`"
+        "version 0.1.0 or later; install it from https://pedrobtz.r-universe.dev,",
+        "or use `as.data.frame()`"
       )
       refuse(subject(sprintf("column `%s`", name), name, "", call), problem)
     }

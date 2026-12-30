@@ -374,7 +374,10 @@ load_methods <- function(types, exact, call) {
 need_zuint <- function(call = NULL) {
   if (!has_zuint()) {
     warning(warningCondition(
-      "R shows 64-bit integers wrongly without the zuint package; install it",
+      paste(
+        "R shows 64-bit integers wrongly without the zuint package;",
+        "install it from https://pedrobtz.r-universe.dev"
+      ),
       class = "zuray_zuint_warning",
       call = call
     ))
@@ -387,7 +390,10 @@ has_zuint <- function() requireNamespace("zuint", quietly = TRUE)
 need_zutempo <- function(call = NULL) {
   if (!has_zutempo()) {
     warning(warningCondition(
-      "R shows zutempo's times wrongly without the zutempo package; install it",
+      paste(
+        "R shows zutempo's times wrongly without the zutempo package;",
+        "install it from https://pedrobtz.r-universe.dev"
+      ),
       class = "zuray_zutempo_warning",
       call = call
     ))

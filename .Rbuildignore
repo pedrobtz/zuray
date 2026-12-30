@@ -18,3 +18,5 @@
 ^tools$
 ^\.covrignore$
 ^tests/c$
+^README\.Rmd$
+^\.Rprofile$
