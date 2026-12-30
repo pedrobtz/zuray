@@ -218,13 +218,18 @@ print.zuray_table <- function(x, ...) {
 # handle.
 table_info <- function(x, call = NULL) {
   info <- engine_value(.Call(zuray_table_info, x), call)
+  refuse_name <- function(at, problem) {
+    label <- sprintf("the name of column %.0f", at)
+    refuse(subject(label, NULL, "", call), problem)
+  }
   if (inherits(info, "zuray_misfit")) {
     # The row is the column's place here.
-    label <- sprintf("the name of column %.0f", info$row)
-    refuse(
-      subject(label, NULL, "", call),
-      "has a NUL byte, which R cannot hold"
-    )
+    refuse_name(info$row, "has a NUL byte, which R cannot hold")
+  }
+  # R has functions, sprintf() for one, that take no string of bytes.
+  bytes <- which(Encoding(info$names) == "bytes")
+  if (length(bytes)) {
+    refuse_name(bytes[1], "is not valid text")
   }
   info
 }

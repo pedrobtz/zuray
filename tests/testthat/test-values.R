@@ -220,3 +220,20 @@ test_that("text that is not UTF-8 comes back as bytes", {
   expect_identical(Encoding(back), "bytes")
   expect_identical(charToRaw(back), as.raw(0xc3))
 })
+
+test_that("a column name that is not UTF-8 is an error that says which", {
+  text <- "(table (list 'ok (as 'SYM (take \"\u00e9\" 1))) (list [1 2] [3 4]))"
+  e <- expect_error(ray_eval(text), class = "zuray_value_error")
+  expect_match(conditionMessage(e), "the name of column 2", fixed = TRUE)
+})
+
+test_that("text with a NUL byte is an error that names its row", {
+  path <- withr::local_tempfile()
+  writeBin(as.raw(c(0x61, 0x00, 0x62)), path)
+  read <- sprintf("(read \"%s\")", normalizePath(path, "/"))
+  in_column <- sprintf("(table [a b] (list [1 2] (list \"c\" %s)))", read)
+  e <- expect_error(ray_eval(read), class = "zuray_value_error")
+  expect_identical(e$row, 1)
+  e <- expect_error(ray_eval(in_column), class = "zuray_value_error")
+  expect_identical(list(e$column, e$row), list("b", 2))
+})
