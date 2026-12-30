@@ -36,8 +36,8 @@ case $file in
   zuray_convert) c_tests test_convert; r_tests '^(values|types)$' '^(zutempo|refuse|store)$' ;;
   zuray_host) c_tests test_host; r_tests '^(eval|runtime|refuse|fork)$' ;;
   zuray_net) c_tests test_host; r_tests '^(runtime|refuse)$' ;;
-  # In test_store one call in five fails, not each.
+  # In test_store one call in five fails, and the last, not each.
   zuray_store) replay; r_tests '^store-damage$' '^store$'; ZT_STEP=5 c_tests test_store ;;
-  zuray) r_tests '^(eval|runtime|values|types|query|refuse|fork)$' '^(handles|store|memory)$' '^interrupt$' ;;
+  zuray) r_tests '^(eval|runtime|values|types|query|refuse|fork)$' '^(handles|store|memory|zutempo)$' '^interrupt$' ;;
   *) c_tests test_convert test_host; replay; ZT_STEP=5 c_tests test_store; r_tests . ;;
 esac

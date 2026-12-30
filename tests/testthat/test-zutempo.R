@@ -240,6 +240,29 @@ test_that("a time of zutempo's that the engine cannot hold is refused", {
   expect_identical(e[c("column", "row")], list(column = "x", row = 2))
 })
 
+test_that("a result that zutempo cannot hold is refused in any row", {
+  skip_without_zutempo()
+  row_of <- function(type, values) {
+    text <- sprintf("(as '%s [%s])", type, paste(values, collapse = " "))
+    e <- expect_error(
+      ray_eval(text, times = "zutempo"),
+      class = "zuray_value_error"
+    )
+    e$row
+  }
+  for (bad in list(
+    c("DATE", "2147483647"),
+    c("TIME", "-1"),
+    c("TIME", "86400000")
+  )) {
+    expect_identical(row_of(bad[1], c(bad[2], 1, 1)), 1)
+    expect_identical(row_of(bad[1], c(1, bad[2], bad[2])), 2)
+    expect_identical(row_of(bad[1], c(1, 1, bad[2])), 3)
+  }
+  last <- ray_eval("(as 'TIME [86399999 0])", times = "zutempo")
+  expect_identical(as.character(last), c("23:59:59.999", "00:00:00"))
+})
+
 test_that("zutempo's types without an engine type are refused", {
   skip_without_zutempo()
   types <- list(

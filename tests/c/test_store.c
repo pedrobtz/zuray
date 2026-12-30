@@ -398,9 +398,11 @@ static void check_writes(const write_test *test, disk_fault fault, int one_flush
     list(root, "", over, sizeof over);
     ray_splay_remove_tree(root);
 
-    /* With ZT_STEP=5 one call in five. */
+    /* With ZT_STEP=5 one call in five, and the last one: a power cut after it shows what
+     * was never flushed. */
     const char *step = getenv("ZT_STEP");
-    for (at = 1; at <= calls + (fault == DISK_LOSES) && failures < bad + 8; at += step ? atoi(step) : 1) {
+    int end = calls + (fault == DISK_LOSES), by = step ? atoi(step) : 1;
+    for (at = 1; at <= end && failures < bad + 8; at = at < end && at + by > end ? end : at + by) {
         for (lose = 0; ; lose++) {
             snprintf(root, sizeof root, "%s/%d-%d", home, at, lose);
             if (is_dir(base)) copy_dir(base, root);
