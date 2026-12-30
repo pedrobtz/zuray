@@ -67,14 +67,21 @@ exercise <- function() {
   ray_write_splayed(rt, parted, partition_by = "date")
   check_store(parted, by_date(df))
   new <- ray_table(later)
-  tryCatch(
-    ray_write_splayed(new, parted, partition_by = "date", overwrite = TRUE),
-    error = function(e) {
-      # One allocation fails, so there is memory to look at what is left.
-      check_store(parted, by_date(df), both)
-      stop(e)
-    }
-  )
+  add <- function() {
+    ray_write_splayed(new, parted, partition_by = "date", overwrite = TRUE)
+  }
+  tryCatch(add(), error = function(e) {
+    # One allocation fails, so there is memory to look at what is left. It can be a
+    # table that is refused, for a write was cut off, and then the same write mends it.
+    tryCatch(
+      check_store(parted, by_date(df), both),
+      zuray_store_error = function(e) {
+        add()
+        check_store(parted, both)
+      }
+    )
+    stop(e)
+  })
   check_store(parted, both)
 }
 

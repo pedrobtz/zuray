@@ -54,8 +54,8 @@ The rows of a date keep their order.
 A write that fails, or that is stopped with Ctrl-C, leaves the table that was
 there, or none. This holds for all partitions of one call together. Once the
 partitions are being moved into their place, Ctrl-C waits until all of them are.
-If R is killed just then, \code{\link[=ray_open]{ray_open()}} refuses the table until these dates are
-written again.
+If R is killed or the disk fails just then, \code{\link[=ray_open]{ray_open()}} refuses the table until
+these dates are written again.
 
 Two processes cannot write to one table at a time: the second gets an error, for
 a partitioned table after it has waited for a second.

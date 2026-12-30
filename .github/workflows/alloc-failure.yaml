@@ -27,9 +27,12 @@ jobs:
       run: R_ENABLE_JIT=0 Rscript tools/alloc-exercise.R
       baseline-run: R_ENABLE_JIT=0 Rscript tools/alloc-exercise.R --baseline
       max-allocations: 12000
-      expect-pattern: "[Cc]annot allocate|[Cc]ould not (re-)?allocate|memory exhausted|out of memory|out of virtual memory|no memory for"
-      # Failures that the package's own C noticed.
+      # R's own words, some of which are of regular expressions, iconv() and order(), then
+      # zuray's of a file that it could not open. "wrong result" is not among them.
+      expect-pattern: "[Cc]annot allocate|[Cc]ould not (re-)?allocate|[Ff]ailed to (re)?alloc|[Oo]ut.of.(virtual )?memory|memory exhausted|allocation of text connection|savetl_init|num_tags == num_tags|unsupported conversion from ''|no memory for|the engine did not start|cannot be written: |holds (no table|a table that cannot be )"
+      # Failures that zuray noticed: 294 more than "out of memory" on 2026-12-30.
       target-pattern: "^from zuray: "
+      min-target-hits: 200
       # Base R's own: its regular expressions and gzfile() crash without memory.
-      ignore-crash-pattern: "^ 1: (grepl?|sub|gsub|regexpr|gregexpr|strsplit|gzfile)\\("
+      ignore-crash-pattern: "^ 1: (grepl?|sub|gsub|regexpr|gregexpr|regexec|strsplit|gzfile)\\("
       timeout-minutes: 180

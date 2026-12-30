@@ -13,8 +13,8 @@ ctest check
 echo "::endgroup::"
 
 echo "::group::Symbols R does not allow"
-# All of the package's C but src/zuray.c, which needs R. The two shims are
-# engine files (table/domain.c and lang/eval.c) under another name.
+# All of the package's C but src/zuray.c, which needs R. The shims are engine files
+# under another name.
 find tests/c/build/plain/vendor tests/c/build/plain/{zuray_*,*_shim}.o -name '*.o' -print0 |
   xargs -0 tools/ci/check-symbols.sh
 echo "::endgroup::"
