@@ -1,5 +1,5 @@
 # One engine, size and number of threads in a process of its own:
-#   Rscript memory.R <zuray|data.table|duckdb> <rows> <threads> <runs> <out dir> [check]
+#   Rscript memory.R <zuray|data.table|duckdb|zutable> <rows> <threads> <runs> <out dir> [check]
 # Writes the seconds of every run. With `check`, writes the results instead,
 # sorted, for compare.R.
 a <- commandArgs(TRUE)
@@ -170,6 +170,51 @@ if (engine == "zuray") {
       ]
       cbind(t$trades, mean = m$mean)
     }
+  )
+  alone <- NULL
+} else if (engine == "zutable") {
+  suppressMessages(library(zutable))
+  stopifnot(threads == 1L) # it has no more
+  copied <- clock(\() lapply(tables, as_zutable))
+  t <- copied$r
+  # Its aggregates skip NA, and are NA over no values, as in SQL. It has no sd().
+  run <- list(
+    filter_quarter = \() t$d[where = y > 0.5 & few <= 50L],
+    filter_1pct = \() t$d[where = y > 0.99],
+    compute = \() t$d[select = .(few, i, z = x * y + 1)],
+    sort = \() t$d[order = .(many, y)],
+    group_few = \() {
+      t$d[
+        select = .(
+          sum = sum(i),
+          mean = mean(x),
+          min = min(y),
+          max = max(y),
+          sd = sqrt((sum(y * y) - sum(y) * mean(y)) / (count() - 1))
+        ),
+        by = few
+      ]
+    },
+    group_many = \() {
+      t$d[select = .(sum = coalesce(sum(i), 0L), mean = mean(y)), by = many]
+    },
+    group_text = \() t$d[select = .(sum = sum(i), mean = mean(y)), by = sym],
+    group_weighted = \() t$d[select = .(wmean = sum(i * y) / sum(y)), by = sym],
+    join_int = \() join(t$d, t$dim_int, on = many),
+    join_text = \() join(t$d, t$dim_text, on = sym),
+    pivot = \() {
+      t$d[
+        select = .(
+          a = sum(ifelse(side == "a", y, NA)),
+          b = sum(ifelse(side == "b", y, NA)),
+          c = sum(ifelse(side == "c", y, NA)),
+          d = sum(ifelse(side == "d", y, NA)),
+          e = sum(ifelse(side == "e", y, NA))
+        ),
+        by = few
+      ]
+    }
+    # It has no joins by time.
   )
   alone <- NULL
 } else {
