@@ -682,6 +682,37 @@ read.
 
 **Design.** [§8](design.md#8-testing-and-validation).
 
+**What the checks found** (2026-12-30).
+
+- `tests/c/test_store.c` writes a store while the disk fails, at every call in turn. It
+  found four faults, all mended here: a date that a power cut lost without a word, a
+  table that was lost when a power cut met the writing of its symbol file, a part of a
+  table that could be read without its record after a flush had failed, and a symbol file
+  that a full disk made unusable until the session ended (patch 0017). Design
+  [§7](design.md#7-the-splayed-and-partitioned-store) has the order of writing now.
+- Text that the engine printed was lost in silence when there was no memory for it. It is
+  an error now.
+- `mutation` showed that tests ran lines whose result nobody looked at. The gaps have
+  tests now: whether the engine is told of nulls, a value that changes while it is copied,
+  text in the session's own encoding, a symbol outside in a later block, a link to another
+  table, and more. What is left, and why, is in
+  [assurance.md](assurance.md#mutants).
+- `alloc-failure` found no crash in zuray and no wrong result.
+- The fuzz seeds reach 83 % of the lines of `src/zuray_store.c`. The rest is writing,
+  which `test_store.c` covers, and files that change while they are read, which
+  `test-store.R` covers.
+
+**Deviations** (2026-12-30).
+
+- `test_store.c` does not run on Windows: its disk is made of POSIX's functions. So
+  there a full disk and a power cut are not tested. Windows renames with
+  `MOVEFILE_WRITE_THROUGH`, and the engine has no other flush of a directory there.
+- Not tested anywhere: a network drive, and a disk that says a file is flushed when it is
+  not. zuray can do nothing about either.
+- The limit of 260 bytes for a path on Windows: `test-store.R` goes from 196 to 264, and
+  each write gives a whole table or an error. On GitHub's runner, with R 4.6.2, a
+  directory of 256 bytes works and one of 260 is an error.
+
 ## Stage 9 — Full CI
 
 **Issue.** [#11](https://github.com/pedrobtz/zuray/issues/11), sub-issue of
