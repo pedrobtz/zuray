@@ -54,6 +54,8 @@ jobs:
     uses: pedrobtz/r-actions/.github/workflows/valgrind.yml@v1
     with:
       profile: auto
+      # It takes 50 minutes, most of it to open damaged stores.
+      timeout-minutes: 90
       valgrind-opts: >-
         --leak-check=full
         --show-leak-kinds=definite,indirect
