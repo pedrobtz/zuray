@@ -262,7 +262,8 @@ is_code <- function(x, code) inherits(x, "zuray_failure") && x$code == code
 #' `ray_open()` raises a `zuray_store_error` when there is no table in `dir`, when a
 #' file is missing or damaged, when a newer version of zuray or Rayforce has written
 #' it in a form that this one does not know, and when a write to a partitioned
-#' table was cut off while it moved partitions in.
+#' table was cut off while it moved partitions in. It also raises one when other
+#' processes write to the table faster than it can be opened, after twenty tries.
 #' @seealso [ray_write_splayed()] to write one, [zuray-conditions] for the errors.
 #' @examples
 #' dir <- tempfile()
@@ -301,9 +302,21 @@ ray_open <- function(dir, table = NULL, check = TRUE) {
 
 cannot_open <- "holds a table that cannot be opened"
 
-# Another process can replace the table while it is opened. Then this looks again.
+# Another process can replace the table while it is opened. Then ray_open() looks
+# again, so many times in all.
+most_tries <- 20
+
+abort_changing <- function(dir, call) {
+  store_abort(
+    dir,
+    "changes while it is opened; try again",
+    call,
+    code = "changed"
+  )
+}
+
 open_splayed <- function(dir, check, call) {
-  for (try in 1:5) {
+  for (try in seq_len(most_tries)) {
     files <- .Call(zuray_splayed_dir, dir)
     files <- store_value(files, dir, cannot_open, call)
     bytes <- read_bytes(record_path(files))
@@ -311,10 +324,10 @@ open_splayed <- function(dir, check, call) {
     record <- record_at(bytes, dir, call)
     x <- .Call(zuray_splayed_open, dir, files, check)
     if (!is_code(x, "changed")) {
-      break
+      return(with_record(store_value(x, dir, cannot_open, call), record, call))
     }
   }
-  with_record(store_value(x, dir, cannot_open, call), record, call)
+  abort_changing(dir, call)
 }
 
 # The longest that ray_open() waits for a write that is moving partitions in.
@@ -348,8 +361,8 @@ open_parted <- function(dir, table, check, call) {
       return(with_record(store_value(x, dir, cannot_open, call), record, call))
     }
     tries <- tries + 1
-    if (tries == 20) {
-      store_abort(dir, "changes while it is opened; try again", call)
+    if (tries == most_tries) {
+      abort_changing(dir, call)
     }
   }
 }
@@ -642,24 +655,17 @@ write_parted <- function(source, dir, table, by, store, overwrite, call) {
     record_bytes(c(record, list(pending = dates))),
     record_bytes(record)
   )
-  # A process that opens the store can hold its lock for a moment.
-  for (try in 1:5) {
-    done <- .Call(
-      zuray_parted_write,
-      source$handle,
-      at,
-      dir,
-      table,
-      dates,
-      days,
-      overwrite,
-      records
-    )
-    if (!is_code(done, "locked")) {
-      break
-    }
-    Sys.sleep(0.05)
-  }
+  done <- .Call(
+    zuray_parted_write,
+    source$handle,
+    at,
+    dir,
+    table,
+    dates,
+    days,
+    overwrite,
+    records
+  )
   store_value(done, dir, cannot_write, call)
 }
 

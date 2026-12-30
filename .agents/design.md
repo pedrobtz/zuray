@@ -853,7 +853,9 @@ Writing:
   it lets no one write to a file that is mapped in the mode the engine used, so the
   symbol file could not grow just then (patch 0015). And a table that was open
   already was refused, on Linux, in the moment in which another process added texts to
-  its symbol file, which then has a new time but its old size (patch 0016).
+  its symbol file, which then has a new time but its old size (patch 0016). A table
+  that is replaced while it is opened is opened again, twenty times in all. More would
+  not help: a reader that is always slower than a whole write never gets one.
 - **The symbol file only grows**, for places in it are in the files of all
   partitions.
 

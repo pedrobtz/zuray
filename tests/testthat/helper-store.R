@@ -134,10 +134,11 @@ is_table <- function(dir) {
 }
 
 # A table is written again and again in another process, which Ctrl-C or a kill then
-# stops. `dir` afterwards has one of the tables that it writes, or none.
-stop_writing <- function(dir, by, stop) {
+# stops. `dir` afterwards has one of the tables that it writes, or none. It rests for
+# `pause` seconds after each.
+stop_writing <- function(dir, by, stop, pause = 0) {
   process <- in_process(
-    function(dir, by) {
+    function(dir, by, pause) {
       .Call(zuray:::zuray_test_hear_ctrl_c, TRUE)
       n <- 3e5
       df <- data.frame(
@@ -154,15 +155,26 @@ stop_writing <- function(dir, by, stop) {
           df$i <- i
           df$new <- paste("write", i) # so that the symbol file grows
           ray_write_splayed(ray_table(df), dir, by, overwrite = TRUE)
+          Sys.sleep(pause)
         },
         interrupt = function(e) how <<- class(e)
       )
       list(how = how, stopped = as.numeric(Sys.time()))
     },
-    list(dir, by),
+    list(dir, by, pause),
     start = callr::r_bg
   )
   stop(process)
+}
+
+# The pause for a writer that a reader here can keep up with: none, unless valgrind or
+# gctorture slows this process down, for they leave the other one as fast as it is.
+reader_pause <- function(by) {
+  dir <- local_store()
+  write_trades(dir, partition_by = by)
+  # The first time R compiles the functions too.
+  took <- min(replicate(3, system.time(ray_open(dir))[["elapsed"]]))
+  if (took > 0.05) 5 * took else 0
 }
 
 expect_whole <- function(dir) {

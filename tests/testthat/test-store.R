@@ -897,10 +897,12 @@ test_that("a table can be opened while another process replaces it", {
   for (by in list(NULL, "date")) {
     dir <- local_store()
     seen <- integer()
-    stop_writing(dir, by, function(process) {
+    watch <- function(process) {
       wait_until(process, function() is_table(dir))
-      until <- Sys.time() + 3
-      while (Sys.time() < until) {
+      start <- Sys.time()
+      took <- function() as.numeric(Sys.time() - start, units = "secs")
+      # Longer where one table takes that long to read.
+      while (took() < 3 || (length(unique(seen)) < 2 && took() < 60)) {
         expect_whole(dir)
         seen <<- c(seen, ray_collect(ray_filter(ray_open(dir), k == "s1"))$i[1])
       }
@@ -908,9 +910,42 @@ test_that("a table can be opened while another process replaces it", {
       expect_true(process$is_alive())
       process$kill()
       process$wait()
-    })
+    }
+    stop_writing(dir, by, watch, reader_pause(by))
     expect_false(is.unsorted(seen))
     expect_gt(length(unique(seen)), 1)
+  }
+})
+
+test_that("a table that is replaced at each try is given up after twenty", {
+  read <- read_bytes
+  for (by in list(NULL, "date")) {
+    dir <- local_store()
+    write_trades(dir, partition_by = by)
+    # The record is read once in a try, and with partitions once more at its end.
+    reads <- if (is.null(by)) 1 else 2
+    open_replaced <- function(tries) {
+      calls <- 0
+      writing <- FALSE
+      local_mocked_bindings(read_bytes = function(path) {
+        bytes <- read(path)
+        if (!writing) {
+          first <- calls %% reads == 0
+          calls <<- calls + 1
+          if (first && calls <= tries * reads) {
+            writing <<- TRUE
+            write_trades(dir, partition_by = by, overwrite = TRUE)
+            writing <<- FALSE
+          }
+        }
+        bytes
+      })
+      read_store(dir)
+    }
+    expect_identical(open_replaced(19), stored_trades())
+    e <- expect_error(open_replaced(20), class = "zuray_store_error")
+    expect_identical(e$code, "changed")
+    expect_identical(read_store(dir), stored_trades())
   }
 })
 

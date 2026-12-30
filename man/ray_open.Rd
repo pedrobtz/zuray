@@ -71,7 +71,8 @@ crash R.
 \code{ray_open()} raises a \code{zuray_store_error} when there is no table in \code{dir}, when a
 file is missing or damaged, when a newer version of zuray or Rayforce has written
 it in a form that this one does not know, and when a write to a partitioned
-table was cut off while it moved partitions in.
+table was cut off while it moved partitions in. It also raises one when other
+processes write to the table faster than it can be opened, after twenty tries.
 }
 
 \examples{

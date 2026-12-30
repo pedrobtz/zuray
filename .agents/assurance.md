@@ -114,6 +114,7 @@ cannot apply.
 | A stored column file: header of 32 bytes, its values, header of the text, text | bytes | `test-store-damage.R`: cut at each and one byte either side; the number of values one below and above |
 | Places in the symbol file, below its number of texts | symbols | `test-store-damage.R`: the last one and one more |
 | Text in the pool of a column file | bytes | `test-store-damage.R`: up to the last byte, and one byte past it by place and by length |
+| Tries to open a table that others replace, 20 | tries | `test-store.R`: replaced at 19 of them and at 20 |
 | Version of the record, 1; of a column file, 0 | number | `test-store-damage.R`: 1 and 2; 0, 2 and 3 |
 | Rows of a data frame, 2^31 - 1 | rows | `test-refuse.R`: 2^31, with the number faked; no test makes 2^31 - 1 |
 <!-- markdownlint-enable MD013 -->
