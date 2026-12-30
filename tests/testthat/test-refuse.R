@@ -28,6 +28,21 @@ test_that("a value the engine cannot hold is refused, wherever it is", {
   expect_refused_rows(noon, hms::hms(Inf))
 })
 
+test_that("a long column is checked to its last row, and no further", {
+  # A million rows at a time, so that Ctrl-C is heard.
+  x <- .Date(numeric(1e6 + 1))
+  expect_identical(as.data.frame(ray_table(data.frame(x)))$x, x)
+  for (row in c(1e6, 1e6 + 1)) {
+    bad <- x
+    bad[c(row, 1e6 + 1)] <- Inf
+    e <- expect_error(
+      ray_table(data.frame(x = bad)),
+      class = "zuray_value_error"
+    )
+    expect_equal(e$row, row)
+  }
+})
+
 test_that("text that is not text is refused", {
   expect_refused_rows("a", "\xff\xfe")
   expect_refused_rows("a", `Encoding<-`("caf\xc3\xa9", "bytes"))
