@@ -109,6 +109,17 @@ static void text_lengths(void)
     }
 }
 
+/* Text that there is no memory for is not lost in silence. */
+static void text_without_memory(void)
+{
+    CHECK(!zuray_text_lost());
+    CHECK(fwrite("abc", 1, SIZE_MAX, stdout) == 0);
+    CHECK(zuray_text_lost());
+    CHECK(!zuray_text_lost());
+    CHECK(fputs("d", stdout) >= 0 && !zuray_text_lost());
+    CHECK(took(-1, "d", 1));
+}
+
 /* A real file still gets its text, and the queue does not. */
 static void text_real_file(void)
 {
@@ -248,6 +259,30 @@ static void map_while_writing(void)
     CHECK(map && size == 6 && memcmp(map, "oldnew", 6) == 0);
     if (map) ray_vm_unmap_file(map, size);
     remove(path);
+}
+
+/* A directory with those above it. On Windows also by a path whose first part is no
+ * directory that can be created, as the drive or the server of others is. */
+static void directories_above(void)
+{
+    char top[1100], path[1200];
+    snprintf(top, sizeof top, "%s", tmp_path("dirs"));
+#ifdef _WIN32
+    snprintf(path, sizeof path, "\\\\?\\%s", top);
+    for (char *c = path; *c; c++) if (*c == '/') *c = '\\';
+    CHECK(ray_mkdir_p(path) == RAY_OK && rmdir(top) == 0);
+#endif
+    snprintf(path, sizeof path, "%s/a/b", top);
+    CHECK(ray_mkdir_p(path) == RAY_OK && ray_mkdir_p(path) == RAY_OK);
+    CHECK(rmdir(path) == 0);
+    FILE *f = fopen(path, "wb");
+    CHECK(f && fclose(f) == 0);
+    snprintf(path, sizeof path, "%s/a/b/c", top);
+    CHECK(ray_mkdir_p(path) != RAY_OK);
+    snprintf(path, sizeof path, "%s/a/b", top);
+    CHECK(remove(path) == 0);
+    snprintf(path, sizeof path, "%s/a", top);
+    CHECK(rmdir(path) == 0 && rmdir(top) == 0);
 }
 
 /* A symbol file of three texts, whose header says how many of them count. One that is
@@ -818,8 +853,8 @@ static void version(void)
 /* ---- main --------------------------------------------------------------- */
 
 static const test_case cases[] = {
-    CASE(text_order), CASE(text_lengths), CASE(text_real_file), CASE(text_worker),
-    CASE(text_println), CASE(threads_take_no_signals), CASE(map_while_writing), CASE(symbols_being_added), CASE(rename_over_a_reader), CASE(fatal_hook), CASE(fatal_register_sym_vec),
+    CASE(text_order), CASE(text_lengths), CASE(text_without_memory), CASE(text_real_file), CASE(text_worker),
+    CASE(text_println), CASE(threads_take_no_signals), CASE(map_while_writing), CASE(directories_above), CASE(symbols_being_added), CASE(rename_over_a_reader), CASE(fatal_hook), CASE(fatal_register_sym_vec),
     CASE(fatal_register_list), CASE(fatal_register_dict), CASE(fatal_register_bind),
     CASE(fatal_register_bind_flat), CASE(fatal_register_ilike), CASE(fatal_register_fn),
     CASE(fatal_start_no_memory), CASE(fatal_heap_merge),

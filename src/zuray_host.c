@@ -60,6 +60,7 @@ int zuray_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*
 
 static pthread_mutex_t text_lock = PTHREAD_MUTEX_INITIALIZER;
 static zuray_text *text_head, *text_tail;
+static atomic_int text_lost;
 
 /* Append `len` bytes in one step: text from two threads never mixes within a
  * call. False when out of memory. */
@@ -85,8 +86,11 @@ static int text_put(int is_stderr, const char *s, size_t len)
         t->len += len;
     }
     pthread_mutex_unlock(&text_lock);
+    if (!t) atomic_store(&text_lost, 1);
     return t != NULL;
 }
+
+int zuray_text_lost(void) { return atomic_exchange(&text_lost, 0); }
 
 zuray_text *zuray_text_take(void)
 {
@@ -124,7 +128,10 @@ int zuray_fprintf(FILE *f, const char *fmt, ...)
 
     if ((size_t)n >= sizeof small) {
         big = malloc((size_t)n + 1);
-        if (!big) return -1;
+        if (!big) {
+            atomic_store(&text_lost, 1);
+            return -1;
+        }
         va_start(ap, fmt);
         vsnprintf(big, (size_t)n + 1, fmt, ap);
         va_end(ap);
