@@ -6,7 +6,7 @@
 \alias{zuray-package}
 \title{zuray: Interface to the 'Rayforce' Columnar Database}
 \description{
-Embeds 'Rayforce' \url{https://rayforcedb.com/}, a columnar database for analytics and time series, written in C with no dependencies. Functions that can be chained filter, sort, group, join and reshape data frames and tables stored on disk. Joins by time match each row to the latest earlier one, such as a trade to its last quote, or summarise the rows in a time window around it. Stored tables can be partitioned by date as in 'kdb+', and are queried through memory mapping, without first being read into R.
+'Rayforce' \url{https://rayforcedb.com/} is a high-performance columnar database designed for analytics and data operations. Its core is written in pure C and combines columnar storage with vectorized execution, for time series and other large tables. This package provides bindings to the C engine, which is included. Functions that can be chained filter, sort, group, join and reshape data frames and tables stored on disk. Joins by time match each row to the latest earlier one, such as a trade to its last quote, or summarise the rows in a time window around it.
 }
 \seealso{
 Useful links:
