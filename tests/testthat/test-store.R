@@ -943,9 +943,9 @@ test_that("a file that is replaced while it is read comes whole", {
   wait_ready(process)
   seen <- integer()
   until <- Sys.time() + 2
-  while (Sys.time() < until) {
+  while (Sys.time() < until || (!2 %in% seen && Sys.time() < until + 30)) {
     bytes <- read_bytes(path)
-    seen <- c(seen, match(list(bytes), kinds))
+    seen <- c(seen, if (is.null(bytes)) 0L else match(list(bytes), kinds))
   }
   # Both kinds, and nothing between them.
   expect_setequal(seen, 1:2)
@@ -980,6 +980,31 @@ test_that("a table that appears just before the write is not replaced", {
   for (name in c("splayed", "parted")) {
     expect_identical(read_store(file.path(dir, name)), df)
   }
+})
+
+test_that("a write waits for a lock that is soon let go", {
+  skip_on_cran() # it needs a machine that is not busy
+  skip_if_not_installed("callr")
+  dir <- local_store()
+  write_trades(dir, partition_by = "date")
+  # A process that opens the table has it for an instant, to see whether a writer does.
+  process <- in_process(
+    function(dir) {
+      lock <- .Call(zuray:::zuray_test_lock, file.path(dir, ".zuray.lock"))
+      cat("ready\n")
+      flush(stdout())
+      Sys.sleep(0.4)
+      .Call(zuray:::zuray_test_lock, NULL)
+      lock
+    },
+    list(dir),
+    start = callr::r_bg
+  )
+  wait_ready(process)
+  expect_no_error(write_trades(dir, partition_by = "date", overwrite = TRUE))
+  process$wait()
+  expect_true(process$get_result())
+  expect_identical(read_store(dir), stored_trades())
 })
 
 test_that("one process at a time writes to a partitioned table", {

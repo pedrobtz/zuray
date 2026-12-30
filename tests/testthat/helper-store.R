@@ -143,7 +143,8 @@ stop_writing <- function(dir, by, stop) {
       df <- data.frame(
         date = as.Date("2024-01-01") + rep(0:2, each = n / 3),
         i = 0L,
-        k = rep_len(sprintf("s%d", 1:1000), n)
+        k = rep_len(sprintf("s%d", 1:1000), n),
+        new = ""
       )
       cat("ready\n")
       flush(stdout())
@@ -151,6 +152,7 @@ stop_writing <- function(dir, by, stop) {
       tryCatch(
         for (i in 1:10000) {
           df$i <- i
+          df$new <- paste("write", i) # so that the symbol file grows
           ray_write_splayed(ray_table(df), dir, by, overwrite = TRUE)
         },
         interrupt = function(e) how <<- class(e)
@@ -167,5 +169,6 @@ expect_whole <- function(dir) {
   df <- as.data.frame(ray_open(dir))
   expect_identical(nrow(df), 300000L)
   expect_length(unique(df$i), 1)
+  expect_identical(unique(df$new), paste("write", df$i[1]))
   expect_identical(df$k, rep_len(sprintf("s%d", 1:1000), 3e5))
 }

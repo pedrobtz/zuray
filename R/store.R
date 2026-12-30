@@ -143,12 +143,31 @@ parted_record_path <- function(dir, table) {
   file.path(dir, paste0(".zuray-", table))
 }
 
-# The bytes of a file, or NULL where there is none. It is read to its end, and not for
-# the size it had: another process can put a new file in its place at any time.
+# The bytes of a file, or NULL where there is none. Another process can put a new file
+# in its place at any time. So it is read to its end, and not for the size it had.
+# Windows may not open it just then, but its name is listed.
 read_bytes <- function(path) {
-  tryCatch(suppressWarnings(read_to_end(path)), error = function(e) {
-    if (file.exists(path)) raw()
-  })
+  try_to_read <- function() {
+    tryCatch(read_to_end(path), error = function(e) NULL)
+  }
+  is_listed <- function() {
+    tryCatch(
+      basename(path) %in% list.files(dirname(path), all.files = TRUE),
+      error = function(e) FALSE # the path is too long
+    )
+  }
+  suppressWarnings(
+    for (try in 1:100) {
+      if (!is.null(bytes <- try_to_read())) {
+        return(bytes)
+      }
+      if (!is_listed()) {
+        return(NULL)
+      }
+      Sys.sleep(0.01)
+    }
+  )
+  raw()
 }
 
 read_to_end <- function(path) {
@@ -428,7 +447,8 @@ with_record <- function(x, record, call) {
 #' If R is killed just then, [ray_open()] refuses the table until these dates are
 #' written again.
 #'
-#' Two processes cannot write to one table at a time: the second gets an error.
+#' Two processes cannot write to one table at a time: the second gets an error, for
+#' a partitioned table after it has waited for a second.
 #' Others can read it meanwhile.
 #'
 #' @section What is stored:

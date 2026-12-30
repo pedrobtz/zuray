@@ -838,8 +838,9 @@ Writing:
   table if the writer is gone. Writing these dates again mends it.
 - **Ctrl-C is heard until the moving begins**, and then waits for its end.
 - **One process writes at a time**, by a lock of the file `.zuray.lock` or of the
-  engine's `.write.lock`. The second gets an error. Rayforce's own functions do
-  not know the first lock.
+  engine's `.write.lock`. The second gets an error. It asks for the first lock for a
+  second, because a reader also has it for an instant, to see whether a writer lives.
+  Rayforce's own functions do not know that lock.
 - **The files of an open table are never changed.** A new table has new files, so
   a table that is open has its old rows until it is opened again. Its files can
   also be deleted, on GitHub's Windows runners too. An older Windows refuses that.
@@ -848,7 +849,9 @@ Writing:
   of a small file, the engine's `.current` or our record. A reader takes such a file to
   its end, not for the size it had (2026-12-30: a longer record that came in between
   was cut, and a good table refused). Windows refuses the rename while a reader has the
-  old file open, so the writer tries for a second (patch 0015).
+  old file open, and the reader while the rename is made, so both try for a second. And
+  it lets no one write to a file that is mapped in the mode the engine used, so the
+  symbol file could not grow just then (patch 0015).
 - **The symbol file only grows**, for places in it are in the files of all
   partitions.
 

@@ -1252,10 +1252,16 @@ static SEXP zuray_test_fatal(void)
     return R_NilValue;
 }
 
-/* Take the lock of a file, as a write to a store does, and keep it. */
+/* Take the lock of a file, as a write to a store does, and keep it. NULL: let it go. */
 static SEXP zuray_test_lock(SEXP path)
 {
-    ray_fd_t fd = ray_file_open(path_of(path), RAY_OPEN_READ | RAY_OPEN_WRITE | RAY_OPEN_CREATE);
+    static ray_fd_t fd = RAY_FD_INVALID;
+    if (Rf_isNull(path)) {
+        ray_file_close(fd);
+        fd = RAY_FD_INVALID;
+        return R_NilValue;
+    }
+    fd = ray_file_open(path_of(path), RAY_OPEN_READ | RAY_OPEN_WRITE | RAY_OPEN_CREATE);
     return Rf_ScalarLogical(fd != RAY_FD_INVALID && ray_file_trylock_ex(fd) == RAY_OK);
 }
 

@@ -112,7 +112,6 @@ windows test/rfl/journal/ops_journal_purge.rfl:40 the lock file stays, because W
 windows test/rfl/storage/compress_float.rfl:15 a column is called nul, which is a device on Windows
 windows test/rfl/storage/path_limit.rfl:52 Windows takes paths of 260 bytes at most
 windows test/rfl/storage/splay_coverage.rfl:107 Windows has no /proc, where nothing can be written
-windows test/rfl/storage/splay_from_parted.rfl:65 the codes of a text index go to a file that is mapped while it is open for writing, which Windows refuses
 windows test/rfl/storage/sym_remount.rfl:57 a symbol file changed in place is not noticed: Windows sets the times of a file late (patch 0014)
 windows test/rfl/store/parted_remount.rfl:49 Windows does not let a mapped file be overwritten
 windows test/rfl/system/error_messages_named.rfl:24 every user can create /nonexistent here

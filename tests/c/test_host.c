@@ -4,6 +4,7 @@
  * One process per case (cases.h), because the fatal flag cannot be cleared. */
 #include <rayforce.h>
 
+#include "core/platform.h"
 #include "core/pool.h"
 #include "lang/syscmd.h"
 #include "mem/heap.h"
@@ -227,6 +228,25 @@ static void *close_later(void *f)
     nanosleep(&wait, NULL);
     fclose(f);
     return NULL;
+}
+
+/* A file can be mapped while it is open for writing, and grow while it is mapped. */
+static void map_while_writing(void)
+{
+    const char *path = tmp_path("grows");
+    FILE *f = fopen(path, "wb");
+    CHECK(f && fputs("old", f) >= 0 && fflush(f) == 0);
+    if (!f) return;
+    size_t size = 0;
+    char *map = ray_vm_map_file(path, &size);
+    CHECK(map && size == 3 && memcmp(map, "old", 3) == 0);
+    CHECK(fputs("new", f) >= 0 && fclose(f) == 0);
+    CHECK(map && memcmp(map, "old", 3) == 0);
+    if (map) ray_vm_unmap_file(map, size);
+    map = ray_vm_map_file(path, &size);
+    CHECK(map && size == 6 && memcmp(map, "oldnew", 6) == 0);
+    if (map) ray_vm_unmap_file(map, size);
+    remove(path);
 }
 
 /* A reader that has a file open for a moment does not stop the one that replaces it. */
@@ -745,7 +765,7 @@ static void version(void)
 
 static const test_case cases[] = {
     CASE(text_order), CASE(text_lengths), CASE(text_real_file), CASE(text_worker),
-    CASE(text_println), CASE(threads_take_no_signals), CASE(rename_over_a_reader), CASE(fatal_hook), CASE(fatal_register_sym_vec),
+    CASE(text_println), CASE(threads_take_no_signals), CASE(map_while_writing), CASE(rename_over_a_reader), CASE(fatal_hook), CASE(fatal_register_sym_vec),
     CASE(fatal_register_list), CASE(fatal_register_dict), CASE(fatal_register_bind),
     CASE(fatal_register_bind_flat), CASE(fatal_register_ilike), CASE(fatal_register_fn),
     CASE(fatal_start_no_memory), CASE(fatal_heap_merge),

@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 
 #include "core/platform.h"
 #include "lang/internal.h"
@@ -339,9 +340,23 @@ static ray_t *open_symbols(const char *root, ray_sym_domain_t **dom)
     return err || !is_there(path) ? err : read_symbols(path, "the symbol file", dom);
 }
 
+/* What is over in no time when another process is at the same file. */
+static void wait_a_little(void)
+{
+    struct timespec wait = {0, 10000000};
+    nanosleep(&wait, NULL);
+}
+
 ray_t *zuray_store_dir(const char *dir, char *out, size_t room)
 {
     ray_err_t err = ray_splay_resolve_dir(dir, out, room);
+#if defined(_WIN32)
+    /* It cannot be opened there just while another one takes its place. */
+    for (int tries = 0; err == RAY_ERR_IO && tries < 100; tries++) {
+        wait_a_little();
+        err = ray_splay_resolve_dir(dir, out, room);
+    }
+#endif
     return err == RAY_OK ? NULL : fail(err, "`.current` does not name a table");
 }
 
@@ -832,7 +847,13 @@ ray_t *zuray_write_parted(const zuray_partition_job *in)
     if (err != RAY_OK) return fail(err, "the directory cannot be created");
     ray_fd_t fd = ray_file_open(lock, RAY_OPEN_READ | RAY_OPEN_WRITE | RAY_OPEN_CREATE);
     if (fd == RAY_FD_INVALID) return ray_error("io", "the directory cannot be written");
-    if (ray_file_trylock_ex(fd) != RAY_OK) {
+    /* zuray_store_busy() has it for an instant, in a process that opens the table. */
+    err = ray_file_trylock_ex(fd);
+    for (int tries = 0; err != RAY_OK && tries < 100; tries++) {
+        wait_a_little();
+        err = ray_file_trylock_ex(fd);
+    }
+    if (err != RAY_OK) {
         ray_file_close(fd);
         return ray_error("locked", "another process is writing to the store");
     }
