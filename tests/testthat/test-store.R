@@ -823,7 +823,7 @@ test_that("Ctrl-C leaves a whole table", {
   for (by in list(NULL, "date")) {
     dir <- local_store()
     result <- stop_writing(dir, by, function(process) {
-      wait_until(process, function() is_table(dir))
+      wait_until(process, function() is_written(dir))
       send_ctrl_c(process)
     })
     expect_true("interrupt" %in% result$how)
@@ -864,7 +864,7 @@ test_that("a process that is killed leaves a whole table, or one that is refused
     for (i in 1:3) {
       stop_writing(dir, by, function(process) {
         # Before there is a table, a kill leaves none, which is no test.
-        wait_until(process, function() is_table(dir))
+        wait_until(process, function() is_written(dir))
         Sys.sleep(i / 10)
         process$kill()
         process$wait()
@@ -898,7 +898,7 @@ test_that("a table can be opened while another process replaces it", {
     dir <- local_store()
     seen <- integer()
     watch <- function(process) {
-      wait_until(process, function() is_table(dir))
+      wait_until(process, function() is_written(dir))
       start <- Sys.time()
       took <- function() as.numeric(Sys.time() - start, units = "secs")
       # Longer where one table takes that long to read.
@@ -978,7 +978,10 @@ test_that("a file that is replaced while it is read comes whole", {
   wait_ready(process)
   seen <- integer()
   until <- Sys.time() + 2
-  while (Sys.time() < until || (!2 %in% seen && Sys.time() < until + 30)) {
+  # Longer where few reads are made in that time.
+  while (
+    Sys.time() < until || (!all(1:2 %in% seen) && Sys.time() < until + 60)
+  ) {
     bytes <- read_bytes(path)
     seen <- c(seen, if (is.null(bytes)) 0L else match(list(bytes), kinds))
   }

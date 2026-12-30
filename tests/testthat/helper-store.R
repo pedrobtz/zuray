@@ -126,11 +126,14 @@ record_with <- function(lines) {
   c(charToRaw(first), body)
 }
 
-is_table <- function(dir) {
-  tryCatch(
-    inherits(ray_open(dir), "zuray_table"),
-    zuray_store_error = function(e) FALSE
-  )
+# Whether a write has ended, for a store that is written to all the time. To open it
+# would be a race with the writer, which a slow process loses.
+is_written <- function(dir) {
+  if (file.exists(file.path(dir, ".current"))) {
+    return(TRUE) # a splayed table, from its second write on
+  }
+  bytes <- read_bytes(parted_record_path(dir, "table"))
+  !is.null(bytes) && length(read_record(bytes)$pending) == 0
 }
 
 # A table is written again and again in another process, which Ctrl-C or a kill then
