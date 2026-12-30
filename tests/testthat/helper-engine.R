@@ -29,11 +29,18 @@ slow_times <- function() {
   if (is.null(slow$times)) {
     once <- function() handle_release(eval_handle(slow_query(1)))
     took <- min(replicate(3, system.time(once())[["elapsed"]]))
-    slow$times <- max(2, ceiling(1 / max(took, 0.001)))
+    slow$times <- repeats(1, took)
   }
   slow$times
 }
 slow <- new.env()
+
+# How often to run a query that `took` so many seconds, for it to take `seconds`.
+# The clock can read 0 for a short one, on Windows above all, and the engine takes
+# at most 256 expressions in one text.
+repeats <- function(seconds, took) {
+  min(250, max(2, ceiling(seconds / max(took, 0.001))))
+}
 slow_answer <- sum(0:999999)
 
 # The class of the error or interrupt that `expr` raises, or "none". Not

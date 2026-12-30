@@ -60,8 +60,9 @@ installed <- new.env()
 # For a step that it once did not listen in, give as `rows` so many that one
 # query takes well over a second.
 interrupt_query <- function(tables, query, rows = NULL) {
+  environment(repeats) <- globalenv()
   process <- in_process(
-    function(tables, query, given) {
+    function(tables, query, given, repeats) {
       .Call(zuray:::zuray_test_hear_ctrl_c, TRUE)
       rows <- if (is.null(given)) 5e6 / 32 else given
       repeat {
@@ -78,7 +79,7 @@ interrupt_query <- function(tables, query, rows = NULL) {
         }
         rows <- rows * 2
       }
-      text <- strrep(paste0(query, "\n"), ceiling(3 / max(took, 1e-3)))
+      text <- strrep(paste0(query, "\n"), repeats(3, took))
       cat("ready\n")
       flush(stdout())
       value <- "none"
@@ -98,7 +99,7 @@ interrupt_query <- function(tables, query, rows = NULL) {
         answer = ray_eval(query)
       )
     },
-    list(tables, query, rows),
+    list(tables, query, rows, repeats),
     start = callr::r_bg
   )
   send_ctrl_c(process)
