@@ -21,6 +21,7 @@ Vendored dependency: Rayforce, a columnar analytics engine
                  0012-no-stored-index.patch
                  0013-windows-mkdir.patch
                  0014-windows-symbol-file.patch
+                 0015-windows-rename.patch
 
 src/vendor/rayforce/ is every .c and .h file under src/ and include/ of the
 commit above, less the files named in tools/rayforce-exclude.txt, plus

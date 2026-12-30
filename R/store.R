@@ -143,14 +143,25 @@ parted_record_path <- function(dir, table) {
   file.path(dir, paste0(".zuray-", table))
 }
 
+# The bytes of a file, or NULL where there is none. It is read to its end, and not for
+# the size it had: another process can put a new file in its place at any time.
 read_bytes <- function(path) {
-  if (!file.exists(path)) {
-    return(NULL)
+  tryCatch(suppressWarnings(read_to_end(path)), error = function(e) {
+    if (file.exists(path)) raw()
+  })
+}
+
+read_to_end <- function(path) {
+  con <- file(path, "rb")
+  on.exit(close(con))
+  parts <- list()
+  repeat {
+    part <- readBin(con, "raw", 2^20)
+    if (!length(part)) {
+      return(unlist(c(list(raw()), parts)))
+    }
+    parts <- c(parts, list(part))
   }
-  tryCatch(
-    suppressWarnings(readBin(path, "raw", file.size(path))),
-    error = function(e) raw()
-  )
 }
 
 # The record in a file, or NULL where Rayforce itself has written the table.

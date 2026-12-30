@@ -8,6 +8,7 @@
 #include "lang/syscmd.h"
 #include "mem/heap.h"
 #include "ops/hash.h"
+#include "store/fileio.h"
 #include "table/domain.h"
 #include "table/sym.h"
 
@@ -21,6 +22,9 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#if defined(_WIN32)
+#include <windows.h>
+#endif
 
 /* Everything queued for one stream, or for both (-1), joined; the queue is
  * empty afterwards. The caller frees it. */
@@ -208,6 +212,46 @@ static void threads_take_no_signals(void)
 #else
 static void threads_take_no_signals(void) {} /* there are none to take */
 #endif
+
+/* ---- files --------------------------------------------------------------- */
+
+static int put(const char *path, const char *text)
+{
+    FILE *f = fopen(path, "wb");
+    return f && fputs(text, f) >= 0 && fclose(f) == 0;
+}
+
+static void *close_later(void *f)
+{
+    struct timespec wait = {0, 200000000};
+    nanosleep(&wait, NULL);
+    fclose(f);
+    return NULL;
+}
+
+/* A reader that has a file open for a moment does not stop the one that replaces it. */
+static void rename_over_a_reader(void)
+{
+    char path[1024], next[1024], buf[8] = "";
+    snprintf(path, sizeof path, "%s", tmp_path("there"));
+    snprintf(next, sizeof next, "%s", tmp_path("next"));
+    CHECK(put(path, "old") && put(next, "new"));
+    FILE *f = fopen(path, "rb");
+    CHECK(f != NULL);
+    if (!f) return;
+#if defined(_WIN32)
+    CHECK(!MoveFileExA(next, path, MOVEFILE_REPLACE_EXISTING)); /* the reason for the patch */
+#endif
+    pthread_t reader;
+    CHECK(pthread_create(&reader, NULL, close_later, f) == 0);
+    CHECK(ray_file_rename(next, path) == RAY_OK);
+    pthread_join(reader, NULL);
+    f = fopen(path, "rb");
+    CHECK(f && fread(buf, 1, sizeof buf - 1, f) == 3 && strcmp(buf, "new") == 0);
+    if (f) fclose(f);
+    CHECK(ray_file_rename(next, path) == RAY_ERR_IO); /* it is gone */
+    remove(path);
+}
 
 /* ---- fatal errors ------------------------------------------------------- */
 
@@ -701,7 +745,7 @@ static void version(void)
 
 static const test_case cases[] = {
     CASE(text_order), CASE(text_lengths), CASE(text_real_file), CASE(text_worker),
-    CASE(text_println), CASE(threads_take_no_signals), CASE(fatal_hook), CASE(fatal_register_sym_vec),
+    CASE(text_println), CASE(threads_take_no_signals), CASE(rename_over_a_reader), CASE(fatal_hook), CASE(fatal_register_sym_vec),
     CASE(fatal_register_list), CASE(fatal_register_dict), CASE(fatal_register_bind),
     CASE(fatal_register_bind_flat), CASE(fatal_register_ilike), CASE(fatal_register_fn),
     CASE(fatal_start_no_memory), CASE(fatal_heap_merge),

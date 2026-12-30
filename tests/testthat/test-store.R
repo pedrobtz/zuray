@@ -904,12 +904,53 @@ test_that("a table can be opened while another process replaces it", {
         expect_whole(dir)
         seen <<- c(seen, ray_collect(ray_filter(ray_open(dir), k == "s1"))$i[1])
       }
+      # The reading did not stop the writer.
+      expect_true(process$is_alive())
       process$kill()
       process$wait()
     })
     expect_false(is.unsorted(seen))
     expect_gt(length(unique(seen)), 1)
   }
+})
+
+test_that("a file that is replaced while it is read comes whole", {
+  skip_on_cran() # it needs a machine that is not busy
+  skip_if_not_installed("callr")
+  dir <- withr::local_tempdir()
+  path <- file.path(dir, "record")
+  kinds <- list(as.raw(rep(1, 100)), as.raw(rep(2, 200000)))
+  writeBin(kinds[[1]], path)
+  process <- in_process(
+    function(dir, kinds) {
+      cat("ready\n")
+      flush(stdout())
+      repeat {
+        for (bytes in kinds) {
+          writeBin(bytes, file.path(dir, "next"))
+          # Windows can refuse it while the file is read.
+          suppressWarnings(file.rename(
+            file.path(dir, "next"),
+            file.path(dir, "record")
+          ))
+        }
+      }
+    },
+    list(dir, kinds),
+    start = callr::r_bg
+  )
+  withr::defer(process$kill())
+  wait_ready(process)
+  seen <- integer()
+  until <- Sys.time() + 2
+  while (Sys.time() < until) {
+    bytes <- read_bytes(path)
+    seen <- c(seen, match(list(bytes), kinds))
+  }
+  # Both kinds, and nothing between them.
+  expect_setequal(seen, 1:2)
+  expect_true(process$is_alive())
+  expect_null(read_bytes(file.path(dir, "none")))
 })
 
 test_that("a table that appears just before the write is not replaced", {

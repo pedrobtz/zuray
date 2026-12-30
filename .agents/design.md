@@ -844,6 +844,11 @@ Writing:
   a table that is open has its old rows until it is opened again. Its files can
   also be deleted, on GitHub's Windows runners too. An older Windows refuses that.
   So what §9 says of overwriting on Windows does not come up here.
+- **A reader and a writer do not disturb each other.** A table is published by a rename
+  of a small file, the engine's `.current` or our record. A reader takes such a file to
+  its end, not for the size it had (2026-12-30: a longer record that came in between
+  was cut, and a good table refused). Windows refuses the rename while a reader has the
+  old file open, so the writer tries for a second (patch 0015).
 - **The symbol file only grows**, for places in it are in the files of all
   partitions.
 
