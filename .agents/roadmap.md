@@ -21,7 +21,7 @@ Its branches are throwaway; Stage 1 rebuilds the work properly.
 | 5 | [Groups, joins and pivot](#stage-5--groups-joins-and-pivot) | quick | [#7](https://github.com/pedrobtz/zuray/issues/7) | [#26](https://github.com/pedrobtz/zuray/pull/26) | 2026-12-29 |
 | 6 | [As-of and window joins](#stage-6--as-of-and-window-joins) | quick | [#8](https://github.com/pedrobtz/zuray/issues/8) | [#29](https://github.com/pedrobtz/zuray/pull/29) | 2026-12-29 |
 | 7 | [On-disk store](#stage-7--on-disk-store) | full | [#9](https://github.com/pedrobtz/zuray/issues/9) | [#32](https://github.com/pedrobtz/zuray/pull/32) | 2026-12-30 |
-| 8 | [Assurance](#stage-8--assurance) | quick | [#10](https://github.com/pedrobtz/zuray/issues/10) | | |
+| 8 | [Assurance](#stage-8--assurance) | quick | [#10](https://github.com/pedrobtz/zuray/issues/10) | [#35](https://github.com/pedrobtz/zuray/pull/35) | 2026-12-30 |
 | 9 | [Full CI](#stage-9--full-ci) | full | [#11](https://github.com/pedrobtz/zuray/issues/11) | | |
 | 10 | [v0.1.0 readiness](#stage-10--v010-readiness) | full | [#12](https://github.com/pedrobtz/zuray/issues/12) | | |
 | 11 | [Review](#stage-11--review) | full | [#13](https://github.com/pedrobtz/zuray/issues/13) | | |
@@ -681,6 +681,48 @@ read.
 - Each remaining gap is closed, or moved under "After 0.1.0" with a reason.
 
 **Design.** [§8](design.md#8-testing-and-validation).
+
+**What the checks found** (2026-12-30).
+
+- `tests/c/test_store.c` writes a store while the disk fails, at every call in turn. It
+  found four faults, all mended here: a date that a power cut lost without a word, a
+  table that was lost when a power cut met the writing of its symbol file, a part of a
+  table that could be read without its record after a flush had failed, and a symbol file
+  that a full disk made unusable until the session ended (patch 0017). Design
+  [§7](design.md#7-the-splayed-and-partitioned-store) has the order of writing now.
+- Text that the engine printed was lost in silence when there was no memory for it. It is
+  an error now.
+- `test_store.c` also opens a store while another process replaces it, or until a Ctrl-C,
+  at each file that is opened. This found no fault.
+- `mutation`: the tests notice 717 of 805 changed operators. At first they noticed fewer
+  than it said: R processes in an endless loop outlived their test, took all cores, and
+  made the tests of later mutants too late, which counts as noticed. `mutants.sh` stops
+  them now. The survivors showed that tests ran lines whose result nobody looked at. The
+  gaps have tests now: whether the engine is told of nulls, a value that changes while it
+  is copied, text in the session's own encoding, a symbol outside in a later block, a link
+  to another table, and more. What is left, and why, is in
+  [assurance.md](assurance.md#mutants).
+- `alloc-failure`: 10,897 allocations failed in turn. There was no crash in zuray and no
+  wrong result. It crashes base R's regular expressions 588 times, which the workflow
+  leaves out by name.
+- gctorture at step 100 takes 1 h 43 min. It was 3 h to 3 h 20 min. Under it alone some
+  tests take fewer rows (`unless_torture()`), where more take the same way through the C.
+- Three tests needed bit64 without saying so, and failed when CRAN had no file for it. The
+  suite passes without it now.
+- The fuzz seeds reach 83 % of the lines of `src/zuray_store.c`. The rest is writing,
+  which `test_store.c` covers, and files that change while they are read, which
+  `test-store.R` covers.
+
+**Deviations** (2026-12-30).
+
+- `test_store.c` does not run on Windows: its disk is made of POSIX's functions. So
+  there a full disk and a power cut are not tested. Windows renames with
+  `MOVEFILE_WRITE_THROUGH`, and the engine has no other flush of a directory there.
+- Not tested anywhere: a network drive, and a disk that says a file is flushed when it is
+  not. zuray can do nothing about either.
+- The limit of 260 bytes for a path on Windows: `test-store.R` goes from 196 to 264, and
+  each write gives a whole table or an error. On GitHub's runner, with R 4.6.2, a
+  directory of 256 bytes works and one of 260 is an error.
 
 ## Stage 9 — Full CI
 

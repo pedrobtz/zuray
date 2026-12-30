@@ -1,0 +1,38 @@
+# Runs tools/alloc-exercise.R once for each memory allocation that it makes, with that
+# one failing: the start of the engine, the copy of a table in and out, the engine's
+# text, an error, and tables on disk. The run has to end well or with an error that says
+# why, and never with a wrong result. It starts R thousands of times, so it is weekly and
+# on demand: `gh workflow run alloc-failure.yaml --ref <branch>`.
+#
+# The engine takes most of its memory with mmap(), which this does not fail.
+# tests/testthat/test-memory.R does, with a limit on the memory of a process.
+on:
+  schedule:
+    - cron: "15 23 * * 6"
+  workflow_dispatch:
+
+name: alloc-failure
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  alloc-failure:
+    uses: pedrobtz/r-actions/.github/workflows/alloc-failure.yml@v1
+    with:
+      run: R_ENABLE_JIT=0 Rscript tools/alloc-exercise.R
+      baseline-run: R_ENABLE_JIT=0 Rscript tools/alloc-exercise.R --baseline
+      max-allocations: 12000
+      # R's own words, some of which are of regular expressions, iconv() and order(), then
+      # zuray's of a file that it could not open. "wrong result" is not among them.
+      expect-pattern: "[Cc]annot allocate|[Cc]ould not (re-)?allocate|[Ff]ailed to (re)?alloc|[Oo]ut.of.(virtual )?memory|memory exhausted|allocation of text connection|savetl_init|num_tags == num_tags|unsupported conversion from ''|no memory for|the engine did not start|cannot be written: |holds (no table|a table that cannot be )"
+      # Failures that zuray noticed: 294 more than "out of memory" on 2026-12-30.
+      target-pattern: "^from zuray: "
+      min-target-hits: 200
+      # Base R's own: its regular expressions and gzfile() crash without memory.
+      ignore-crash-pattern: "^ 1: (grepl?|sub|gsub|regexpr|gregexpr|regexec|strsplit|gzfile)\\("
+      timeout-minutes: 180

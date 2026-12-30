@@ -24,13 +24,20 @@ call to r-actions.
 | rchk          | done    | native-checks.yaml |
 | gctorture     | done    | gctorture.yaml     |
 | analyzers     | done    | native-checks.yaml |
-| alloc-failure | gap #10 |                    |
-| mutation      | gap #10 |                    |
+| alloc-failure | done    | alloc-failure.yaml |
+| mutation      | done    | mutation.yaml      |
 | fuzz          | done    | fuzz.yaml          |
 | fuzz-reach    | done    | fuzz.yaml          |
 
 `analyzers` covers the package's own C, not the engine: `-fanalyzer` does not
 finish on it (roadmap, Stage 1).
+
+`alloc-failure` runs `tools/alloc-exercise.R`, which knows each answer, and has one
+allocation after another fail: R's, and those of the package's own C, but not the
+engine's, which are not from `malloc()`. A run gives the right answers or says that there
+is no memory. On 2026-12-30 it was 10,897 allocations; zuray itself noticed 296. In 588
+others R crashed, always in base R's regular expressions, which the workflow leaves out by
+their names.
 
 `fuzz` runs `tests/c/fuzz_store.c`. An input is a list of changes to a valid store,
 and the oracle is more than no crash: an accepted table has columns of equal length,
@@ -63,6 +70,8 @@ not an oracle.
 | 64-bit integers handed to zuint | known digits, printed by zuint | `test-eval.R`, `test-types.R` |
 | Splayed and partitioned store, written | unpatched upstream Rayforce reads it, against values written out in the test; round trip through a new R process by `identical()`, for every type | `tests/c/exchange/` in upstream-suite.yaml; `test-store.R` |
 | Splayed and partitioned store, opened | the same table in memory, for every verb, with an empty and a missing date; files of unpatched upstream against known values; for symbols of two stores, and of a store moved to the place of an open one, known text | `test-store.R`; `tests/c/exchange/` in upstream-suite.yaml |
+| A write to the disk that fails | the old table, the new one, or one refused as cut off, with nothing in between, and after it the same write mends it: for each call in turn that fails, finds the disk full, or is the last before a kill or a power cut, which loses what was not flushed | `tests/c/test_store.c`, on Linux and macOS |
+| A store that another process replaces while it is opened, or a Ctrl-C then | the old table, the new one, or the code that makes `ray_open()` try again, for a write before each call in turn that opens a file; after a Ctrl-C the old one or none, and the next try has it | `tests/c/test_store.c`, on Linux and macOS; `test-store.R` with two processes at full speed |
 | Damaged store files, opened | a classed error whose words say which check refused it, for a valid store damaged at known places; for random damage the oracle of the fuzz harness | `test-store-damage.R`; `tests/c/fuzz_store.c` in fuzz.yaml, and in platforms.yaml without libFuzzer |
 | The record of what R knows of a column (`.zuray`) | the record that was written; for hostile ones, that every template is one `column_plan()` takes for the type | `test-store-damage.R`: each byte changed, 40 records with a right checksum and wrong contents, versions 1 and 2 |
 <!-- markdownlint-enable MD013 -->
@@ -136,3 +145,27 @@ time the answer is an error, the memory in use is as before, and the next join i
 
 Not tested: the stop button of a graphical console. It is heard where R hears a time
 limit, which is tested.
+
+## Mutants
+
+`mutation` changes one operator at a time in `src/zuray*.c`, and runs the tests that
+`tests/c/mutants.sh` names for the file. On 2026-12-30 it was 805 mutants. The tests
+noticed 717 of them, and the other 88 were read. Two showed gaps, which have tests since.
+These are left:
+
+<!-- markdownlint-disable MD013 -->
+| Why no test notices | Where |
+| --- | --- |
+| Both ways do the same at the one value where they differ, or that value cannot come: a rest that is exactly one block, a year far outside the range, symbol 0, a table without a column, a stream of ours given to the C library | most `<` and `<=` in all files; `join_ns()`, `to_ns()` and `to_secs()`; `joined_parts()`; `ray_sock_split_host()`; `zuray_fileno()` and `zuray_ferror()` |
+| Only the time or the memory it takes: how often it looks for a Ctrl-C, whether a string is found in the cache, the room for a table that grows | `check_text()`, `add_symbols()`, `read_text()`, `zuray_cache_slot()`, `joined_parts()` |
+| A check behind it refuses the same: the engine's, the system's for a long path, or the next line's | `join()`, `check_head()`, `is_plain_name()`, `claim_names()`, `move_in()`, `zuray_write_parted()` |
+| One element is read past an end, and not used. Under the sanitizers those in `src/zuray_convert.c` end the C tests | loops in `convert()` and `guid_text()`; `check_text()`, `zuray_store_days()`, `file_is()`, `zuray_parted_write()` |
+| A buffer is a little too short, and `R_alloc()` or the engine's heap had rounded it up | `print_engine_text()`, `native_to_utf8()`, `zuray_handle_format()`, `add_symbols()`, `zuray_write_parted()` |
+| A flush that the next write to the same directory repeats | `move_in()`, for the name of a new date |
+| Only after another failure that the tests do not make: no memory in the middle of a table of partitions, a list that R has refused before | `new_parts()`, `write_failed()` |
+| The test is skipped there, because it depends on how fast the machine is | the tries for the lock in `zuray_write_parted()` |
+| Only the words of an error that is a mistake in this package | `zuray_flat_column()` |
+<!-- markdownlint-enable MD013 -->
+
+A mutant that makes a test run out of time counts as killed. `build/mutants/late.txt` has
+those, for being slow is no proof that a test noticed.

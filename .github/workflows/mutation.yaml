@@ -1,0 +1,42 @@
+# Changes one operator or constant of the package's own C at a time and runs the tests
+# that should notice (tests/c/mutants.sh). A mutant that survives is a line no test
+# checks, or one where the change makes no difference. It is reported and read, and
+# never fails: weekly and on demand, `gh workflow run mutation.yaml --ref <branch>`.
+# .agents/assurance.md has the survivors that are known.
+on:
+  schedule:
+    - cron: "15 0 * * 0"
+  workflow_dispatch:
+
+name: mutation
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  mutation:
+    uses: pedrobtz/r-actions/.github/workflows/mutation.yml@v1
+    with:
+      # src/zuray.c is tested through R, which the runner does not have. The locale is for
+      # text in latin1, which test-eval.R skips where there is none. Ubuntu's data.table is
+      # 1.17.0, whose sums of 64-bit integers by group are wrong with NA (fixed in 1.18.2).
+      build: >-
+        sudo apt-get install -y -q r-base-dev r-cran-testthat r-cran-withr r-cran-callr
+        r-cran-bit64 r-cran-tibble r-cran-hms &&
+        sudo locale-gen fr_FR &&
+        sudo Rscript -e 'install.packages(c("zuint", "zutempo", "data.table"), repos =
+        c("https://pedrobtz.r-universe.dev", "https://cloud.r-project.org"))' &&
+        make -j4 -C src -f ../tests/c/Makefile FLAVOUR=mutants MULL_CC="$MULL_CC" mutants
+      tests: tests/c/build/mutants/mutants
+      # Never the engine, which is not ours to test.
+      include: |
+        .*/src/zuray[a-z_]*\.c$
+      exclude: |
+        .*/vendor/.*
+      # The run without a mutant counts too, and it goes through all of the tests.
+      mutant-timeout: 1200000
+      timeout-minutes: 330

@@ -1,5 +1,13 @@
 # The oracle for the verbs is base R on the same data.
 
+# `n`, or `few` while gctorture() is on (.github/workflows/gctorture.yaml): for the
+# number of rows or values where more of them take the same way through the package's C.
+unless_torture <- function(n, few) {
+  step <- gctorture2(0)
+  gctorture2(step)
+  if (step > 0) few else n
+}
+
 # A table of the engine's with the values of `df`. A logical column with NA goes
 # in as an integer and is made a logical by a query, for the engine has no other
 # way to hold one.
@@ -218,7 +226,9 @@ expect_pairs_like_r <- function(ops, x, y, ...) {
   df <- all_pairs(x, y)
   expect_like_r(calls(list(quote(x)), list(quote(y))), df, ...)
   expect_like_r(calls(list(quote(x)), list(quote(y))), df[0, ], ...)
-  one_by_one <- function(x) lapply(seq_along(x), function(i) x[i])
+  one_by_one <- function(x) {
+    lapply(seq_len(unless_torture(length(x), 3)), function(i) x[i])
+  }
   rows <- seq_along(x)
   expect_like_r(calls(list(quote(x)), one_by_one(y)), df[rows, ], ...)
   rows <- (seq_along(y) - 1) * length(x) + 1
@@ -541,7 +551,7 @@ ordered_keys <- function(df, on, by_time) {
   ))
   # To anything but bit64 the NA of a 64-bit integer is -0.
   missing <- lapply(as.list(keys), function(x) {
-    if (bit64::is.integer64(x)) bit64::is.na.integer64(x) else is.na(x)
+    if (inherits(x, "integer64")) bit64::is.na.integer64(x) else is.na(x)
   })
   keys$known <- !Reduce(`|`, missing)
   keys

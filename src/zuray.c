@@ -335,13 +335,15 @@ static SEXP call_engine(engine_fn fn, void *data, SEXP x, SEXP during, SEXP afte
     }
 
     /* R's functions from here on. */
+    int lost = zuray_text_lost();
     print_engine_text();
     int fatal = zuray_fatal_message() != NULL;
-    if (x && (fatal || stopped || failed)) drop_handle(x);
+    if (x && (fatal || stopped || failed || lost)) drop_handle(x);
     if (fatal) return fatal_failure();
     /* Whatever came back: a cancelled query can return a wrong table. */
     if (stopped) return failure("interrupt", "", "the query was interrupted");
     if (failed) return failure("engine", code, message);
+    if (lost) return failure("engine", "oom", "there was no memory for text that the engine printed");
     return NULL;
 }
 

@@ -108,6 +108,9 @@ static void in_known(void)
     const double times[] = {0, 86399.999, NAN, -1.5, 90000};
     src = doubles(ZURAY_TIME, times);
     CHECK(holds(&src, 5, "[00:00:00.000 23:59:59.999 0Nt -00:00:01.500 25:00:00.000]"));
+    src = doubles(ZURAY_TIME, mins);
+    src.scale = 60;
+    CHECK(holds(&src, 3, "[00:01:30.000 0Nt -00:00:30.000]"));
 
     /* Dates and times that R keeps as integers. */
     const int whole[] = {19782, INT_MIN, 1709210097};
@@ -208,6 +211,27 @@ static void in_first_bad(void)
     }
 }
 
+/* R code can change a value between the check and the copy. The block with it is not in
+ * the vector then. */
+static void in_changed(void)
+{
+    ray_runtime_t *rt = start();
+    enum { BLOCK = 1 << 16, N = 2 * BLOCK + 1 };
+    static const int64_t rows[] = {0, 1, BLOCK - 1, BLOCK, N - 1};
+    double *x = calloc(N, sizeof *x);
+    for (int64_t i = 0; i < COUNT(rows); i++) {
+        zuray_source src = doubles(ZURAY_DATE, x);
+        ray_t *v = zuray_new_vector(ZURAY_DATE, N);
+        x[rows[i]] = INFINITY;
+        CHECK(refuses(zuray_fill_vector(v, &src, N), "domain"));
+        CHECK(v->len == rows[i] / BLOCK * BLOCK);
+        x[rows[i]] = 0;
+        ray_release(v);
+    }
+    free(x);
+    ray_runtime_destroy(rt);
+}
+
 /* Every kind of NaN is the engine's null, and says so to the engine; infinity
  * is when asked; -0 stays. */
 static void in_nulls(void)
@@ -232,6 +256,21 @@ static void in_nulls(void)
         for (int i = 1; i < COUNT(x); i++) CHECK(ray_vec_is_null(v, i) && back(v, i) == -7);
         ray_release(v);
     }
+    /* Those that have their own loop: a value, and then the null. */
+    static const int ints[] = {5, INT_MIN};
+    static const int64_t longs[] = {5, INT64_MIN};
+    static const double at[][2] = {{5, 5}, {NAN, NAN}}, times[] = {5e6, NAN};
+    const zuray_source with_null[] = {
+        {.kind = ZURAY_INTEGER, .is_int = 1, .data = ints}, {.kind = ZURAY_INTEGER64, .data = longs},
+        {.kind = ZURAY_ZT_DATE, .is_int = 1, .data = ints}, {.kind = ZURAY_ZT_INSTANT, .data = at},
+        {.kind = ZURAY_ZT_TIME, .data = times}};
+    for (int64_t k = 0; k < COUNT(with_null); k++)
+        for (int64_t n = 1; n <= 2; n++) {
+            ray_t *v = filled(&with_null[k], n);
+            CHECK(!(v->attrs & RAY_ATTR_HAS_NULLS) == (n == 1));
+            CHECK(ray_vec_is_null(v, n - 1) == (n == 2));
+            ray_release(v);
+        }
     const double zero = -0.0;
     zuray_source src = doubles(ZURAY_DOUBLE, &zero);
     ray_t *v = filled(&src, 1);
@@ -522,18 +561,22 @@ static void text_utf8(void)
         {"\xf4\x90\x80\x80", 0}, {"\xf5\x80\x80\x80", 0}, {"\xf0\x9f\x98", 0}, {"\xff", 0}};
     for (int64_t i = 0; i < COUNT(t); i++)
         if (zuray_is_utf8(t[i].s, strlen(t[i].s)) != t[i].ok) { failures++; say("  utf8 %d\n", (int)i); }
+    /* What follows the text is no part of it. */
+    CHECK(zuray_is_utf8("a\xff", 1) && !zuray_is_utf8("h\xc3\xa9", 2) && !zuray_is_utf8("\xf0\x9f\x98\x80", 3));
 }
 
 /* ---- engine to R -------------------------------------------------------- */
 
-/* `src` gives these doubles in R, nulls as -7. */
+/* `src` gives these doubles in R, nulls as -7, and nothing is written after them. */
 static int reads(const char *src, int8_t type, const double *want, int64_t n)
 {
     ray_t *v = ray_eval_str(src);
     zuray_view w;
     double out[8];
+    out[n] = 12345;
     int ok = zuray_view_of(v, &w) && w.type == type && w.n == n &&
-             zuray_storage(type) == ZURAY_AS_DOUBLE && zuray_read(&w, out, 0, -7) == NULL;
+             zuray_storage(type) == ZURAY_AS_DOUBLE && zuray_read(&w, out, 0, -7) == NULL &&
+             out[n] == 12345;
     for (int64_t i = 0; ok && i < n; i++) ok = out[i] == want[i];
     if (!ok) say("  %s reads as %.17g ..\n", src, n ? out[0] : 0);
     drop(v);
@@ -547,8 +590,9 @@ static int reads_int(const char *src, int8_t type, zuray_r_storage as, const int
     ray_t *v = ray_eval_str(src);
     zuray_view w;
     int out[8];
+    out[n] = 12345;
     int ok = zuray_view_of(v, &w) && w.type == type && w.n == n && zuray_storage(type) == as &&
-             zuray_read(&w, out, -7, 0) == NULL;
+             zuray_read(&w, out, -7, 0) == NULL && out[n] == 12345;
     for (int64_t i = 0; ok && i < n; i++) ok = out[i] == want[i];
     if (!ok) say("  %s reads as %d ..\n", src, n ? out[0] : 0);
     drop(v);
@@ -606,7 +650,9 @@ static void out_numbers(void)
     ray_release(part);
     ray_release(v);
     v = ray_eval_str("0Nl");
-    CHECK(zuray_view_of(v, &w) && w.n == 1 && zuray_read(&w, out, 0, 0) == NULL && out[0] == INT64_MIN);
+    out[0] = out[1] = 0;
+    CHECK(zuray_view_of(v, &w) && w.n == 1 && zuray_read(&w, out, 0, 0) == NULL);
+    CHECK(out[0] == INT64_MIN && out[1] == 0);
     ray_release(v);
 
     static const char *const others[] = {"{a: 1}", "(list 1 'a)", "(fn [x] x)", "+",
@@ -699,6 +745,24 @@ static void zt_out(void)
     CHECK(exact("(as 'TIMESPAN -86400000000000)", RAY_TIMESPAN, &r) && fields_are(&r, 0, -24, 0, 0, 0, 0, 0));
     CHECK(exact("0Nn", RAY_TIMESPAN, &r));
     for (int f = 0; f < ZURAY_FIELDS; f++) CHECK(r.fields[f][0] == -7);
+
+    /* The row reported is the first bad one, wherever the blocks end. */
+    enum { BLOCK = 1 << 16, N = 2 * BLOCK + 1 };
+    static const int64_t rows[] = {0, 1, BLOCK - 1, BLOCK, N - 1};
+    ray_t *v = ray_vec_new(RAY_TIME, N);
+    int32_t *ms = ray_data(v);
+    zuray_exact out = {.ns = calloc(N, sizeof(double))};
+    memset(ms, 0, N * sizeof *ms);
+    v->len = N;
+    for (int64_t i = 0; i < COUNT(rows); i++) {
+        zuray_view w;
+        int64_t bad = -2;
+        ms[rows[i]] = ms[N - 1] = -1;
+        CHECK(zuray_view_of(v, &w) && zuray_read_exact(&w, &out, 0, 0, &bad) == NULL && bad == rows[i]);
+        ms[rows[i]] = 0;
+    }
+    free(out.ns);
+    ray_release(v);
     ray_runtime_destroy(rt);
 }
 
@@ -780,10 +844,12 @@ static void there_and_back(void)
     ray_runtime_t *rt = start();
     enum { N = 200000 };
     double *x = malloc(N * sizeof *x), *y = malloc(N * sizeof *y);
-    for (int round = 0; round < 2; round++) {
+    for (int round = 0; round < 3; round++) {
         for (int i = 0; i < N; i++) {
             double far = 8388608 + uniform() * 8e9;
-            x[i] = round ? (uniform() - 0.5) * 16777216 : uniform() < 0.5 ? far : -far;
+            /* The last ones are about where the nanoseconds of a time pass 2^53. */
+            if (round == 2) far = 9007198 + uniform() * 3;
+            x[i] = round == 1 ? (uniform() - 0.5) * 16777216 : uniform() < 0.5 ? far : -far;
             if (!round && i % 2) x[i] = floor(x[i]) + floor(uniform() * 1e6) / 1e6;
         }
         zuray_source src = doubles(ZURAY_DATETIME, x);
@@ -791,7 +857,7 @@ static void there_and_back(void)
         zuray_view w;
         CHECK(zuray_view_of(v, &w) && zuray_read(&w, y, 0, 0) == NULL);
         int wrong = 0;
-        for (int i = 0; i < N; i++) wrong += round ? fabs(x[i] - y[i]) > 1e-9 : x[i] != y[i];
+        for (int i = 0; i < N; i++) wrong += round == 1 ? fabs(x[i] - y[i]) > 1e-9 : x[i] != y[i];
         CHECK(wrong == 0);
         ray_release(v);
     }
@@ -892,7 +958,7 @@ static void interrupted(void)
 /* ---- main --------------------------------------------------------------- */
 
 static const test_case cases[] = {
-    CASE(in_known), CASE(in_limits), CASE(in_rounding), CASE(in_first_bad), CASE(in_nulls),
+    CASE(in_known), CASE(in_limits), CASE(in_rounding), CASE(in_first_bad), CASE(in_changed), CASE(in_nulls),
     CASE(zt_known), CASE(zt_limits), CASE(zt_exact_sum), CASE(zt_invalid), CASE(zt_first_bad),
     CASE(text_in), CASE(text_cache), CASE(text_utf8), CASE(out_numbers), CASE(out_text), CASE(zt_out),
     CASE(first_element), CASE(there_and_back), CASE(zt_there_and_back), CASE(interrupted)};

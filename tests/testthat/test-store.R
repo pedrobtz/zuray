@@ -522,6 +522,41 @@ test_that("a path that is too long is an error, and leaves no table", {
   expect_identical(list.files(root), strrep("d", 99))
 })
 
+test_that("near Windows' limit of 260 bytes a table is whole, or an error", {
+  skip_if_not(.Platform$OS.type == "windows", "the limit is that of Windows")
+  # Some systems and builds of R have no such limit, and then every write works.
+  root <- normalizePath(withr::local_tempdir(), "/")
+  day <- as.Date("2024-01-02")
+  old <- data.frame(date = day + 0:1, k = c("a", "b"))
+  new <- data.frame(date = day + 0:1, k = c("c", "a"))
+  for (by in list(NULL, "date")) {
+    for (n in seq(196, 264, by = 4)) {
+      name <- strrep(if (is.null(by)) "s" else "p", n - nchar(root) - 1)
+      dir <- file.path(root, name)
+      held <- NULL
+      for (df in list(old, new)) {
+        write <- ray_write_splayed(
+          ray_table(df),
+          dir,
+          partition_by = by,
+          overwrite = TRUE
+        ) |>
+          tryCatch(error = identity)
+        if (inherits(write, "error")) {
+          expect_s3_class(write, "zuray_store_error")
+        } else {
+          held <- df
+        }
+        if (is.null(held)) {
+          expect_error(ray_open(dir), class = "zuray_store_error")
+        } else {
+          expect_identical(as.data.frame(ray_open(dir)), held)
+        }
+      }
+    }
+  }
+})
+
 test_that("a store moved to the place of another has its own symbols", {
   dir <- local_store()
   # The symbol files have the same size, and the same numbers mean other text.
@@ -654,11 +689,14 @@ test_that("arguments are checked before anything is written", {
 
   # The years with four digits are the ones with a directory.
   for (bad in list(NA, -719529, 2932897)) {
-    df <- data.frame(on = .Date(c(0, bad, 0)), x = 1)
-    e <- tryCatch(ray_write_splayed(ray_table(df), dir, "on"), error = identity)
-    expect_s3_class(e, "zuray_value_error")
-    expect_identical(e$column, "on")
-    expect_identical(e$row, 2)
+    for (row in 1:3) {
+      df <- data.frame(on = .Date(replace(numeric(3), row, bad)), x = 1)
+      rt <- ray_table(df)
+      e <- tryCatch(ray_write_splayed(rt, dir, "on"), error = identity)
+      expect_s3_class(e, "zuray_value_error")
+      expect_identical(e$column, "on")
+      expect_equal(e$row, row)
+    }
   }
   expect_false(file.exists(dir))
 })

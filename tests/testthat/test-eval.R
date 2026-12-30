@@ -110,6 +110,25 @@ test_that("text arrives in the engine and comes back as UTF-8", {
   expect_identical(ray_eval(latin1), "caf\u00e9")
 })
 
+test_that("text in the encoding of the session arrives as UTF-8", {
+  languages <- c("fr_FR", "de_DE", "en_US")
+  locales <- c(outer(languages, c(".ISO8859-1", ".iso88591"), paste0))
+  withr::local_locale(LC_CTYPE = Sys.getlocale("LC_CTYPE")) # to come back to
+  found <- Find(
+    function(x) nzchar(suppressWarnings(Sys.setlocale("LC_CTYPE", x))),
+    locales
+  )
+  skip_if(is.null(found), "no locale with latin1 here")
+  word <- "\xe9t\xe9 \xfc"
+  expect_identical(Encoding(word), "unknown")
+  want <- "\u00e9t\u00e9 \u00fc"
+  expect_identical(ray_eval(paste0("\"", word, "\"")), want)
+  df <- data.frame(x = c(word, "plain", NA, strrep(word, 1000)))
+  back <- as.data.frame(ray_table(df))$x
+  expect_identical(back, c(want, "plain", NA, strrep(want, 1000)))
+  expect_identical(Encoding(back[1]), "UTF-8")
+})
+
 test_that("what R has nothing for is a handle that shows it", {
   h <- ray_eval("{a: 1}")
   expect_s3_class(h, "zuray_handle", exact = TRUE)

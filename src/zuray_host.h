@@ -98,6 +98,9 @@ typedef struct zuray_text {
  * and must not do so through the engine's frames, nor on a worker. */
 zuray_text *zuray_text_take(void);
 
+/* Whether there was no memory for some text since this was last asked. */
+int zuray_text_lost(void);
+
 /* The format check for MinGW: its GCC assumes the old Microsoft formats, while
  * the UCRT that R uses has the C99 ones. */
 #if defined(__MINGW32__) && !defined(__clang__)

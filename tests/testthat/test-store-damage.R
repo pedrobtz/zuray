@@ -144,6 +144,30 @@ test_that("values that point outside are an error, when they are checked", {
   }
 })
 
+test_that("a symbol outside is found wherever the blocks end", {
+  # They are checked 2^20 at a time. With 301 symbols each takes 2 bytes.
+  block <- 2^20
+  df <- data.frame(k = gl(300, 1, block + 1, sprintf("s%03d", 1:300)))
+  dir <- rayforce_write(df, local_store())
+  path <- file.path(dir, "k")
+  whole <- readBin(path, "raw", file.size(path))
+  expect_length(whole, 32 + 2 * nrow(df))
+  put <- function(row, symbol) {
+    change_file(path, function(x) {
+      whole[32 + 2 * (row - 1) + 1:2] <-
+        writeBin(as.integer(symbol), raw(), size = 2, endian = "little")
+      whole
+    })
+  }
+  for (row in c(1, block, block + 1)) {
+    put(row, 301)
+    e <- expect_error(ray_open(dir), class = "zuray_store_error", info = row)
+    expect_match(conditionMessage(e), "has symbols that", fixed = TRUE)
+    put(row, 300)
+    expect_identical(as.data.frame(ray_open(dir))$k[row], "s300")
+  }
+})
+
 test_that("text outside the file is an error", {
   dir <- local_store()
   text <- c("longer than twelve bytes", "another long text")
@@ -178,6 +202,17 @@ test_that("text outside the file is an error", {
   expect_null(try_cell(2, len = nchar(text[2]) + 1))
   expect_null(try_cell(1, len = pool + 1))
   expect_null(try_cell(1, len = .Machine$integer.max))
+
+  # Without the check a table opens, but for one that has no hashes: the engine would
+  # read all of its text at once. The mark that says so is the count of references.
+  expect_identical(rawToChar(whole[21:24]), "HASH")
+  expect_s3_class(ray_open(dir, check = FALSE), "zuray_table")
+  whole[21:24] <- as.raw(0)
+  expect_null(try_cell(1, len = pool + 1))
+  expect_damaged(
+    list(dir = dir),
+    words = "column `x` has text outside the file"
+  )
 })
 
 test_that("a type that is not known is an error", {
@@ -262,6 +297,16 @@ test_that("a symbol file that claims more than it has is an error", {
     change_file(path, function(x) whole)
     expect_identical(read_store(store$dir), stored_trades())
   }
+
+  # A symbol file without a text is one too, for a table without symbols.
+  dir <- local_store()
+  df <- data.frame(x = 1:3)
+  ray_write_splayed(ray_table(df), dir)
+  empty <- c(charToRaw("STRL"), raw(8))
+  writeBin(empty, file.path(dir, ".sym"))
+  expect_identical(as.data.frame(ray_open(dir)), df)
+  change_file(file.path(dir, ".sym"), function(x) empty[1:11])
+  expect_damaged(list(dir = dir), words = "the symbol file is cut short")
 })
 
 test_that("each number of texts but the right one is an error", {
@@ -292,7 +337,11 @@ test_that("a list of columns cannot name a file elsewhere, or one twice", {
     c("a", "sub/a"),
     c("a", ""),
     c("a", ".hidden"),
-    c("a", "sub\\a")
+    c("a", "sub\\a"),
+    # Longer than a file's name can be.
+    c("a", strrep("a", 255)),
+    c("a", strrep("a", 256)),
+    c("a", strrep("a", 5000))
   )
   for (names in bad) {
     unlink(dir, recursive = TRUE)
@@ -310,8 +359,12 @@ test_that("a list of columns cannot name a file elsewhere, or one twice", {
     # Of two columns with one name the engine knows itself.
     words <- if (identical(names, bad[[1]])) {
       "duplicate column name"
+    } else if (nchar(names[2]) < 255) {
+      "the list of columns is damaged"
+    } else if (nchar(names[2]) == 255) {
+      "column `a+` (is missing|cannot be read)|the path is too long"
     } else {
-      our_words
+      sprintf("a column has a name of %d bytes", nchar(names[2]))
     }
     expect_damaged(list(dir = dir), info = names, words = words)
   }
@@ -348,10 +401,11 @@ test_that("partitions with other columns are an error", {
   }
   replace(rows)
   expect_identical(read_store(dir), stored_trades())
-  replace(rows[c(2, 1, 3:5)])
-  expect_damaged(list(dir = dir))
-  replace(transform(rows, price = 1L))
-  expect_damaged(list(dir = dir))
+  is_not <- "2024.01.02: column %d is not that of the other partitions"
+  replace(rows[c(1, 3, 2, 4:5)])
+  expect_damaged(list(dir = dir), words = sprintf(is_not, 2))
+  replace(transform(rows, buy = 1L))
+  expect_damaged(list(dir = dir), words = sprintf(is_not, 4))
   replace(cbind(rows, date = 1))
   expect_damaged(list(dir = dir))
   # Rayforce leaves the last columns out of old partitions, and they are null there.
@@ -360,6 +414,34 @@ test_that("partitions with other columns are an error", {
   want$buy[11:20] <- FALSE
   want$note[11:20] <- NA
   expect_identical(read_store(dir), want)
+})
+
+test_that("what Rayforce writes and zuray does not read is refused by its name", {
+  dir <- local_store()
+  refused <- function(words) {
+    for (check in c(TRUE, FALSE)) {
+      e <- expect_store_error(ray_open(dir, check = check), dir)
+      expect_identical(e$code, "nyi")
+      expect_match(conditionMessage(e), words, fixed = TRUE)
+    }
+  }
+  # The engine follows a link from a column to another table.
+  write_trades(dir)
+  writeLines("other", file.path(dir, "size.link"))
+  refused("column `size` links to another table")
+  unlink(file.path(dir, "size.link"))
+  expect_identical(read_store(dir), stored_trades())
+  # A compressed symbol file has another mark.
+  change_file(file.path(dir, ".sym"), function(x) {
+    x[4] <- charToRaw("Z")
+    x
+  })
+  refused("the symbol file is compressed")
+
+  unlink(dir, recursive = TRUE)
+  text <- "(.db.splayed.set \"%s/\" (table [x l] (list [1 2] (list [1] [2 3]))))"
+  ray_eval(paste("(do", sprintf(text, dir), "1)"))
+  refused("column `l` holds lists")
 })
 
 # ---- the version of the format -----------------------------------------------
@@ -677,7 +759,7 @@ test_that("an index in a file is not used, whatever it says", {
     expect_identical(ray_collect(before)$at, c(400L, 800L, 1200L))
     # The engine's own functions have more ways to use one.
     text <- '(at (select {n: (count x) from: t by: k}) \'n)'
-    expect_equal(ray_eval(text, t = rt), c(400, 400, 400), ignore_attr = TRUE)
+    expect_identical(as.character(ray_eval(text, t = rt)), rep("400", 3))
   }
   # As it was written, one that fits other rows, none, and bytes that are none.
   look(whole[-values])
