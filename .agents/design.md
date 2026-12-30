@@ -903,6 +903,11 @@ a column of dates in each partition, which Rayforce does not have.
   other, in both directions.
 - **Sanitisers.** ASan, UBSan and Valgrind runs in CI, as for the rest
   of the family.
+- **A disk that fails.** `tests/c/test_store.c` puts its own `fopen()`, `rename()` and
+  the like in front of the C library's, and fails each call of a write in turn.
+- **Mutants.** Each operator in the package's own C is changed in turn, and
+  the tests have to notice. The ones that they do not are in
+  [assurance.md](assurance.md#mutants), with the reasons.
 
 ## 9. The spike, and the roadmap
 
