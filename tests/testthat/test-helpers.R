@@ -40,3 +40,11 @@ test_that("with_little_memory() leaves no more than it says", {
   )
   expect_identical(seen, c(FALSE, TRUE, TRUE))
 })
+
+test_that("a query is repeated as often as it has to be, and no more than the engine takes", {
+  expect_identical(repeats(1, 0.02), 50)
+  expect_identical(repeats(1, 10), 2)
+  # What a clock says that has not moved. slow_query() has an expression of its own.
+  text <- paste("(set zt_one 1)", strrep("zt_one\n", repeats(1, 0)))
+  expect_identical(ray_eval(text), int64(1))
+})

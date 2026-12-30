@@ -766,6 +766,8 @@ read.
 - r-actions stops a job of a pull request after 15 minutes, one with `full-ci` too. The
   platforms and the sanitizers have more, for the full profile needs it.
 - `mutation` stayed green when the tests failed without a mutant. It fails now.
+- The full set on the merge commit then found one more, on Windows: a test helper repeated a
+  query 1000 times where the clock read 0, and the engine takes 256 expressions.
 
 ## Stage 10 — v0.1.0 readiness
 
