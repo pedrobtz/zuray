@@ -551,7 +551,7 @@ ordered_keys <- function(df, on, by_time) {
   ))
   # To anything but bit64 the NA of a 64-bit integer is -0.
   missing <- lapply(as.list(keys), function(x) {
-    if (bit64::is.integer64(x)) bit64::is.na.integer64(x) else is.na(x)
+    if (inherits(x, "integer64")) bit64::is.na.integer64(x) else is.na(x)
   })
   keys$known <- !Reduce(`|`, missing)
   keys

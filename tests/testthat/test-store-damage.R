@@ -759,7 +759,7 @@ test_that("an index in a file is not used, whatever it says", {
     expect_identical(ray_collect(before)$at, c(400L, 800L, 1200L))
     # The engine's own functions have more ways to use one.
     text <- '(at (select {n: (count x) from: t by: k}) \'n)'
-    expect_equal(ray_eval(text, t = rt), c(400, 400, 400), ignore_attr = TRUE)
+    expect_identical(as.character(ray_eval(text, t = rt)), rep("400", 3))
   }
   # As it was written, one that fits other rows, none, and bytes that are none.
   look(whole[-values])

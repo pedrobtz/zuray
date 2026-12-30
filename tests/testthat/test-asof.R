@@ -14,7 +14,11 @@ test_that("an as-of join is data.table's rolling join, on 1 and 2 threads", {
   if (requireNamespace("hms", quietly = TRUE)) {
     times$time <- hms::hms(steps / 4)
   }
-  if (requireNamespace("zuint", quietly = TRUE)) {
+  # data.table has 64-bit integers only as bit64's.
+  if (
+    requireNamespace("zuint", quietly = TRUE) &&
+      requireNamespace("bit64", quietly = TRUE)
+  ) {
     # Next to each other above 2^53, where a double has no room for all.
     digits <- sprintf("90071992547409%02d", 90 + 0:9)
     times$int64 <- zuint::int64(c("-5", "0", digits, NA))
