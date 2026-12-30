@@ -207,10 +207,11 @@ test_that("SIGINT is the engine's during a query and R's again after it", {
 test_that("what R itself would stop for stops the query too", {
   # R looks at a time limit where it looks for the stop button of a graphical
   # console, which sends no signal. The error is lost to the engine's frames.
+  text <- slow_query()
   limited <- function() {
     setTimeLimit(elapsed = 0.2, transient = TRUE)
     on.exit(setTimeLimit())
-    ray_eval(slow_query())
+    ray_eval(text)
   }
   capture.output(kind <- raised(limited()), type = "message")
   expect_identical(kind, "zuray_interrupt")

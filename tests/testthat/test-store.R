@@ -485,9 +485,10 @@ test_that("an open table outlives its files", {
 test_that("a path that is too long is an error, and leaves no table", {
   skip_on_os("windows") # its own limit is 260
   root <- normalizePath(withr::local_tempdir())
-  # An absolute path of `n` bytes, with names of 99 bytes.
-  deep <- function(n) {
-    rest <- rep("d", n - nchar(root, "bytes") - 1)
+  # An absolute path of `n` bytes, with names of 99 bytes. Of one letter, a short path
+  # can be a directory of a longer one, which depends on the length of `root`.
+  deep <- function(n, letter = "d") {
+    rest <- rep(letter, n - nchar(root, "bytes") - 1)
     i <- seq_along(rest)
     rest[i %% 100 == 0 & i < length(rest)] <- "/"
     paste0(root, "/", paste(rest, collapse = ""))
@@ -497,7 +498,8 @@ test_that("a path that is too long is an error, and leaves no table", {
   # The engine takes 1023 bytes, with the longest name that a write needs.
   for (by in list(NULL, "date")) {
     fits <- if (is.null(by)) 1011 else 989
-    dir <- deep(fits)
+    letter <- if (is.null(by)) "d" else "p"
+    dir <- deep(fits, letter)
     expect_identical(nchar(dir, "bytes"), as.integer(fits))
     ray_write_splayed(rt, dir, partition_by = by)
     expect_identical(as.data.frame(ray_open(dir)), df)
@@ -508,7 +510,7 @@ test_that("a path that is too long is an error, and leaves no table", {
     expect_store_error(again(), dir)
     expect_identical(as.data.frame(ray_open(dir)), df)
     for (n in c(fits + 1, 1012, 1023, 1024, 1100)) {
-      dir <- deep(n)
+      dir <- deep(n, letter)
       write <- function() ray_write_splayed(rt, dir, partition_by = by)
       class <- if (n > 1023) "zuray_argument_error" else "zuray_store_error"
       expect_error(write(), class = class)
@@ -519,7 +521,7 @@ test_that("a path that is too long is an error, and leaves no table", {
   withr::local_dir(root)
   dir <- substring(deep(1024), nchar(root) + 2)
   expect_error(ray_write_splayed(rt, dir), class = "zuray_argument_error")
-  expect_identical(list.files(root), strrep("d", 99))
+  expect_setequal(list.files(root), strrep(c("d", "p"), 99))
 })
 
 test_that("near Windows' limit of 260 bytes a table is whole, or an error", {

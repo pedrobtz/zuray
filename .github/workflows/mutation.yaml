@@ -22,15 +22,15 @@ jobs:
     uses: pedrobtz/r-actions/.github/workflows/mutation.yml@v1
     with:
       # src/zuray.c is tested through R, which the runner does not have. The locale is for
-      # text in latin1, which test-eval.R skips where there is none. Ubuntu's data.table is
-      # 1.17.0, whose sums of 64-bit integers by group are wrong with NA (fixed in 1.18.2).
+      # text in latin1, which test-eval.R skips where there is none. Last, the tests run
+      # without a mutant: when they fail, so does every mutant, and the job stays green.
       build: >-
-        sudo apt-get install -y -q r-base-dev r-cran-testthat r-cran-withr r-cran-callr
-        r-cran-bit64 r-cran-tibble r-cran-hms &&
+        sudo apt-get install -y -q r-base-dev &&
         sudo locale-gen fr_FR &&
-        sudo Rscript -e 'install.packages(c("zuint", "zutempo", "data.table"), repos =
-        c("https://pedrobtz.r-universe.dev", "https://cloud.r-project.org"))' &&
-        make -j4 -C src -f ../tests/c/Makefile FLAVOUR=mutants MULL_CC="$MULL_CC" mutants
+        sudo Rscript tools/ci/install-packages.R testthat withr callr bit64 tibble hms
+        data.table zuint zutempo &&
+        make -j4 -C src -f ../tests/c/Makefile FLAVOUR=mutants MULL_CC="$MULL_CC" mutants &&
+        tests/c/build/mutants/mutants
       tests: tests/c/build/mutants/mutants
       # Never the engine, which is not ours to test.
       include: |

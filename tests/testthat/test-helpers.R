@@ -1,24 +1,26 @@
 test_that("in_process() runs this build of the package in another process", {
   skip_if_not_installed("callr")
+  # From a source package it is an installed copy, with the same compiled code.
+  compiled <- function() {
+    unname(tools::md5sum(getLoadedDLLs()[["zuray"]][["path"]]))
+  }
   seen <- in_process(
-    function(x) {
+    function(x, compiled) {
+      environment(compiled) <- globalenv()
       list(
         x,
         Sys.getpid(),
-        getNamespaceInfo("zuray", "path"),
+        compiled(),
         Sys.getenv("ZURAY_PROBE"),
         ray_runtime_info()$running
       )
     },
-    list("h\u00e9"),
+    list("h\u00e9", compiled),
     env = c(ZURAY_PROBE = "yes")
   )
   expect_identical(seen[[1]], "h\u00e9")
   expect_false(seen[[2]] == Sys.getpid())
-  expect_identical(
-    normalizePath(seen[[3]]),
-    normalizePath(getNamespaceInfo("zuray", "path"))
-  )
+  expect_identical(seen[[3]], compiled())
   expect_identical(seen[[4]], "yes")
   expect_false(seen[[5]])
 })

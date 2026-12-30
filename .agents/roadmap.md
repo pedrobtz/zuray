@@ -22,7 +22,7 @@ Its branches are throwaway; Stage 1 rebuilds the work properly.
 | 6 | [As-of and window joins](#stage-6--as-of-and-window-joins) | quick | [#8](https://github.com/pedrobtz/zuray/issues/8) | [#29](https://github.com/pedrobtz/zuray/pull/29) | 2026-12-29 |
 | 7 | [On-disk store](#stage-7--on-disk-store) | full | [#9](https://github.com/pedrobtz/zuray/issues/9) | [#32](https://github.com/pedrobtz/zuray/pull/32) | 2026-12-30 |
 | 8 | [Assurance](#stage-8--assurance) | quick | [#10](https://github.com/pedrobtz/zuray/issues/10) | [#35](https://github.com/pedrobtz/zuray/pull/35) | 2026-12-30 |
-| 9 | [Full CI](#stage-9--full-ci) | full | [#11](https://github.com/pedrobtz/zuray/issues/11) | | |
+| 9 | [Full CI](#stage-9--full-ci) | full | [#11](https://github.com/pedrobtz/zuray/issues/11) | [#36](https://github.com/pedrobtz/zuray/pull/36) | 2026-12-30 |
 | 10 | [v0.1.0 readiness](#stage-10--v010-readiness) | full | [#12](https://github.com/pedrobtz/zuray/issues/12) | | |
 | 11 | [Review](#stage-11--review) | full | [#13](https://github.com/pedrobtz/zuray/issues/13) | | |
 
@@ -752,6 +752,18 @@ read.
 
 **Design.** [§8](design.md#8-testing-and-validation),
 [§11](design.md#11-acceptance-criteria-for-v010).
+
+**What the full set found** (2026-12-30).
+
+- One test of a long path failed where the temporary directory has one of a hundred
+  lengths: its second table was then in a directory above that of the first. Each has
+  names of its own now.
+- Slow jobs spent their time on tests that did a fixed amount of work, for a query slow
+  enough to interrupt. They measure the query first now. No test is gone.
+- A check compiles the engine twice. ccache makes the second a copy.
+- r-actions stops a job of a pull request after 15 minutes, one with `full-ci` too. The
+  platforms and the sanitizers have more, for the full profile needs it.
+- `mutation` stayed green when the tests failed without a mutant. It fails now.
 
 ## Stage 10 — v0.1.0 readiness
 

@@ -1,6 +1,4 @@
-# Fresh R processes with this build of zuray attached: the installed package,
-# or the source package when the tests run from one (devtools, and the CI jobs
-# that call testthat::test_local()).
+# Fresh R processes with this build of zuray attached.
 #
 # `fun` runs in the global environment of the new process, so it reaches
 # internal functions as zuray:::name.
@@ -10,27 +8,41 @@ in_process <- function(
   env = character(),
   start = callr::r
 ) {
-  ns <- asNamespace("zuray")
-  path <- getNamespaceInfo(ns, "path")
-  source <- !file.exists(file.path(path, "Meta"))
-  wrapper <- function(fun, args, path, source) {
-    if (source) {
-      # Not pkgload::load_all(): the package does not suggest pkgload, which is
-      # there whenever this branch is taken.
-      load_all <- getExportedValue("pkgload", "load_all")
-      load_all(path, compile = FALSE, quiet = TRUE, helpers = FALSE)
-    } else {
-      library("zuray", lib.loc = dirname(path), character.only = TRUE)
-    }
+  wrapper <- function(fun, args) {
+    library("zuray", character.only = TRUE)
     environment(fun) <- globalenv()
     do.call(fun, args)
   }
+  # `fun` can come with zuray's namespace, and then zuray is loaded before `wrapper`
+  # runs. So the process has the library from its start.
   start(
     wrapper,
-    list(fun, args, path, source),
+    list(fun, args),
+    libpath = c(this_library(), .libPaths()),
     env = c(callr::rcmd_safe_env(), env)
   )
 }
+
+# The library that has this build. Tests that run from the source package
+# (devtools, and the CI jobs that call testthat::test_local()) have none, so it is
+# installed, once. That compiles nothing, for the shared library is in src/, and a
+# process starts in a third of the time that pkgload::load_all() takes in each.
+this_library <- function() {
+  path <- getNamespaceInfo(asNamespace("zuray"), "path")
+  if (file.exists(file.path(path, "Meta"))) {
+    return(dirname(path))
+  }
+  if (is.null(installed$library)) {
+    library <- file.path(tempdir(), "zt_library")
+    dir.create(library, showWarnings = FALSE)
+    how <- c("--no-docs", "--no-test-load", "--no-byte-compile")
+    how <- c(how, paste0("--library=", library), path)
+    callr::rcmd("INSTALL", how, fail_on_status = TRUE)
+    installed$library <- library
+  }
+  installed$library
+}
+installed <- new.env()
 
 # Send Ctrl-C to a fresh R process while it runs `query`. Returns what became
 # of the query there, the seconds until R had control again, and the answer to
@@ -39,7 +51,8 @@ in_process <- function(
 # `tables` is Rayfall that may use `n`, the number of rows, and `zt_i`, a
 # permutation of 0 to n - 1. There are five million rows, or fewer where one
 # query would take over half a second: a build for coverage is that slow, and
-# the engine does not look for an interrupt all the time.
+# the engine does not look for an interrupt all the time. It starts with few, for
+# there a query with five million takes a minute.
 #
 # The query is repeated until it takes three seconds on this machine. So an
 # interrupt that the engine did not hear shows as a delay, even though the
@@ -50,9 +63,8 @@ interrupt_query <- function(tables, query, rows = NULL) {
   process <- in_process(
     function(tables, query, given) {
       .Call(zuray:::zuray_test_hear_ctrl_c, TRUE)
-      rows <- if (is.null(given)) 1e7 else given * 2
+      rows <- if (is.null(given)) 5e6 / 32 else given
       repeat {
-        rows <- rows / 2
         i <- sprintf("(set n %.0f) (set zt_i (%% (* (til n) 7919) n))", rows)
         ray_eval(paste(i, tables))
         if (!is.null(given)) {
@@ -61,9 +73,10 @@ interrupt_query <- function(tables, query, rows = NULL) {
         }
         ray_eval(query)
         took <- system.time(ray_eval(query))[["elapsed"]]
-        if (took < 0.5 || rows < 2e5) {
+        if (took > 0.25 || rows >= 5e6) {
           break
         }
+        rows <- rows * 2
       }
       text <- strrep(paste0(query, "\n"), ceiling(3 / max(took, 1e-3)))
       cat("ready\n")
