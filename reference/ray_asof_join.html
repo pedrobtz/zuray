@@ -111,6 +111,10 @@ there is no need to sort either table, but the engine takes memory for that copy
 With ten million rows in each table, on one computer, a join took half a second for
 rows in the order of time and two seconds for rows in no order. Ctrl-C stops it at
 any point.</p>
+<p>This holds for a <code>y</code> from <code><a href="ray_open.html">ray_open()</a></code> as well. A store with the rows of each date
+in order of symbol, and only then of time, is not in the order of time. So the
+join reads all columns of <code>y</code> into memory. <code><a href="ray_filter.html">ray_select()</a></code> and <code><a href="ray_filter.html">ray_filter()</a></code> before
+it leave only the columns and dates that are needed.</p>
     </div>
     <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>

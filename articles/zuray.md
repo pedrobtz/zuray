@@ -3,8 +3,7 @@
 zuray runs the Rayforce columnar engine inside R. It is for time-stamped
 tables: matching each trade to the latest quote, and querying tables on
 disk without loading them. This page shows the interface on a few
-trades. The store is not built yet: code without output shows what is
-planned.
+trades.
 
 ``` r
 
@@ -213,7 +212,8 @@ ray_window_join(
 
 ## Query a table on disk
 
-A splayed table is a directory with one file per column. `ray_open()`
+A splayed table is a directory with one file per column.
+[`ray_open()`](https://pedrobtz.github.io/zuray/reference/ray_open.md)
 maps those files instead of loading them, and the same verbs work on the
 result.
 
@@ -221,14 +221,48 @@ result.
 
 dir <- file.path(tempdir(), "trades")
 ray_write_splayed(rt, dir)
+list.files(dir)
+#> [1] "Price"  "Qty"    "Symbol" "Time"
 
 ray_open(dir) |>
   ray_group(.by = "Symbol", qty = sum(Qty)) |>
+  ray_arrange(Symbol) |>
   ray_collect()
+#>   Symbol qty
+#> 1    AAA 300
+#> 2    BBB 125
 ```
+
+With `partition_by`, the rows of each date have a directory of their
+own. A query for one date reads only the values of that date.
+
+``` r
+
+days <- as.Date("2026-01-05") + 0:1
+store <- file.path(tempdir(), "store")
+
+for (day in as.list(days)) {
+  one_day <- transform(trades, Date = day, Time = Time + (day - days[1]))
+  ray_write_splayed(ray_table(one_day), store, partition_by = "Date")
+}
+list.files(store)
+#> [1] "2026.01.05" "2026.01.06"
+
+monday <- days[1]
+ray_open(store) |>
+  ray_filter(Date == monday & Qty >= 100L) |>
+  ray_collect()
+#>   Symbol                Time Price Qty       Date
+#> 1    AAA 2026-01-05 09:30:01  10.1 100 2026-01-05
+#> 2    AAA 2026-01-05 09:30:05  10.2 200 2026-01-05
+```
+
+Dates are added to the table that is there. To write a date again, say
+so with `overwrite = TRUE`. A table comes back as it was written, with
+its classes, time zones and levels.
 
 ## Where next
 
 The [reference
-index](https://pedrobtz.github.io/zuray/reference/index.html) will list
-every function as it is added.
+index](https://pedrobtz.github.io/zuray/reference/index.html) lists
+every function.

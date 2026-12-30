@@ -78,6 +78,16 @@ memory for that copy. With ten million rows in each table, on one
 computer, a join took half a second for rows in the order of time and
 two seconds for rows in no order. Ctrl-C stops it at any point.
 
+This holds for a `y` from
+[`ray_open()`](https://pedrobtz.github.io/zuray/reference/ray_open.md)
+as well. A store with the rows of each date in order of symbol, and only
+then of time, is not in the order of time. So the join reads all columns
+of `y` into memory.
+[`ray_select()`](https://pedrobtz.github.io/zuray/reference/ray_filter.md)
+and
+[`ray_filter()`](https://pedrobtz.github.io/zuray/reference/ray_filter.md)
+before it leave only the columns and dates that are needed.
+
 ## See also
 
 [`ray_window_join()`](https://pedrobtz.github.io/zuray/reference/ray_window_join.md)

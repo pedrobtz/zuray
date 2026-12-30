@@ -19,6 +19,8 @@
   : Aggregate groups of rows
 - [`ray_join()`](https://pedrobtz.github.io/zuray/reference/ray_join.md)
   : Join two tables
+- [`ray_open()`](https://pedrobtz.github.io/zuray/reference/ray_open.md)
+  : Open a table on disk
 - [`ray_pivot()`](https://pedrobtz.github.io/zuray/reference/ray_pivot.md)
   : Put groups side by side
 - [`ray_runtime_info()`](https://pedrobtz.github.io/zuray/reference/ray_runtime_info.md)
@@ -30,5 +32,7 @@
   : Data frames in the engine
 - [`ray_window_join()`](https://pedrobtz.github.io/zuray/reference/ray_window_join.md)
   : Aggregate the rows around a time
+- [`ray_write_splayed()`](https://pedrobtz.github.io/zuray/reference/ray_write_splayed.md)
+  : Write a table to disk
 - [`zuray-conditions`](https://pedrobtz.github.io/zuray/reference/zuray-conditions.md)
   : Conditions zuray signals

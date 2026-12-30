@@ -64,6 +64,8 @@ stopped.</p></li>
 that R or zutempo's type cannot hold, on the way out. The condition's <code>column</code> names the
 column and its <code>row</code> the first row with such a value; <code>row</code> is <code>NULL</code> when
 the whole column is refused.</p></li>
+<li><p><code>zuray_store_error</code>: files on disk that hold no table, or a damaged one, or
+that cannot be written. See <code><a href="ray_open.html">ray_open()</a></code> and <code><a href="ray_write_splayed.html">ray_write_splayed()</a></code>.</p></li>
 </ul><p>A query stopped with Ctrl-C is not an error. It raises an R interrupt, a
 condition of the classes <code>zuray_interrupt</code> and <code>interrupt</code>, which goes to
 the top level unless something catches it.</p>
