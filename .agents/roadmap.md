@@ -21,7 +21,7 @@ Its branches are throwaway; Stage 1 rebuilds the work properly.
 | 5 | [Groups, joins and pivot](#stage-5--groups-joins-and-pivot) | quick | [#7](https://github.com/pedrobtz/zuray/issues/7) | [#26](https://github.com/pedrobtz/zuray/pull/26) | 2026-12-29 |
 | 6 | [As-of and window joins](#stage-6--as-of-and-window-joins) | quick | [#8](https://github.com/pedrobtz/zuray/issues/8) | [#29](https://github.com/pedrobtz/zuray/pull/29) | 2026-12-29 |
 | 7 | [On-disk store](#stage-7--on-disk-store) | full | [#9](https://github.com/pedrobtz/zuray/issues/9) | [#32](https://github.com/pedrobtz/zuray/pull/32) | 2026-12-30 |
-| 8 | [Assurance](#stage-8--assurance) | quick | [#10](https://github.com/pedrobtz/zuray/issues/10) | | |
+| 8 | [Assurance](#stage-8--assurance) | quick | [#10](https://github.com/pedrobtz/zuray/issues/10) | [#35](https://github.com/pedrobtz/zuray/pull/35) | 2026-12-30 |
 | 9 | [Full CI](#stage-9--full-ci) | full | [#11](https://github.com/pedrobtz/zuray/issues/11) | | |
 | 10 | [v0.1.0 readiness](#stage-10--v010-readiness) | full | [#12](https://github.com/pedrobtz/zuray/issues/12) | | |
 | 11 | [Review](#stage-11--review) | full | [#13](https://github.com/pedrobtz/zuray/issues/13) | | |
@@ -692,12 +692,23 @@ read.
   [§7](design.md#7-the-splayed-and-partitioned-store) has the order of writing now.
 - Text that the engine printed was lost in silence when there was no memory for it. It is
   an error now.
-- `mutation` showed that tests ran lines whose result nobody looked at. The gaps have
-  tests now: whether the engine is told of nulls, a value that changes while it is copied,
-  text in the session's own encoding, a symbol outside in a later block, a link to another
-  table, and more. What is left, and why, is in
+- `test_store.c` also opens a store while another process replaces it, or until a Ctrl-C,
+  at each file that is opened. This found no fault.
+- `mutation`: the tests notice 717 of 805 changed operators. At first they noticed fewer
+  than it said: R processes in an endless loop outlived their test, took all cores, and
+  made the tests of later mutants too late, which counts as noticed. `mutants.sh` stops
+  them now. The survivors showed that tests ran lines whose result nobody looked at. The
+  gaps have tests now: whether the engine is told of nulls, a value that changes while it
+  is copied, text in the session's own encoding, a symbol outside in a later block, a link
+  to another table, and more. What is left, and why, is in
   [assurance.md](assurance.md#mutants).
-- `alloc-failure` found no crash in zuray and no wrong result.
+- `alloc-failure`: 10,897 allocations failed in turn. There was no crash in zuray and no
+  wrong result. It crashes base R's regular expressions 588 times, which the workflow
+  leaves out by name.
+- gctorture at step 100 takes 1 h 43 min. It was 3 h to 3 h 20 min. Under it alone some
+  tests take fewer rows (`unless_torture()`), where more take the same way through the C.
+- Three tests needed bit64 without saying so, and failed when CRAN had no file for it. The
+  suite passes without it now.
 - The fuzz seeds reach 83 % of the lines of `src/zuray_store.c`. The rest is writing,
   which `test_store.c` covers, and files that change while they are read, which
   `test-store.R` covers.

@@ -148,14 +148,15 @@ limit, which is tested.
 
 ## Mutants
 
-`mutation` changes one operator or constant at a time in `src/zuray*.c`, some 800 in all,
-and runs the tests that `tests/c/mutants.sh` names for the file. Those that no test
-notices were read on 2026-12-30. The gaps among them have tests now. These are left:
+`mutation` changes one operator at a time in `src/zuray*.c`, and runs the tests that
+`tests/c/mutants.sh` names for the file. On 2026-12-30 it was 805 mutants. The tests
+noticed 717 of them, and the other 88 were read. Two showed gaps, which have tests since.
+These are left:
 
 <!-- markdownlint-disable MD013 -->
 | Why no test notices | Where |
 | --- | --- |
-| Both ways do the same at the one value where they differ, or that value cannot come: a rest that is exactly one block, a year far outside the range, symbol 0, a table without a column | most `<` and `<=` in all files; `join_ns()`, `to_ns()` and `to_secs()`; `joined_parts()`; `ray_sock_split_host()` |
+| Both ways do the same at the one value where they differ, or that value cannot come: a rest that is exactly one block, a year far outside the range, symbol 0, a table without a column, a stream of ours given to the C library | most `<` and `<=` in all files; `join_ns()`, `to_ns()` and `to_secs()`; `joined_parts()`; `ray_sock_split_host()`; `zuray_fileno()` and `zuray_ferror()` |
 | Only the time or the memory it takes: how often it looks for a Ctrl-C, whether a string is found in the cache, the room for a table that grows | `check_text()`, `add_symbols()`, `read_text()`, `zuray_cache_slot()`, `joined_parts()` |
 | A check behind it refuses the same: the engine's, the system's for a long path, or the next line's | `join()`, `check_head()`, `is_plain_name()`, `claim_names()`, `move_in()`, `zuray_write_parted()` |
 | One element is read past an end, and not used. Under the sanitizers those in `src/zuray_convert.c` end the C tests | loops in `convert()` and `guid_text()`; `check_text()`, `zuray_store_days()`, `file_is()`, `zuray_parted_write()` |
