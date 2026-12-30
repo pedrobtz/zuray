@@ -308,6 +308,7 @@ with its reason at the top, are in `tools/patches/`:
 | 0013 | `mkdir` with parents works for an absolute path on another drive (Windows) |
 | 0014 | a symbol file that replaced another at its path is noticed (Windows) |
 | 0015 | a file can be read while another process replaces it or adds to it (Windows) |
+| 0016 | a symbol file that another process is just adding to is not refused |
 
 The C test build keeps the shell (`-DZURAY_SHELL`), which upstream's tests use. On
 Windows `tests/c/win_sh.c` sends their commands to Rtools' `sh`.

@@ -851,7 +851,9 @@ Writing:
   was cut, and a good table refused). Windows refuses the rename while a reader has the
   old file open, and the reader while the rename is made, so both try for a second. And
   it lets no one write to a file that is mapped in the mode the engine used, so the
-  symbol file could not grow just then (patch 0015).
+  symbol file could not grow just then (patch 0015). And a table that was open
+  already was refused, on Linux, in the moment in which another process added texts to
+  its symbol file, which then has a new time but its old size (patch 0016).
 - **The symbol file only grows**, for places in it are in the files of all
   partitions.
 

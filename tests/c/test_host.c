@@ -23,6 +23,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <utime.h>
 #if defined(_WIN32)
 #include <windows.h>
 #endif
@@ -247,6 +248,57 @@ static void map_while_writing(void)
     CHECK(map && size == 6 && memcmp(map, "oldnew", 6) == 0);
     if (map) ray_vm_unmap_file(map, size);
     remove(path);
+}
+
+/* A symbol file of three texts, whose header says how many of them count. */
+static int put_symbols(const char *path, const char *name, int64_t count)
+{
+    const char *texts[] = {"", name, "late"};
+    FILE *f = fopen(path, "wb");
+    int ok = f && fwrite("STRL", 1, 4, f) == 4 && fwrite(&count, 8, 1, f) == 1;
+    for (int i = 0; ok && i < 3; i++) {
+        uint32_t len = (uint32_t)strlen(texts[i]);
+        ok = fwrite(&len, 4, 1, f) == 1 && fwrite(texts[i], 1, len, f) == len;
+    }
+    return f && fclose(f) == 0 && ok;
+}
+
+static int aged(const char *path, int seconds)
+{
+    struct utimbuf at = {1700000000 + seconds, 1700000000 + seconds};
+    return utime(path, &at) == 0;
+}
+
+/* Another process adds texts to a symbol file, and then writes their number. For each
+ * the system gives the file its new time first, then its bytes and its size. A table
+ * that is opened just then sees a new time, and nothing else. */
+static void symbols_being_added(void)
+{
+    ray_runtime_t *rt = start();
+    char path[1024];
+    snprintf(path, sizeof path, "%s", tmp_path("sym"));
+    for (int64_t count = 2; count <= 3; count++) { /* with a text that does not count yet, and none */
+        CHECK(put_symbols(path, "one", count) && aged(path, 1));
+        ray_sym_domain_t *held = ray_sym_domain_open(path);
+        CHECK(held && ray_sym_domain_count(held) == count);
+        CHECK(aged(path, 2));
+        ray_sym_domain_t *again = ray_sym_domain_open(path);
+        CHECK(again && again == held && ray_sym_domain_count(held) == count);
+        CHECK(put_symbols(path, "one", 3) && aged(path, 3));
+        ray_sym_domain_t *added = ray_sym_domain_open(path);
+        CHECK(added && added == held && ray_sym_domain_count(held) == 3);
+
+        /* A text that was changed in place is still an error. */
+        CHECK(put_symbols(path, "two", 3) && aged(path, 4));
+#if !defined(_WIN32) /* there it is not noticed (tests/c/rfl-known.txt) */
+        CHECK(ray_sym_domain_open(path) == NULL);
+#endif
+        if (added) ray_sym_domain_release(added);
+        if (again) ray_sym_domain_release(again);
+        if (held) ray_sym_domain_release(held);
+    }
+    remove(path);
+    ray_runtime_destroy(rt);
 }
 
 /* A reader that has a file open for a moment does not stop the one that replaces it. */
@@ -765,7 +817,7 @@ static void version(void)
 
 static const test_case cases[] = {
     CASE(text_order), CASE(text_lengths), CASE(text_real_file), CASE(text_worker),
-    CASE(text_println), CASE(threads_take_no_signals), CASE(map_while_writing), CASE(rename_over_a_reader), CASE(fatal_hook), CASE(fatal_register_sym_vec),
+    CASE(text_println), CASE(threads_take_no_signals), CASE(map_while_writing), CASE(symbols_being_added), CASE(rename_over_a_reader), CASE(fatal_hook), CASE(fatal_register_sym_vec),
     CASE(fatal_register_list), CASE(fatal_register_dict), CASE(fatal_register_bind),
     CASE(fatal_register_bind_flat), CASE(fatal_register_ilike), CASE(fatal_register_fn),
     CASE(fatal_start_no_memory), CASE(fatal_heap_merge),

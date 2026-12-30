@@ -2363,10 +2363,17 @@ static ray_sym_domain_t* dom_open_impl(const char* path, bool create) {
             uint64_t hino;
             bool counted_tail = cur_size == d->disk_size && d->disk_size > d->disk_end &&
                                 dom_header_count(rpath, &hino) != d->disk_count;
-            bool replaced_same_size = !counted_tail && cur_size == d->disk_size &&
+            /* The system gives a file its new time before its new bytes and
+             * its new size, so another process's append can show by the time
+             * alone.  The extend looks at the records, which tells it from a
+             * file changed in place. */
+            bool retimed = !counted_tail && cur_size == d->disk_size &&
+                           dom_file_id_changed(&d->disk_id, &current_id) &&
+                           !dom_file_replaced(&d->disk_id, &current_id);
+            bool replaced_same_size = !counted_tail && !retimed && cur_size == d->disk_size &&
                                       dom_file_id_changed(&d->disk_id, &current_id);
             if (replaced_same_size ||
-                (counted_tail && !dom_extend_from_file_locked(d, cur_size)) ||
+                ((counted_tail || retimed) && !dom_extend_from_file_locked(d, cur_size)) ||
                 (cur_size != d->disk_size &&
                  !dom_extend_from_file_locked(d, cur_size))) {
                 /* The file diverges from this entry.  Another file at the
