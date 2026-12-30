@@ -4,10 +4,12 @@
  * One process per case (cases.h), because the fatal flag cannot be cleared. */
 #include <rayforce.h>
 
+#include "core/platform.h"
 #include "core/pool.h"
 #include "lang/syscmd.h"
 #include "mem/heap.h"
 #include "ops/hash.h"
+#include "store/fileio.h"
 #include "table/domain.h"
 #include "table/sym.h"
 
@@ -15,11 +17,16 @@
 #include "shim.h"
 
 #include <pthread.h>
+#include <signal.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <utime.h>
+#if defined(_WIN32)
+#include <windows.h>
+#endif
 
 /* Everything queued for one stream, or for both (-1), joined; the queue is
  * empty afterwards. The caller frees it. */
@@ -167,6 +174,157 @@ static void text_println(void)
     drop(ray_eval_str("(println \"one %\" 2)"));
     CHECK(took(0, "one 2\n", 6));
     ray_runtime_destroy(rt);
+}
+
+/* ---- threads ------------------------------------------------------------ */
+
+#if !defined(_WIN32)
+static atomic_int blocked, open_to_all, faults_blocked;
+
+static void read_mask(void *ctx, uint32_t worker, int64_t lo, int64_t hi)
+{
+    (void)ctx; (void)worker; (void)lo; (void)hi;
+    atomic_int *there = pthread_equal(pthread_self(), main_thread) ? &blocked : &open_to_all;
+    sigset_t mask;
+    pthread_sigmask(SIG_BLOCK, NULL, &mask);
+    const int signals[] = {SIGINT, SIGTERM, SIGHUP, SIGUSR1, SIGUSR2, SIGCHLD, SIGALRM, SIGPROF};
+    int n = 0;
+    for (size_t i = 0; i < sizeof signals / sizeof *signals; i++) n += sigismember(&mask, signals[i]);
+    if (sigismember(&mask, SIGSEGV) || sigismember(&mask, SIGBUS) || sigismember(&mask, SIGFPE))
+        atomic_store(&faults_blocked, 1);
+    atomic_fetch_add(n == 8 ? &blocked : &open_to_all, 1);
+    /* As in write_from_task(), so that both threads come here. */
+    for (int i = 0; i < 10000 && atomic_load(there) == 0; i++) {
+        struct timespec ms = {0, 1000000};
+        nanosleep(&ms, NULL);
+    }
+}
+
+/* A handler of the host's, R's say, never runs on one of the engine's threads. */
+static void threads_take_no_signals(void)
+{
+    ray_runtime_t *rt = start();
+    main_thread = pthread_self();
+    ray_pool_dispatch_n(ray_pool_get(), read_mask, NULL, 2);
+    /* The worker has them all blocked, and the main thread none. */
+    CHECK(atomic_load(&blocked) == 1 && atomic_load(&open_to_all) == 1);
+    CHECK(!atomic_load(&faults_blocked));
+    ray_runtime_destroy(rt);
+}
+#else
+static void threads_take_no_signals(void) {} /* there are none to take */
+#endif
+
+/* ---- files --------------------------------------------------------------- */
+
+static int put(const char *path, const char *text)
+{
+    FILE *f = fopen(path, "wb");
+    return f && fputs(text, f) >= 0 && fclose(f) == 0;
+}
+
+static void *close_later(void *f)
+{
+    struct timespec wait = {0, 200000000};
+    nanosleep(&wait, NULL);
+    fclose(f);
+    return NULL;
+}
+
+/* A file can be mapped while it is open for writing, and grow while it is mapped. */
+static void map_while_writing(void)
+{
+    const char *path = tmp_path("grows");
+    FILE *f = fopen(path, "wb");
+    CHECK(f && fputs("old", f) >= 0 && fflush(f) == 0);
+    if (!f) return;
+    size_t size = 0;
+    char *map = ray_vm_map_file(path, &size);
+    CHECK(map && size == 3 && memcmp(map, "old", 3) == 0);
+    CHECK(fputs("new", f) >= 0 && fclose(f) == 0);
+    CHECK(map && memcmp(map, "old", 3) == 0);
+    if (map) ray_vm_unmap_file(map, size);
+    map = ray_vm_map_file(path, &size);
+    CHECK(map && size == 6 && memcmp(map, "oldnew", 6) == 0);
+    if (map) ray_vm_unmap_file(map, size);
+    remove(path);
+}
+
+/* A symbol file of three texts, whose header says how many of them count. One that is
+ * there is written in place: Windows lets no one cut a file that is mapped. */
+static int put_symbols(const char *path, const char *name, int64_t count)
+{
+    const char *texts[] = {"", name, "late"};
+    FILE *f = fopen(path, "r+b");
+    if (!f) f = fopen(path, "wb");
+    int ok = f && fwrite("STRL", 1, 4, f) == 4 && fwrite(&count, 8, 1, f) == 1;
+    for (int i = 0; ok && i < 3; i++) {
+        uint32_t len = (uint32_t)strlen(texts[i]);
+        ok = fwrite(&len, 4, 1, f) == 1 && fwrite(texts[i], 1, len, f) == len;
+    }
+    return f && fclose(f) == 0 && ok;
+}
+
+static int aged(const char *path, int seconds)
+{
+    struct utimbuf at = {1700000000 + seconds, 1700000000 + seconds};
+    return utime(path, &at) == 0;
+}
+
+/* Another process adds texts to a symbol file, and then writes their number. For each
+ * the system gives the file its new time first, then its bytes and its size. A table
+ * that is opened just then sees a new time, and nothing else. */
+static void symbols_being_added(void)
+{
+    ray_runtime_t *rt = start();
+    char path[1024];
+    snprintf(path, sizeof path, "%s", tmp_path("sym"));
+    for (int64_t count = 2; count <= 3; count++) { /* with a text that does not count yet, and none */
+        CHECK(put_symbols(path, "one", count) && aged(path, 1));
+        ray_sym_domain_t *held = ray_sym_domain_open(path);
+        CHECK(held && ray_sym_domain_count(held) == count);
+        CHECK(aged(path, 2));
+        ray_sym_domain_t *again = ray_sym_domain_open(path);
+        CHECK(again && again == held && ray_sym_domain_count(held) == count);
+        CHECK(put_symbols(path, "one", 3) && aged(path, 3));
+        ray_sym_domain_t *added = ray_sym_domain_open(path);
+        CHECK(added && added == held && ray_sym_domain_count(held) == 3);
+
+        /* A text that was changed in place is still an error. */
+        CHECK(put_symbols(path, "two", 3) && aged(path, 4));
+#if !defined(_WIN32) /* there it is not noticed (tests/c/rfl-known.txt) */
+        CHECK(ray_sym_domain_open(path) == NULL);
+#endif
+        if (added) ray_sym_domain_release(added);
+        if (again) ray_sym_domain_release(again);
+        if (held) ray_sym_domain_release(held);
+    }
+    remove(path);
+    ray_runtime_destroy(rt);
+}
+
+/* A reader that has a file open for a moment does not stop the one that replaces it. */
+static void rename_over_a_reader(void)
+{
+    char path[1024], next[1024], buf[8] = "";
+    snprintf(path, sizeof path, "%s", tmp_path("there"));
+    snprintf(next, sizeof next, "%s", tmp_path("next"));
+    CHECK(put(path, "old") && put(next, "new"));
+    FILE *f = fopen(path, "rb");
+    CHECK(f != NULL);
+    if (!f) return;
+#if defined(_WIN32)
+    CHECK(!MoveFileExA(next, path, MOVEFILE_REPLACE_EXISTING)); /* the reason for the patch */
+#endif
+    pthread_t reader;
+    CHECK(pthread_create(&reader, NULL, close_later, f) == 0);
+    CHECK(ray_file_rename(next, path) == RAY_OK);
+    pthread_join(reader, NULL);
+    f = fopen(path, "rb");
+    CHECK(f && fread(buf, 1, sizeof buf - 1, f) == 3 && strcmp(buf, "new") == 0);
+    if (f) fclose(f);
+    CHECK(ray_file_rename(next, path) == RAY_ERR_IO); /* it is gone */
+    remove(path);
 }
 
 /* ---- fatal errors ------------------------------------------------------- */
@@ -661,7 +819,7 @@ static void version(void)
 
 static const test_case cases[] = {
     CASE(text_order), CASE(text_lengths), CASE(text_real_file), CASE(text_worker),
-    CASE(text_println), CASE(fatal_hook), CASE(fatal_register_sym_vec),
+    CASE(text_println), CASE(threads_take_no_signals), CASE(map_while_writing), CASE(symbols_being_added), CASE(rename_over_a_reader), CASE(fatal_hook), CASE(fatal_register_sym_vec),
     CASE(fatal_register_list), CASE(fatal_register_dict), CASE(fatal_register_bind),
     CASE(fatal_register_bind_flat), CASE(fatal_register_ilike), CASE(fatal_register_fn),
     CASE(fatal_start_no_memory), CASE(fatal_heap_merge),

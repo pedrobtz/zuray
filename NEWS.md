@@ -37,5 +37,11 @@
   nanosecond. `times = "zutempo"` in `ray_eval()`, `as.data.frame()` and
   `as_tibble()` reads any result's times as them.
 
+* `ray_write_splayed()` writes a table or a query to disk, a file for each column,
+  and a directory for each date with `partition_by`. `ray_open()` opens it in
+  another session without loading it, and every verb works on it. All that R knows
+  of a column comes back: levels, time zones, units and classes. A damaged file is a
+  `zuray_store_error`. Rayforce can read these tables, and zuray those of Rayforce.
+
 * `ray_set_threads()` sets how many threads the engine uses, and
   `ray_runtime_info()` reports those, its version and its memory.

@@ -2292,6 +2292,11 @@ ray_err_t ray_dict_acc_write_region(FILE* f, ray_dict_acc_t* a, int64_t len) {
  * Returns NULL for a stale layout generation or a payload-size mismatch —
  * the caller loads the column unindexed (the index is rebuildable). */
 ray_t* ray_index_inline_map(uint8_t* region, int64_t region_size) {
+#ifdef RAY_NO_STORED_INDEX
+    /* Its contents are not checked, and a wrong one is read past its end. */
+    (void)region; (void)region_size;
+    return NULL;
+#endif
     int64_t head = IDX_ALIGN32(32 + (int64_t)sizeof(ray_index_t));
     if (region_size < head) return NULL;
     ray_t* idx = (ray_t*)region;

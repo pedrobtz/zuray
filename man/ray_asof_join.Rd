@@ -61,6 +61,11 @@ there is no need to sort either table, but the engine takes memory for that copy
 With ten million rows in each table, on one computer, a join took half a second for
 rows in the order of time and two seconds for rows in no order. Ctrl-C stops it at
 any point.
+
+This holds for a \code{y} from \code{\link[=ray_open]{ray_open()}} as well. A store with the rows of each date
+in order of symbol, and only then of time, is not in the order of time. So the
+join reads all columns of \code{y} into memory. \code{\link[=ray_select]{ray_select()}} and \code{\link[=ray_filter]{ray_filter()}} before
+it leave only the columns and dates that are needed.
 }
 
 \examples{

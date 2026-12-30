@@ -229,15 +229,15 @@ table_info <- function(x, call = NULL) {
   info
 }
 
-# The data frame of a table's handle. `times` is check_times()'s answer. A query's
-# result has no template of its own, so `columns` are the query's: see new_query().
-frame_out <- function(x, call, factors = FALSE, times = FALSE, columns = NULL) {
+# table_info() of a query's result. That has no template of its own, so `columns`
+# are the query's: see new_query(). `empty` says which are to be made anew.
+result_info <- function(x, call, columns = NULL) {
   info <- table_info(x, call)
-  empty <- logical(length(info$types))
+  info$empty <- logical(length(info$types))
   if (!is.null(columns)) {
     # Where the engine computes row by row, no rows give a list.
-    empty <- info$rows == 0 & info$types == "LIST"
-    info$types[empty] <- vapply(columns[empty], `[[`, "", "type")
+    info$empty <- info$rows == 0 & info$types == "LIST"
+    info$types[info$empty] <- vapply(columns[info$empty], `[[`, "", "type")
     info$names <- column_names(columns)
     # What R knew of one type says nothing of another.
     templates <- Map(
@@ -245,8 +245,16 @@ frame_out <- function(x, call, factors = FALSE, times = FALSE, columns = NULL) {
       columns,
       info$types
     )
-    info$template <- list(columns = templates)
+    info$template <- list(columns = unname(templates))
   }
+  info
+}
+
+# The data frame of a table's handle. `times` is check_times()'s answer, and
+# `columns` are result_info()'s.
+frame_out <- function(x, call, factors = FALSE, times = FALSE, columns = NULL) {
+  info <- result_info(x, call, columns)
+  empty <- info$empty
   if (info$rows > .Machine$integer.max) {
     message <- "a data frame cannot have the %.0f rows of the table"
     zuray_abort(sprintf(message, info$rows), "value", call, column = NULL)

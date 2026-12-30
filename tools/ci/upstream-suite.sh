@@ -23,7 +23,13 @@ UP=$UP/upstream
 echo "==> the package's build"
 make -j4 -C src -f ../tests/c/Makefile CC="$CC" rfl
 rfl=tests/c/build/plain/rfl
-if [ "$platform" = windows ]; then rfl=$rfl.exe; fi
+if [ "$platform" = windows ]; then
+  rfl=$rfl.exe
+  # The shell for the tests' own commands: tests/c/win_sh.c.
+  ZT_SH=$(cygpath -m "${RTOOLS45_HOME:-/c/rtools45}/usr/bin/sh.exe")
+  [ -f "$ZT_SH" ] || { echo "Rtools has no sh at $ZT_SH" >&2; exit 1; }
+  export ZT_SH
+fi
 
 if [ "$platform" != windows ]; then
   echo "==> upstream's build"
@@ -34,6 +40,18 @@ if [ "$platform" != windows ]; then
   # shellcheck disable=SC2086
   "$CC" -std=gnu17 -O2 -DRFL_UPSTREAM -I"$UP/include" tests/c/rfl.c \
     "$UP/librayforce.a" $libs -o "$OUT/rfl-upstream"
+fi
+
+# Where the package is installed too: stores that each side writes for the other.
+if [ "$platform" != windows ] && [ -n "${ZURAY_EXCHANGE:-}" ]; then
+  echo "==> stores of zuray and of upstream"
+  store=$(mktemp -d "${RUNNER_TEMP:-/tmp}/exchange.XXXXXX")
+  Rscript tests/c/exchange/store.R write "$store"
+  for side in ours theirs; do
+    sed "s|@DIR@|$store|g" "tests/c/exchange/$side.rfl" > "$store/$side.rfl"
+    TMPDIR=$store "$OUT/rfl-upstream" "$store/$side.rfl"
+  done
+  Rscript tests/c/exchange/store.R read "$store"
 fi
 
 echo "==> running the package's build"

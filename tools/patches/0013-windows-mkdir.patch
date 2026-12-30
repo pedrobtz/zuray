@@ -1,0 +1,28 @@
+Subject: Create a directory on another drive on Windows
+Files: src/store/fileio.c
+
+ray_mkdir_p() creates each part of a path in turn and stopped at the first that
+failed for another reason than that it is there. For the drive of an absolute
+path, "D:", Windows says "access denied" unless it is the current one, and for the
+server of a share it says that the name is wrong. So no table could be written
+there. Now only the last part has to be there or be created, which fails without
+the parts before it.
+
+diff --git a/src/store/fileio.c b/src/store/fileio.c
+--- a/src/store/fileio.c
++++ b/src/store/fileio.c
+@@ -195,10 +195,10 @@ ray_err_t ray_mkdir_p(const char* path) {
+         if (buf[i] == '/' || buf[i] == '\\') {
+             char saved = buf[i];
+             buf[i] = '\0';
+-            if (!CreateDirectoryA(buf, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) {
+-                buf[i] = saved;
+-                return RAY_ERR_IO;
+-            }
++            /* A failure here is not told: a drive ("D:") and a share's server
++             * cannot be created and are there.  Without a part that is
++             * missing, the last one below fails. */
++            (void)CreateDirectoryA(buf, NULL);
+             buf[i] = saved;
+         }
+     }

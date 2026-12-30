@@ -1571,7 +1571,9 @@ void* ray_vm_map_file_id(const char* path, size_t* out_size, ray_file_id_t* id) 
 }
 
 void* ray_vm_map_file(const char* path, size_t* out_size) {
-    HANDLE hFile = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL,
+    /* Others may have it open for writing, as elsewhere. */
+    HANDLE hFile = CreateFileA(path, GENERIC_READ,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (hFile == INVALID_HANDLE_VALUE) return NULL;
 

@@ -323,14 +323,19 @@ print.zuray_rayfall <- function(x, ...) {
 }
 
 run_query <- function(q, call, factors = FALSE, times = FALSE) {
+  handle <- query_handle(q, call)
+  on.exit(handle_release(handle))
+  frame_out(handle, call, factors, times, q$columns)
+}
+
+# A handle to a query's result, whose columns have the names of the query.
+query_handle <- function(q, call) {
   built <- rayfall_text(query_tree(q))
   check_builtins(built$called, call)
   values <- lapply(built$values, function(x) {
     if (x$vector) I(x$value) else x$value
   })
-  handle <- eval_handle(built$text, values, call)
-  on.exit(handle_release(handle))
-  frame_out(handle, call, factors, times, q$columns)
+  eval_handle(built$text, values, call)
 }
 
 # Rayfall code can give one of the engine's functions another meaning. Then a

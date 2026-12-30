@@ -22,6 +22,8 @@
 #'   that R or zutempo's type cannot hold, on the way out. The condition's `column` names the
 #'   column and its `row` the first row with such a value; `row` is `NULL` when
 #'   the whole column is refused.
+#' * `zuray_store_error`: files on disk that hold no table, or a damaged one, or
+#'   that cannot be written. See [ray_open()] and [ray_write_splayed()].
 #'
 #' A query stopped with Ctrl-C is not an error. It raises an R interrupt, a
 #' condition of the classes `zuray_interrupt` and `interrupt`, which goes to

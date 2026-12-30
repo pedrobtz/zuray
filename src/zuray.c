@@ -31,15 +31,18 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "core/crc32.h"
 #include "core/pool.h"
 #include "lang/env.h"
 #include "lang/eval.h"
 #include "lang/format.h"
 #include "lang/parse.h"
 #include "mem/heap.h"
+#include "store/fileio.h"
 #include "table/sym.h"
 #include "table/table.h"
 #include "zuray_convert.h"
+#include "zuray_store.h"
 
 /* ---- state -------------------------------------------------------------- */
 
@@ -129,27 +132,6 @@ static int thread_count(void)
     return engine.threads ? engine.threads : (int)ray_pool_default_total();
 }
 
-/* Start `n` threads, the caller's included. The new ones take no signals: a
- * handler of R's, for SIGUSR1 say, would run R on one of them. */
-static ray_err_t start_threads(int n)
-{
-#if defined(_WIN32)
-    return ray_pool_init_total((uint32_t)n);
-#else
-    sigset_t block, old;
-    sigfillset(&block);
-    /* These come from the thread's own fault, and cannot be put off. */
-    sigdelset(&block, SIGSEGV);
-    sigdelset(&block, SIGBUS);
-    sigdelset(&block, SIGFPE);
-    sigdelset(&block, SIGILL);
-    pthread_sigmask(SIG_BLOCK, &block, &old);
-    ray_err_t err = ray_pool_init_total((uint32_t)n);
-    pthread_sigmask(SIG_SETMASK, &old, NULL);
-    return err;
-#endif
-}
-
 static void stop_engine(void)
 {
     ray_pool_destroy();
@@ -164,7 +146,7 @@ static SEXP start_engine(void)
     int n = thread_count();
     engine.life++;
     engine.rt = ray_runtime_create(0, NULL);
-    ray_err_t err = engine.rt ? start_threads(n) : RAY_ERR_OOM;
+    ray_err_t err = engine.rt ? ray_pool_init_total((uint32_t)n) : RAY_ERR_OOM;
     if (engine.rt && (err != RAY_OK || zuray_fatal_message())) stop_engine();
     print_engine_text();
     if (zuray_fatal_message()) return fatal_failure();
@@ -175,12 +157,25 @@ static SEXP start_engine(void)
 /* ---- Ctrl-C ------------------------------------------------------------- */
 
 static atomic_int stop_requested;
+static atomic_int stop_held; /* the engine is not to hear of it yet */
 
 /* Safe in a signal handler and on any thread. */
 static void request_stop(void)
 {
     atomic_store(&stop_requested, 1);
-    ray_request_interrupt();
+    if (!atomic_load(&stop_held)) ray_request_interrupt();
+}
+
+static int test_stop_held; /* for a test: Ctrl-C at the start of the next hold */
+
+/* For what must not end halfway. The call still counts as interrupted. */
+static void hold_stop(int on)
+{
+    atomic_store(&stop_held, on);
+    if (on && test_stop_held) {
+        test_stop_held = 0;
+        request_stop();
+    }
 }
 
 #if defined(_WIN32)
@@ -574,6 +569,20 @@ static SEXP zuray_column_in(SEXP x, SEXP kind, SEXP scale, SEXP lossy)
 
 /* ---- tables ------------------------------------------------------------- */
 
+/* An empty handle for a table. `template` is what as.data.frame() puts back that
+ * the engine does not hold. */
+static SEXP new_table_handle(SEXP template)
+{
+    SEXP x = PROTECT(new_handle());
+    R_SetExternalPtrProtected(x, template);
+    SEXP class = PROTECT(Rf_allocVector(STRSXP, 2));
+    SET_STRING_ELT(class, 0, Rf_mkChar("zuray_table"));
+    SET_STRING_ELT(class, 1, Rf_mkChar("zuray_handle"));
+    Rf_setAttrib(x, R_ClassSymbol, class);
+    UNPROTECT(2);
+    return x;
+}
+
 typedef struct { int n; const char **names; ray_t **cols; } table_in;
 
 static ray_t *make_table(void *data)
@@ -591,8 +600,7 @@ static ray_t *make_table(void *data)
     return t ? t : ray_error("oom", NULL);
 }
 
-/* A handle to a table of the columns whose handles are given. `template` is
- * what as.data.frame() puts back that the engine does not hold. */
+/* A handle to a table of the columns whose handles are given. */
 static SEXP zuray_table_new(SEXP columns, SEXP names, SEXP template)
 {
     SEXP no = refusal();
@@ -606,14 +614,9 @@ static SEXP zuray_table_new(SEXP columns, SEXP names, SEXP template)
         in.cols[i] = held(column);
         in.names[i] = Rf_translateCharUTF8(STRING_ELT(names, i));
     }
-    SEXP x = PROTECT(new_handle());
-    R_SetExternalPtrProtected(x, template);
-    SEXP class = PROTECT(Rf_allocVector(STRSXP, 2));
-    SET_STRING_ELT(class, 0, Rf_mkChar("zuray_table"));
-    SET_STRING_ELT(class, 1, Rf_mkChar("zuray_handle"));
-    Rf_setAttrib(x, R_ClassSymbol, class);
+    SEXP x = PROTECT(new_table_handle(template));
     no = run_engine(make_table, &in, x);
-    UNPROTECT(2);
+    UNPROTECT(1);
     return no ? no : x;
 }
 
@@ -655,11 +658,10 @@ static ray_t *read_table_info(void *data)
     info->rows = ray_table_nrows(info->table);
     for (int64_t i = 0; info->names && i < info->n; i++) {
         ray_t *s = ray_sym_str(ray_table_col_name(info->table, i));
-        ray_col_meta_t meta;
         info->names[i].s = s ? ray_str_ptr(s) : "";
         info->names[i].len = s ? ray_str_len(s) : 0;
-        /* A constant, except for a parted column's, which Stage 7 meets. */
-        info->types[i] = ray_table_col_meta_idx(info->table, i, &meta) ? ray_type_name(meta.type) : "?";
+        /* A constant: ray_type_name() has a buffer for a column in parts only. */
+        info->types[i] = ray_type_name(zuray_column_type(info->table, i));
     }
     return NULL;
 }
@@ -699,14 +701,13 @@ static SEXP zuray_table_info(SEXP x)
 typedef struct { ray_t *v; int column; } pick;
 
 /* The value itself for column 0, else that column of a table. Encoded columns
- * are decoded here. */
+ * are decoded here, and those in partitions put together. */
 static ray_t *pick_vector(void *data)
 {
     pick *p = data;
-    ray_t *v = p->column ? ray_table_col_idx(p->v, p->column - 1) : p->v;
-    if (!v) return ray_error("range", "the table has no column %d", p->column);
-    if (!RAY_IS_ERR(v)) ray_retain(v);
-    return v;
+    if (p->column) return zuray_flat_column(p->v, p->column - 1);
+    ray_retain(p->v);
+    return p->v;
 }
 
 typedef struct { const zuray_view *w; void *out; } copy_out;
@@ -855,6 +856,182 @@ static SEXP zuray_vector_out(SEXP x, SEXP column, SEXP exact)
     drop_handle(v);
     UNPROTECT(3);
     return res;
+}
+
+/* ---- tables on disk ----------------------------------------------------- */
+
+/* A path or a file name, as the system takes it. */
+static const char *path_of(SEXP x) { return Rf_translateChar(STRING_ELT(x, 0)); }
+
+static const char *const *strings_of(SEXP x, const char *(*text)(SEXP))
+{
+    const char **out = (const char **)R_alloc((size_t)XLENGTH(x) + 1, sizeof *out);
+    for (R_xlen_t i = 0; i < XLENGTH(x); i++) out[i] = text(STRING_ELT(x, i));
+    return out;
+}
+
+static zuray_bytes bytes_of(SEXP x)
+{
+    return x == R_NilValue ? (zuray_bytes){0} : (zuray_bytes){RAW(x), (size_t)XLENGTH(x)};
+}
+
+typedef struct { const char *dir; char files[1024]; } store_dir;
+
+static ray_t *find_files(void *data)
+{
+    store_dir *job = data;
+    return zuray_store_dir(job->dir, job->files, sizeof job->files);
+}
+
+/* Where the files of the splayed table in `dir` are. */
+static SEXP zuray_splayed_dir(SEXP dir)
+{
+    store_dir job = {.dir = path_of(dir)};
+    SEXP no = run_engine(find_files, &job, NULL);
+    return no ? no : Rf_mkString(job.files);
+}
+
+typedef struct { const char *dir, *files; int deep; } splayed_open;
+
+static ray_t *open_splayed(void *data)
+{
+    splayed_open *job = data;
+    return zuray_open_splayed(job->dir, job->files, job->deep);
+}
+
+static SEXP zuray_splayed_open(SEXP dir, SEXP files, SEXP deep)
+{
+    splayed_open job = {path_of(dir), path_of(files), LOGICAL(deep)[0]};
+    SEXP x = PROTECT(new_table_handle(R_NilValue));
+    SEXP no = run_engine(open_splayed, &job, x);
+    UNPROTECT(1);
+    return no ? no : x;
+}
+
+static ray_t *open_parted(void *data) { return zuray_open_parted(data); }
+
+/* `keys` is a handle to the dates of the directories `dirs`, and `place` the number
+ * of columns before theirs. */
+static SEXP zuray_parted_open(SEXP root, SEXP table, SEXP dirs, SEXP keys, SEXP key, SEXP place,
+                              SEXP deep)
+{
+    SEXP no = use_refusal(keys);
+    if (no) return no;
+    zuray_parted job = {.root = path_of(root), .table = path_of(table), .n = XLENGTH(dirs),
+        .dirs = strings_of(dirs, Rf_translateChar), .keys = held(keys),
+        .key = Rf_translateCharUTF8(STRING_ELT(key, 0)), .place = INTEGER(place)[0],
+        .deep = LOGICAL(deep)[0]};
+    SEXP x = PROTECT(new_table_handle(R_NilValue));
+    no = run_engine(open_parted, &job, x);
+    UNPROTECT(1);
+    return no ? no : x;
+}
+
+/* What as.data.frame() puts back on an opened table. */
+static SEXP zuray_table_template(SEXP x, SEXP template)
+{
+    R_SetExternalPtrProtected(x, template);
+    return x;
+}
+
+/* Of the table that a handle holds, one of its columns or all of them renamed, and
+ * with none in parts. */
+typedef struct { ray_t *table; const char *const *names; } named_table;
+
+static ray_t *name_table(void *data)
+{
+    named_table *job = data;
+    ray_t *flat = zuray_flat_table(job->table);
+    if (RAY_IS_ERR(flat)) return flat;
+    ray_t *t = zuray_renamed(flat, job->names);
+    ray_release(flat);
+    return t;
+}
+
+static SEXP zuray_table_named(SEXP x, SEXP names)
+{
+    SEXP no = use_refusal(x);
+    if (no) return no;
+    named_table job = {held(x), strings_of(names, Rf_translateCharUTF8)};
+    SEXP out = PROTECT(new_handle());
+    no = run_engine(name_table, &job, out);
+    UNPROTECT(1);
+    return no ? no : out;
+}
+
+typedef struct { ray_t *table; const char *dir; int replace; zuray_bytes record; } splayed_write;
+
+static ray_t *write_splayed(void *data)
+{
+    splayed_write *job = data;
+    return zuray_write_splayed(job->table, job->dir, job->replace, job->record);
+}
+
+static SEXP zuray_splayed_write(SEXP x, SEXP dir, SEXP replace, SEXP record)
+{
+    SEXP no = use_refusal(x);
+    if (no) return no;
+    splayed_write job = {held(x), path_of(dir), LOGICAL(replace)[0], bytes_of(record)};
+    no = run_engine(write_splayed, &job, NULL);
+    return no ? no : R_NilValue;
+}
+
+#define DAYS_1970 10957 /* from R's day zero to the engine's */
+
+typedef struct { ray_t *table; int column; int32_t *days; int64_t n, bad; } day_list;
+
+static ray_t *list_days(void *data)
+{
+    day_list *job = data;
+    return zuray_store_days(job->table, job->column, job->days, &job->n, &job->bad);
+}
+
+/* The different dates in a column of a table from zuray_table_named(), in order and
+ * as R's days, or a misfit. */
+static SEXP zuray_table_days(SEXP x, SEXP column)
+{
+    SEXP no = use_refusal(x);
+    if (no) return no;
+    day_list job = {.table = held(x), .column = INTEGER(column)[0] - 1};
+    job.days = (int32_t *)R_alloc(ZURAY_DAYS, sizeof *job.days);
+    if ((no = run_engine(list_days, &job, NULL))) return no;
+    if (job.bad >= 0) return misfit("day", job.bad);
+    SEXP out = Rf_allocVector(INTSXP, (R_xlen_t)job.n);
+    for (int64_t i = 0; i < job.n; i++) INTEGER(out)[i] = job.days[i] + DAYS_1970;
+    return out;
+}
+
+static ray_t *write_parted(void *data) { return zuray_write_parted(data); }
+
+/* `records` is list(old, pending, new), each raw or NULL. */
+static SEXP zuray_parted_write(SEXP x, SEXP column, SEXP root, SEXP name, SEXP dirs, SEXP days,
+                                SEXP replace, SEXP records)
+{
+    SEXP no = use_refusal(x);
+    if (no) return no;
+    int32_t *engine_days = (int32_t *)R_alloc((size_t)XLENGTH(days) + 1, sizeof *engine_days);
+    for (R_xlen_t i = 0; i < XLENGTH(days); i++) engine_days[i] = INTEGER(days)[i] - DAYS_1970;
+    zuray_partition_job job = {.table = held(x), .column = INTEGER(column)[0] - 1,
+        .root = path_of(root), .name = path_of(name), .n = XLENGTH(dirs),
+        .dirs = strings_of(dirs, Rf_translateChar), .days = engine_days,
+        .replace = LOGICAL(replace)[0], .old = bytes_of(VECTOR_ELT(records, 0)),
+        .pending = bytes_of(VECTOR_ELT(records, 1)), .record = bytes_of(VECTOR_ELT(records, 2)),
+        .hold = hold_stop};
+    no = run_engine(write_parted, &job, NULL);
+    return no ? no : R_NilValue;
+}
+
+static SEXP zuray_parted_busy(SEXP root)
+{
+    return Rf_ScalarLogical(zuray_store_busy(path_of(root)));
+}
+
+/* A checksum of bytes, as text. */
+static SEXP zuray_checksum(SEXP x)
+{
+    char text[9];
+    snprintf(text, sizeof text, "%08x", (unsigned)ray_crc32(0, RAW(x), (size_t)XLENGTH(x)));
+    return Rf_mkString(text);
 }
 
 /* ---- evaluation --------------------------------------------------------- */
@@ -1029,11 +1206,11 @@ static SEXP zuray_set_threads(SEXP n)
     int want = INTEGER(n)[0], had = thread_count();
     if (engine.rt) {
         ray_pool_destroy();
-        ray_err_t err = start_threads(want);
+        ray_err_t err = ray_pool_init_total((uint32_t)want);
         if (err != RAY_OK) {
             /* The caller's thread alone, which needs none started. */
             engine.threads = 1;
-            start_threads(1);
+            ray_pool_init_total(1);
             return failure("engine", ray_err_code_str(err),
                            "the threads could not be started; one is left");
         }
@@ -1061,11 +1238,31 @@ static SEXP zuray_test_stop(void)
     return R_NilValue;
 }
 
+/* The same, as soon as a write may not be stopped any more. */
+static SEXP zuray_test_stop_held(void)
+{
+    test_stop_held = 1;
+    return R_NilValue;
+}
+
 /* A fatal error of the engine's. */
 static SEXP zuray_test_fatal(void)
 {
     zuray_fatal("raised by a test");
     return R_NilValue;
+}
+
+/* Take the lock of a file, as a write to a store does, and keep it. NULL: let it go. */
+static SEXP zuray_test_lock(SEXP path)
+{
+    static ray_fd_t fd = RAY_FD_INVALID;
+    if (Rf_isNull(path)) {
+        ray_file_close(fd);
+        fd = RAY_FD_INVALID;
+        return R_NilValue;
+    }
+    fd = ray_file_open(path_of(path), RAY_OPEN_READ | RAY_OPEN_WRITE | RAY_OPEN_CREATE);
+    return Rf_ScalarLogical(fd != RAY_FD_INVALID && ray_file_trylock_ex(fd) == RAY_OK);
 }
 
 /* Whether this process hears Ctrl-C, which it inherits from its parent. The
@@ -1086,6 +1283,7 @@ static SEXP zuray_test_hear_ctrl_c(SEXP hear)
 
 /* Dynamic lookup is off, so R reaches an entry point only if it is here. */
 static const R_CallMethodDef call_methods[] = {
+    {"zuray_checksum", (DL_FUNC)&zuray_checksum, 1},
     {"zuray_column_check", (DL_FUNC)&zuray_column_check, 4},
     {"zuray_column_in", (DL_FUNC)&zuray_column_in, 4},
     {"zuray_eval", (DL_FUNC)&zuray_eval, 7},
@@ -1093,14 +1291,25 @@ static const R_CallMethodDef call_methods[] = {
     {"zuray_handle_release", (DL_FUNC)&zuray_handle_release, 1},
     {"zuray_info", (DL_FUNC)&zuray_info, 0},
     {"zuray_name_problem", (DL_FUNC)&zuray_name_problem, 1},
+    {"zuray_parted_busy", (DL_FUNC)&zuray_parted_busy, 1},
+    {"zuray_parted_open", (DL_FUNC)&zuray_parted_open, 7},
+    {"zuray_parted_write", (DL_FUNC)&zuray_parted_write, 8},
     {"zuray_set_threads", (DL_FUNC)&zuray_set_threads, 1},
+    {"zuray_splayed_dir", (DL_FUNC)&zuray_splayed_dir, 1},
+    {"zuray_splayed_open", (DL_FUNC)&zuray_splayed_open, 3},
+    {"zuray_splayed_write", (DL_FUNC)&zuray_splayed_write, 4},
     {"zuray_stop", (DL_FUNC)&zuray_stop, 0},
+    {"zuray_table_days", (DL_FUNC)&zuray_table_days, 2},
     {"zuray_table_info", (DL_FUNC)&zuray_table_info, 1},
+    {"zuray_table_named", (DL_FUNC)&zuray_table_named, 2},
     {"zuray_table_new", (DL_FUNC)&zuray_table_new, 3},
+    {"zuray_table_template", (DL_FUNC)&zuray_table_template, 2},
     {"zuray_value_type", (DL_FUNC)&zuray_value_type, 1},
     {"zuray_vector_out", (DL_FUNC)&zuray_vector_out, 3},
     {"zuray_test_stop", (DL_FUNC)&zuray_test_stop, 0},
+    {"zuray_test_stop_held", (DL_FUNC)&zuray_test_stop_held, 0},
     {"zuray_test_fatal", (DL_FUNC)&zuray_test_fatal, 0},
+    {"zuray_test_lock", (DL_FUNC)&zuray_test_lock, 1},
     {"zuray_test_hear_ctrl_c", (DL_FUNC)&zuray_test_hear_ctrl_c, 1},
     {NULL, NULL, 0}
 };

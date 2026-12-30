@@ -54,6 +54,8 @@ jobs:
     uses: pedrobtz/r-actions/.github/workflows/valgrind.yml@v1
     with:
       profile: auto
+      # It took 50 minutes with the tests of stores on disk, and 25 to 30 before.
+      timeout-minutes: 90
       valgrind-opts: >-
         --leak-check=full
         --show-leak-kinds=definite,indirect

@@ -1,5 +1,5 @@
-/* The host side of zuray_host.h: the text queue, the stdio stand-ins and the
- * fatal flag. No R here. */
+/* The host side of zuray_host.h: the text queue, the stdio stand-ins, the
+ * fatal flag and the engine's threads. No R here. */
 #include "zuray_host.h"
 
 /* This file needs the real ones. */
@@ -10,8 +10,12 @@
 #undef fflush
 #undef fileno
 #undef ferror
+#undef pthread_create
 
 #include <pthread.h>
+#if !defined(_WIN32)
+#include <signal.h>
+#endif
 #include <rayforce.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -29,6 +33,26 @@ void zuray_fatal(const char *what)
 }
 
 const char *zuray_fatal_message(void) { return atomic_load(&fatal_what); }
+
+/* ---- threads ------------------------------------------------------------ */
+
+#if !defined(_WIN32)
+int zuray_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*fn)(void *),
+                         void *arg)
+{
+    sigset_t block, old;
+    sigfillset(&block);
+    /* These come from the thread's own fault, and cannot be put off. */
+    sigdelset(&block, SIGSEGV);
+    sigdelset(&block, SIGBUS);
+    sigdelset(&block, SIGFPE);
+    sigdelset(&block, SIGILL);
+    pthread_sigmask(SIG_BLOCK, &block, &old); /* a new thread has its maker's mask */
+    int err = pthread_create(thread, attr, fn, arg);
+    pthread_sigmask(SIG_SETMASK, &old, NULL);
+    return err;
+}
+#endif
 
 /* ---- the queue ---------------------------------------------------------- */
 

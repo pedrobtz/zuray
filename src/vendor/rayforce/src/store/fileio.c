@@ -164,10 +164,17 @@ ray_err_t ray_file_rename(const char* old_path, const char* new_path) {
     if (!old_path || !new_path) return RAY_ERR_IO;
     /* MOVEFILE_WRITE_THROUGH flushes the rename to disk before returning,
      * providing crash-safe durability equivalent to POSIX fsync-after-rename. */
-    if (!MoveFileExA(old_path, new_path,
-                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-        return RAY_ERR_IO;
-    return RAY_OK;
+    /* A file that somebody has open cannot be replaced, and a reader has it open
+     * for a moment only: try for a second. */
+    for (int tries = 0; ; tries++) {
+        if (MoveFileExA(old_path, new_path,
+                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            return RAY_OK;
+        DWORD e = GetLastError();
+        if ((e != ERROR_ACCESS_DENIED && e != ERROR_SHARING_VIOLATION) || tries == 100)
+            return RAY_ERR_IO;
+        Sleep(10);
+    }
 }
 
 ray_err_t ray_file_rename_new(const char* old_path, const char* new_path) {
@@ -195,10 +202,10 @@ ray_err_t ray_mkdir_p(const char* path) {
         if (buf[i] == '/' || buf[i] == '\\') {
             char saved = buf[i];
             buf[i] = '\0';
-            if (!CreateDirectoryA(buf, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) {
-                buf[i] = saved;
-                return RAY_ERR_IO;
-            }
+            /* A failure here is not told: a drive ("D:") and a share's server
+             * cannot be created and are there.  Without a part that is
+             * missing, the last one below fails. */
+            (void)CreateDirectoryA(buf, NULL);
             buf[i] = saved;
         }
     }

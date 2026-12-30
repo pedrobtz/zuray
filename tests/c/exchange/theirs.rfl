@@ -1,0 +1,8 @@
+;; Rayforce writes what zuray then reads: see store.R. @DIR@ is the directory.
+(set a (table [s t b i f d p n u h e g] (list (as 'SYM ["b" "a" "" "hé"]) ["x" "" "longer than twelve bytes" "hé"] [true false true true] (as 'I32 [1 0N -3 2147483647]) [1.5 0Nf -0.25 123456.75] [1999.12.31 0Nd 2000.01.01 2024.02.29] [2024.02.29D12:34:56.123456000 0Np 1964.02.29D12:34:56.123456000 2024.02.29D12:34:56.123456000] (as 'TIMESPAN [1500000000 0N -1000000000 90000000000000]) (as 'U8 [1 2 3 255]) (as 'I16 [1 0N -3 32767]) (as 'F32 [1.5 0Nf -0.25 0.5]) (as 'GUID ["00000000-0000-0001-0000-000000000002" "00000000-0000-0001-0000-000000000002" "00000000-0000-0001-0000-000000000002" "00000000-0000-0001-0000-000000000002"]))))
+(do (.db.splayed.set "@DIR@/theirs/splayed/" a) 1) -- 1
+;; Sorted, so that the first column's file ends with an index.
+(do (.db.splayed.set "@DIR@/theirs/indexed/" (xasc a ['i])) 1) -- 1
+(do (.db.splayed.set "@DIR@/theirs/parted/2024.01.01/trades/" (at a [0 1]) "@DIR@/theirs/parted/.sym") 1) -- 1
+(do (.db.splayed.set "@DIR@/theirs/parted/2024.01.02/trades/" (at a [2]) "@DIR@/theirs/parted/.sym") 1) -- 1
+(do (.db.splayed.set "@DIR@/theirs/parted/2024.01.04/trades/" (at a [3]) "@DIR@/theirs/parted/.sym") 1) -- 1

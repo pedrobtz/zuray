@@ -17,6 +17,12 @@ Vendored dependency: Rayforce, a columnar analytics engine
                  0008-register-oom.patch
                  0009-text-aggregate.patch
                  0010-join-cancel.patch
+                 0011-window-join-symbols.patch
+                 0012-no-stored-index.patch
+                 0013-windows-mkdir.patch
+                 0014-windows-symbol-file.patch
+                 0015-windows-sharing.patch
+                 0016-symbol-file-time.patch
 
 src/vendor/rayforce/ is every .c and .h file under src/ and include/ of the
 commit above, less the files named in tools/rayforce-exclude.txt, plus

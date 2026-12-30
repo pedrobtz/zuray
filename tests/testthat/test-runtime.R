@@ -65,6 +65,7 @@ test_that("the thread count is held to its limits", {
 })
 
 test_that("the runtime reports its version and its memory", {
+  gc() # or what another test left is freed while this one counts
   ray_eval("1")
   info <- ray_runtime_info()
   expect_named(

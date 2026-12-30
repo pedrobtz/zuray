@@ -1,0 +1,76 @@
+Subject: Add RAY_NO_STORED_INDEX, which reads no index from a store
+Files: src/ops/idxop.c, src/store/col.c, src/table/domain.c
+
+A column file can end with an index of its values, and a large symbol file has
+one beside it, in `.sym.ix` and `.sym.ixh`. The engine uses what is in them
+without a check: a wrong offset is read outside the file, and a wrong row number
+outside the column. Files on disk can be damaged. An index only saves time, and
+to check one takes as long as to make it, so with this switch a column loads
+without its index, and the records of a symbol file are walked, which is checked.
+The index files of symbols are not written then, and not removed either: another
+program's may be right.
+
+A column whose index is not used keeps its mapping under its address, for the
+mapping is longer than the header says. This is right without the switch too,
+where an index of another version is left out.
+
+diff --git a/src/ops/idxop.c b/src/ops/idxop.c
+--- a/src/ops/idxop.c
++++ b/src/ops/idxop.c
+@@ -2292,6 +2292,11 @@ ray_err_t ray_dict_acc_write_region(FILE* f, ray_dict_acc_t* a, int64_t len) {
+  * Returns NULL for a stale layout generation or a payload-size mismatch —
+  * the caller loads the column unindexed (the index is rebuildable). */
+ ray_t* ray_index_inline_map(uint8_t* region, int64_t region_size) {
++#ifdef RAY_NO_STORED_INDEX
++    /* Its contents are not checked, and a wrong one is read past its end. */
++    (void)region; (void)region_size;
++    return NULL;
++#endif
+     int64_t head = IDX_ALIGN32(32 + (int64_t)sizeof(ray_index_t));
+     if (region_size < head) return NULL;
+     ray_t* idx = (ray_t*)region;
+diff --git a/src/store/col.c b/src/store/col.c
+--- a/src/store/col.c
++++ b/src/store/col.c
+@@ -2320,7 +2320,7 @@ static ray_t* col_mmap_impl(const char* path, struct ray_sym_domain_s* dom,
+          * its own address with the true length, exactly as str_pool_cow does
+          * for a string column whose pool pointer stops leading to it; a
+          * string column already reaches the region through its pool. */
+-        if (vec->type != RAY_STR && (vec->attrs & RAY_ATTR_HAS_INDEX)) {
++        if (vec->type != RAY_STR && (!idx || (vec->attrs & RAY_ATTR_HAS_INDEX))) {
+             ray_file_map_t* m = (ray_file_map_t*)ray_sys_alloc(sizeof(*m));
+             if (m) {
+                 m->base = cm.mapped;
+diff --git a/src/table/domain.c b/src/table/domain.c
+--- a/src/table/domain.c
++++ b/src/table/domain.c
+@@ -1102,6 +1102,9 @@ static void dom_destroy(ray_sym_domain_t* d) {
+ /* Symfiles smaller than this get no index file: walking them at open costs
+  * less than reading one.  RAY_SYM_INDEX_MIN overrides it (bytes). */
+ static size_t dom_ix_min(void) {
++#ifdef RAY_NO_STORED_INDEX
++    return SIZE_MAX;   /* no file is that large: none is written */
++#endif
+     const char* e = getenv("RAY_SYM_INDEX_MIN");
+     if (e && *e) return (size_t)strtoull(e, NULL, 10);
+     return (size_t)1 << 20;
+@@ -1225,6 +1228,9 @@ static void dom_keep_map(ray_sym_domain_t* d, void* m, size_t sz) {
+ static dom_blk_t* dom_ix_load(const char* path, const uint8_t* map, size_t size, int64_t count,
+                               const ray_file_id_t* id, void** ixmap, size_t* ixsize,
+                               dom_ixh_t* hx) {
++#ifdef RAY_NO_STORED_INDEX
++    return NULL;   /* its offsets are not checked: walk the records, which is */
++#endif
+     char ip[PATH_MAX];
+     if (count <= 0 || !path || !id || !id->valid || id->size != size ||
+         !dom_ix_name(ip, sizeof(ip), path, ""))
+@@ -1826,7 +1832,9 @@ static bool dom_index_image(ray_sym_domain_t* d, int64_t count) {
+         d->ix_count = count;
+         d->ix_end = b->end;
+     } else if (!have && b->end < dom_ix_min()) {
++#ifndef RAY_NO_STORED_INDEX   /* else it may be another program's, and right */
+         ray_sym_domain_index_remove(d->path);   /* one left by a larger file of the name */
++#endif
+     }
+     return true;
+ }

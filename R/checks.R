@@ -21,6 +21,14 @@ check_count <- function(x, max, arg, call) {
   as.integer(x)
 }
 
+check_flag <- function(x, arg, call) {
+  if (!is.logical(x) || length(x) != 1 || is.na(x)) {
+    message <- sprintf("`%s` must be TRUE or FALSE", arg)
+    zuray_abort(message, "argument", call)
+  }
+  as.vector(x)
+}
+
 check_choice <- function(x, choices, arg, call) {
   if (!is.character(x) || length(x) != 1 || !x %in% choices) {
     options <- paste0("\"", choices, "\"", collapse = " or ")

@@ -2320,7 +2320,7 @@ static ray_t* col_mmap_impl(const char* path, struct ray_sym_domain_s* dom,
          * its own address with the true length, exactly as str_pool_cow does
          * for a string column whose pool pointer stops leading to it; a
          * string column already reaches the region through its pool. */
-        if (vec->type != RAY_STR && (vec->attrs & RAY_ATTR_HAS_INDEX)) {
+        if (vec->type != RAY_STR && (!idx || (vec->attrs & RAY_ATTR_HAS_INDEX))) {
             ray_file_map_t* m = (ray_file_map_t*)ray_sys_alloc(sizeof(*m));
             if (m) {
                 m->base = cm.mapped;

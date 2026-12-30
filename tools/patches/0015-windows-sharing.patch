@@ -1,0 +1,53 @@
+Subject: Let a file be read while another process writes on Windows
+Files: src/core/platform.c src/store/fileio.c
+
+Two processes that meet at a file for a moment do not notice it elsewhere. On
+Windows both can fail:
+
+- A file was mapped in a mode that forbids others to write to it. So a reader
+  failed while the symbol file grew, and the writer while it was mapped. The
+  engine did this to itself too, when it saved the codes of a text index
+  (upstream's storage/splay_from_parted.rfl). Now the mode forbids nothing.
+- A table is published by renaming a small file over the one there, .current say.
+  Windows refuses that while a reader has the old one open. A partitioned table
+  could then stay half replaced. Now the rename is tried for a second.
+
+diff --git a/src/core/platform.c b/src/core/platform.c
+--- a/src/core/platform.c
++++ b/src/core/platform.c
+@@ -1571,7 +1571,9 @@
+ }
+ 
+ void* ray_vm_map_file(const char* path, size_t* out_size) {
+-    HANDLE hFile = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL,
++    /* Others may have it open for writing, as elsewhere. */
++    HANDLE hFile = CreateFileA(path, GENERIC_READ,
++                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+     if (hFile == INVALID_HANDLE_VALUE) return NULL;
+ 
+diff --git a/src/store/fileio.c b/src/store/fileio.c
+--- a/src/store/fileio.c
++++ b/src/store/fileio.c
+@@ -164,10 +164,17 @@
+     if (!old_path || !new_path) return RAY_ERR_IO;
+     /* MOVEFILE_WRITE_THROUGH flushes the rename to disk before returning,
+      * providing crash-safe durability equivalent to POSIX fsync-after-rename. */
+-    if (!MoveFileExA(old_path, new_path,
+-                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+-        return RAY_ERR_IO;
+-    return RAY_OK;
++    /* A file that somebody has open cannot be replaced, and a reader has it open
++     * for a moment only: try for a second. */
++    for (int tries = 0; ; tries++) {
++        if (MoveFileExA(old_path, new_path,
++                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
++            return RAY_OK;
++        DWORD e = GetLastError();
++        if ((e != ERROR_ACCESS_DENIED && e != ERROR_SHARING_VIOLATION) || tries == 100)
++            return RAY_ERR_IO;
++        Sleep(10);
++    }
+ }
+ 
+ ray_err_t ray_file_rename_new(const char* old_path, const char* new_path) {

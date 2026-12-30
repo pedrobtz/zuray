@@ -26,11 +26,17 @@ call to r-actions.
 | analyzers     | done    | native-checks.yaml |
 | alloc-failure | gap #10 |                    |
 | mutation      | gap #10 |                    |
-| fuzz          | gap #9  |                    |
-| fuzz-reach    | gap #9  |                    |
+| fuzz          | done    | fuzz.yaml          |
+| fuzz-reach    | done    | fuzz.yaml          |
 
 `analyzers` covers the package's own C, not the engine: `-fanalyzer` does not
 finish on it (roadmap, Stage 1).
+
+`fuzz` runs `tests/c/fuzz_store.c`. An input is a list of changes to a valid store,
+and the oracle is more than no crash: an accepted table has columns of equal length,
+a column whose files are as before has the values that were written, and queries
+neither lose nor gain rows. `fuzz-reach` counts `src/zuray_store.c`, which has all
+checks. `make check` goes through the seeds and 1,000 more inputs on every system.
 
 ## Boundaries
 
@@ -55,9 +61,10 @@ not an oracle.
 | Column names in a query | the same query on plain names | `test-names.R` |
 | The Rayfall that `ray_explain()` shows | `ray_collect()`'s rows, from the text run by `ray_eval()` with the values in its comments | `test-explain.R` |
 | 64-bit integers handed to zuint | known digits, printed by zuint | `test-eval.R`, `test-types.R` |
-| Splayed and partitioned store, written | unpatched upstream Rayforce reads it | gap #9 |
-| Splayed and partitioned store, opened | round trip through a new R process, and upstream's own files | gap #9 |
-| Damaged store files, opened | a classed error, or columns of equal length, from a valid store damaged at known places | gap #9 |
+| Splayed and partitioned store, written | unpatched upstream Rayforce reads it, against values written out in the test; round trip through a new R process by `identical()`, for every type | `tests/c/exchange/` in upstream-suite.yaml; `test-store.R` |
+| Splayed and partitioned store, opened | the same table in memory, for every verb, with an empty and a missing date; files of unpatched upstream against known values; for symbols of two stores, and of a store moved to the place of an open one, known text | `test-store.R`; `tests/c/exchange/` in upstream-suite.yaml |
+| Damaged store files, opened | a classed error whose words say which check refused it, for a valid store damaged at known places; for random damage the oracle of the fuzz harness | `test-store-damage.R`; `tests/c/fuzz_store.c` in fuzz.yaml, and in platforms.yaml without libFuzzer |
+| The record of what R knows of a column (`.zuray`) | the record that was written; for hostile ones, that every template is one `column_plan()` takes for the type | `test-store-damage.R`: each byte changed, 40 records with a right checksum and wrong contents, versions 1 and 2 |
 <!-- markdownlint-enable MD013 -->
 
 ## Objects
@@ -74,7 +81,7 @@ cannot apply.
 | Engine handle | `test-handles.R`: released twice, used after release, collected during a query, used after unload and with a second engine, read from a file | `test-fork.R`: used, released and collected in a child, then right in the parent | `test-eval.R`: a value is freed when printing jumps; `test-interrupt.R`: a discarded result is freed at once | R's external pointer; the count of the runtime it came from refuses it in a later one (`test-handles.R`) |
 | Engine table | an engine handle, so `test-handles.R`; `test-values.R`: used in a query, then copied out | `test-fork.R`: made and copied out in a child, then right in the parent | `test-refuse.R`: refused; `test-interrupt.R`: Ctrl-C during a copy in and out; `test-memory.R`: no memory on either side | R's external pointer, which also holds what the engine does not keep; the columns' own handles are released when the table has them |
 | Lazy query | `test-query.R`: run twice, added to after it has run, run after its table is gone from R, read from a file, used after unload | `test-fork.R`: built and run in a child, then right in the parent | `test-query.R`: stopped while it sorts, then run again; twenty runs leave nothing in the engine | an R list; the engine handle in it owns the table, and its rules are that row's |
-| Opened store | gap #9 | gap #9 | gap #9 | gap #9 |
+| Opened store | `test-store.R`: replaced, added to and deleted while open, by this process and another; opened while another writes; written over itself; twenty openings leave nothing in the engine | `test-fork.R`: opened and written in a child, then right in the parent | `test-store.R`: a write stopped by Ctrl-C, by a kill and by a lack of permission leaves a whole table, or one that is refused; a Ctrl-C while partitions are moved in waits for the last | an engine handle, whose rules are those above; the files belong to the directory, and a table keeps those it opened (`test-store.R`) |
 <!-- markdownlint-enable MD013 -->
 
 ## Limits
@@ -101,6 +108,14 @@ cannot apply.
 | `sd()` and `var()` in a window, a mean of 1e5 deviations | ratio | `test-window.R`: 0.9e5 and 1.1e5 |
 | Numbers as names in `ray_pivot()`, 15 digits | digits | `test-pivot.R`: two that differ in the 16th, which get 17 |
 | A double written as text, 15 digits from 1e-7 to 1e15 | numbers | `test-translate.R`: 80,000 random ones from 1e-8 to 1e16, read back by the engine |
+| Dates of partitions, 0000-01-01 to 9999-12-31 | days | `test-store.R`: the first and the last inside, and one day either side |
+| Directory of a store, 1,011 bytes, or 989 with partitions | bytes | `test-store.R`: at the limit and one past it; 1,023, where R itself cuts a path, and 1,024 |
+| Names of stored columns, 200 | bytes | `test-store.R`: 200 and 201 |
+| A stored column file: header of 32 bytes, its values, header of the text, text | bytes | `test-store-damage.R`: cut at each and one byte either side; the number of values one below and above |
+| Places in the symbol file, below its number of texts | symbols | `test-store-damage.R`: the last one and one more |
+| Text in the pool of a column file | bytes | `test-store-damage.R`: up to the last byte, and one byte past it by place and by length |
+| Tries to open a table that others replace, 20 | tries | `test-store.R`: replaced at 19 of them and at 20 |
+| Version of the record, 1; of a column file, 0 | number | `test-store-damage.R`: 1 and 2; 0, 2 and 3 |
 | Rows of a data frame, 2^31 - 1 | rows | `test-refuse.R`: 2^31, with the number faked; no test makes 2^31 - 1 |
 <!-- markdownlint-enable MD013 -->
 

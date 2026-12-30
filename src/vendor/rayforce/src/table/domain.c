@@ -1102,6 +1102,9 @@ static void dom_destroy(ray_sym_domain_t* d) {
 /* Symfiles smaller than this get no index file: walking them at open costs
  * less than reading one.  RAY_SYM_INDEX_MIN overrides it (bytes). */
 static size_t dom_ix_min(void) {
+#ifdef RAY_NO_STORED_INDEX
+    return SIZE_MAX;   /* no file is that large: none is written */
+#endif
     const char* e = getenv("RAY_SYM_INDEX_MIN");
     if (e && *e) return (size_t)strtoull(e, NULL, 10);
     return (size_t)1 << 20;
@@ -1225,6 +1228,9 @@ static void dom_keep_map(ray_sym_domain_t* d, void* m, size_t sz) {
 static dom_blk_t* dom_ix_load(const char* path, const uint8_t* map, size_t size, int64_t count,
                               const ray_file_id_t* id, void** ixmap, size_t* ixsize,
                               dom_ixh_t* hx) {
+#ifdef RAY_NO_STORED_INDEX
+    return NULL;   /* its offsets are not checked: walk the records, which is */
+#endif
     char ip[PATH_MAX];
     if (count <= 0 || !path || !id || !id->valid || id->size != size ||
         !dom_ix_name(ip, sizeof(ip), path, ""))
@@ -1826,7 +1832,9 @@ static bool dom_index_image(ray_sym_domain_t* d, int64_t count) {
         d->ix_count = count;
         d->ix_end = b->end;
     } else if (!have && b->end < dom_ix_min()) {
+#ifndef RAY_NO_STORED_INDEX   /* else it may be another program's, and right */
         ray_sym_domain_index_remove(d->path);   /* one left by a larger file of the name */
+#endif
     }
     return true;
 }
@@ -1851,6 +1859,30 @@ static ray_t* dom_atom_at_locked(ray_sym_domain_t* d, int64_t pos) {
     return a;
 }
 
+/* The identity of the file at `path` on Windows, where a mapping has none and
+ * stat() gives no inode; elsewhere not valid.  Only the file index and the
+ * size: Windows sets the times late.  Taken before the file is mapped, so that
+ * one replaced in between is opened afresh the next time. */
+static ray_file_id_t dom_path_id(const char* path) {
+    ray_file_id_t id = {0};
+#if defined(RAY_OS_WINDOWS)
+    BY_HANDLE_FILE_INFORMATION in;
+    HANDLE h = CreateFileA(path, FILE_READ_ATTRIBUTES,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return id;
+    if (GetFileInformationByHandle(h, &in)) {
+        id.valid = true;
+        id.ino = ((uint64_t)in.nFileIndexHigh << 32) | in.nFileIndexLow;
+        id.size = ((uint64_t)in.nFileSizeHigh << 32) | in.nFileSizeLow;
+    }
+    CloseHandle(h);
+#else
+    (void)path;
+#endif
+    return id;
+}
+
 /* Cache-hit revalidation: the file changed size since this object last
  * touched it.  Append-only external growth (a reader process catching
  * up with a writer) EXTENDS the object in place; anything else —
@@ -1868,8 +1900,10 @@ static bool dom_extend_from_file_locked(ray_sym_domain_t* d, size_t st_size) {
     dom_event(RAY_SYM_DOMAIN_EV_HEADER, d->path);
     size_t map_size = 0;
     ray_file_id_t nid;
+    ray_file_id_t at_path = dom_path_id(d->path);
     void* map = ray_vm_map_file_id(d->path, &map_size, &nid);
     if (!map) return false;
+    if (nid.valid) at_path = nid;
     dom_event(RAY_SYM_DOMAIN_EV_MAPPED, d->path);
     const uint8_t* nbase = (const uint8_t*)map;     /* new image bytes */
 
@@ -2020,7 +2054,7 @@ static bool dom_extend_from_file_locked(ray_sym_domain_t* d, size_t st_size) {
             size_t nend = nb->end;
             d->blk = nb;
             d->map_id = nid;
-            d->disk_id = nid;
+            d->disk_id = at_path;
             nb = NULL;
             d->ix_used = from_ix;
             d->ix_count = from_ix ? nhx.count : 0;
@@ -2086,7 +2120,7 @@ static bool dom_extend_from_file_locked(ray_sym_domain_t* d, size_t st_size) {
 
     /* Failure, or nothing actually new (size-only change): drop the fresh
      * table and the new mapping; keep the existing image. */
-    if (ok && fresh_count == count) { d->disk_size = st_size; d->disk_end = nb->end; d->disk_id = nid; }
+    if (ok && fresh_count == count) { d->disk_size = st_size; d->disk_end = nb->end; d->disk_id = at_path; }
     ray_sys_free(nb);
     if (nixm) ray_vm_unmap_file(nixm, nixs);
     if (nixh) ray_vm_unmap_file(nixh, nixhs);
@@ -2250,7 +2284,7 @@ static void dom_preload_release(ray_sym_domain_t* d) {
 /* A flush may replace the file while the domain keeps an older mapping.
  * Track the persisted file separately so cache-hit validation compares the
  * path against the last successful write, not against that old mapping. */
-static ray_file_id_t dom_stat_id(const struct stat* st) {
+static ray_file_id_t dom_stat_id(const char* path, const struct stat* st) {
     ray_file_id_t id = {0};
 #if !defined(RAY_OS_WINDOWS) && !defined(RAY_OS_WASM)
     if (st) {
@@ -2265,8 +2299,9 @@ static ray_file_id_t dom_stat_id(const struct stat* st) {
         id.ctime_ns = (int64_t)st->st_ctim.tv_sec * 1000000000 + st->st_ctim.tv_nsec;
 #endif
     }
+    (void)path;
 #else
-    (void)st;
+    if (st) id = dom_path_id(path);
 #endif
     return id;
 }
@@ -2317,7 +2352,7 @@ static ray_sym_domain_t* dom_open_impl(const char* path, bool create) {
             /* Revalidate: external append-only growth extends in place;
              * any other divergence is loud (NULL). */
             size_t cur_size = exists ? (size_t)st.st_size : 0;
-            ray_file_id_t current_id = dom_stat_id(exists ? &st : NULL);
+            ray_file_id_t current_id = dom_stat_id(rpath, exists ? &st : NULL);
             /* A same-size replacement has no appended records to adopt.
              * Its old ids may now name different strings: fail loudly. */
             /* Bytes past the counted records (disk_end) taken in at open or
@@ -2328,10 +2363,17 @@ static ray_sym_domain_t* dom_open_impl(const char* path, bool create) {
             uint64_t hino;
             bool counted_tail = cur_size == d->disk_size && d->disk_size > d->disk_end &&
                                 dom_header_count(rpath, &hino) != d->disk_count;
-            bool replaced_same_size = !counted_tail && cur_size == d->disk_size &&
+            /* The system gives a file its new time before its new bytes and
+             * its new size, so another process's append can show by the time
+             * alone.  The extend looks at the records, which tells it from a
+             * file changed in place. */
+            bool retimed = !counted_tail && cur_size == d->disk_size &&
+                           dom_file_id_changed(&d->disk_id, &current_id) &&
+                           !dom_file_replaced(&d->disk_id, &current_id);
+            bool replaced_same_size = !counted_tail && !retimed && cur_size == d->disk_size &&
                                       dom_file_id_changed(&d->disk_id, &current_id);
             if (replaced_same_size ||
-                (counted_tail && !dom_extend_from_file_locked(d, cur_size)) ||
+                ((counted_tail || retimed) && !dom_extend_from_file_locked(d, cur_size)) ||
                 (cur_size != d->disk_size &&
                  !dom_extend_from_file_locked(d, cur_size))) {
                 /* The file diverges from this entry.  Another file at the
@@ -2380,8 +2422,9 @@ static ray_sym_domain_t* dom_open_impl(const char* path, bool create) {
         uint64_t hino;
         int64_t hcount = dom_header_count(rpath, &hino);   /* before the map: see there */
         dom_event(RAY_SYM_DOMAIN_EV_HEADER, rpath);
+        ray_file_id_t at_path = dom_path_id(rpath);
         d->map = ray_vm_map_file_id(rpath, &d->map_size, &d->map_id);
-        d->disk_id = d->map_id;
+        d->disk_id = d->map_id.valid ? d->map_id : at_path;
         if (d->map) dom_event(RAY_SYM_DOMAIN_EV_MAPPED, rpath);
         int64_t count = -1;
         const uint8_t* m = (const uint8_t*)d->map;
@@ -4150,7 +4193,7 @@ ray_err_t ray_sym_domain_flush(ray_sym_domain_t* dom, bool durable) {
     if (err != RAY_OK) goto fail_tmp;
 
     struct stat persisted_st;
-    ray_file_id_t persisted_id = dom_stat_id(stat(dom->path, &persisted_st) == 0 ? &persisted_st : NULL);
+    ray_file_id_t persisted_id = dom_stat_id(dom->path, stat(dom->path, &persisted_st) == 0 ? &persisted_st : NULL);
     dom_lock();
     dom->disk_count = count;
     dom->disk_size = written_size;
@@ -4369,7 +4412,7 @@ ray_err_t ray_sym_domain_flush_append(ray_sym_domain_t* dom, bool durable) {
      * a durable retry syncs them). */
     if (counted) {
         struct stat persisted_st;
-        ray_file_id_t persisted_id = dom_stat_id(stat(dom->path, &persisted_st) == 0 ? &persisted_st : NULL);
+        ray_file_id_t persisted_id = dom_stat_id(dom->path, stat(dom->path, &persisted_st) == 0 ? &persisted_st : NULL);
         bool ck = true;
         dom_lock();
         dom->disk_count = count;
@@ -4387,7 +4430,7 @@ ray_err_t ray_sym_domain_flush_append(ray_sym_domain_t* dom, bool durable) {
          * cached open compares the path against this identity). */
         struct stat cut_st;
         bool whole = stat(dom->path, &cut_st) == 0 && (size_t)cut_st.st_size == disk_end;
-        ray_file_id_t cut_id = dom_stat_id(whole ? &cut_st : NULL);
+        ray_file_id_t cut_id = dom_stat_id(dom->path, whole ? &cut_st : NULL);
         dom_lock();
         dom->disk_size = disk_end;
         if (whole) dom->disk_id = cut_id;

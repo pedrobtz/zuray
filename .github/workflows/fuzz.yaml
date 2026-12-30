@@ -1,0 +1,63 @@
+# Coverage-guided fuzzing of what opens a store on disk: tests/c/fuzz_store.c, whose
+# oracle is more than the absence of a crash. A pull request runs the seeds and half a
+# minute; the full profile and the weekly schedule run half an hour.
+on:
+  # No `push:`: a pull request already checks its merge with main, and the
+  # schedule checks main (r-actions README, "Pushes to main").
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  schedule:
+    - cron: "45 22 * * 0"
+  workflow_dispatch:
+
+name: fuzz
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    if: >-
+      github.event_name != 'pull_request'
+      || contains(github.event.pull_request.labels.*.name, 'full-ci')
+      || !(contains(github.event.pull_request.labels.*.name, 'ci:docs')
+        || contains(github.event.pull_request.labels.*.name, 'ci:minimal')
+        || contains(github.event.pull_request.labels.*.name, 'skip-ci:fuzz'))
+    uses: pedrobtz/r-actions/.github/workflows/fuzz.yml@v1
+    with:
+      profile: auto
+      harness: tests/c/fuzz_store.c
+      # The engine and the package's C without R, as an instrumented library.
+      sources: ""
+      pre-build: >-
+        make -C src -f ../tests/c/Makefile -j4 FLAVOUR=fuzz CC="$FUZZ_CC"
+        CFLAGS="$FUZZ_CFLAGS" BUILD="$FUZZ_OUT/engine" library
+      link-flags: $FUZZ_OUT/engine/libzuray.a -lm -pthread
+      cflags: >-
+        -g -O1 -fno-omit-frame-pointer -std=gnu17 -Isrc
+        -Isrc/vendor/rayforce/include -Isrc/vendor/rayforce/src
+      seed-corpus: tests/c/seeds
+      max-total-time: 1800
+      keep-going: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+      # The checks, and not the engine, which has code for much more than stores.
+      reach-sources: src/zuray_store.c
+      reach-floor: 80
+
+  # One issue for each finding of a scheduled run, labelled fuzz.
+  report:
+    needs: fuzz
+    if: ${{ always() && github.event_name == 'schedule' && needs.fuzz.result != 'skipped' }}
+    permissions:
+      issues: write
+    uses: pedrobtz/r-actions/.github/workflows/report.yml@v1
+    with:
+      name: fuzz
+      result: ${{ needs.fuzz.result }}
+      finding: ${{ needs.fuzz.outputs.finding }}
+      key: ${{ needs.fuzz.outputs.finding-key }}
+      details: ${{ needs.fuzz.outputs.report }}
+      findings: ${{ needs.fuzz.outputs.findings }}
