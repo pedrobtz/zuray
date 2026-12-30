@@ -15,7 +15,7 @@ concurrency:
 jobs:
   coverage:
     # Pinned to a commit because this job holds a write token (ci.md).
-    uses: pedrobtz/r-actions/.github/workflows/coverage.yml@9eb3e7a9ba03dfcccd1d4cdb0dcc2519221d3825 # v1.58.0
+    uses: pedrobtz/r-actions/.github/workflows/coverage.yml@d283b3913c68093b227da53a8b396c94a01a7255 # v1.59.2
     with:
       badge-branch: gh-pages
       badge-path: badges/coverage.svg

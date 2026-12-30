@@ -33,3 +33,6 @@ jobs:
       profile: auto
       os: '["ubuntu-latest", "macos-latest", "windows-latest"]'
       timeout-minutes: 60
+      # The default of 15 is for the quick profile, which takes 5. A pull request with
+      # `full-ci` runs everything, and macOS needs 27 for that.
+      pr-timeout-minutes: 45
