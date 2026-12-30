@@ -411,7 +411,7 @@ test_that("large tables, which the engine splits up, give the same answers", {
   )
   expect_like_r(exprs, df)
   # Sets that are large too.
-  n <- 100000
+  n <- unless_torture(100000, 2000)
   i <- sample(1e6L, n)
   df <- data.frame(i = i, x = i / 7, s = paste0("k", i), day = .Date(i))
   some <- i[seq(1, n, by = 3)]
@@ -433,7 +433,7 @@ test_that("large tables, which the engine splits up, give the same answers", {
 
 test_that("a number is written so that the engine reads the same one", {
   withr::local_seed(15)
-  size <- 10^stats::runif(20000, -8, 16)
+  size <- 10^stats::runif(unless_torture(20000, 500), -8, 16)
   x <- c(size, -size)
   x <- c(x, signif(x, sample(15, length(x), replace = TRUE)))
   x <- c(x, 0, 0.1, 1e-7, 1e15)

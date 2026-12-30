@@ -100,14 +100,18 @@ our_words <- paste(
 
 expect_damaged <- function(store, ..., info = NULL, words = our_words) {
   for (check in c(TRUE, FALSE)) {
-    e <- expect_error(
-      ray_open(store$dir, check = check),
-      class = "zuray_store_error",
-      info = paste(info, check)
-    )
-    expect_match(conditionMessage(e), words, info = paste(info, check))
+    e <- tryCatch(ray_open(store$dir, check = check), error = identity)
+    said <- if (inherits(e, "error")) conditionMessage(e) else ""
     # The message names the store, not a place in the engine.
-    expect_match(conditionMessage(e), basename(store$dir), fixed = TRUE)
+    named <- grepl(basename(store$dir), said, fixed = TRUE)
+    # One expectation, unless something is wrong: there are thousands.
+    if (inherits(e, "zuray_store_error") && grepl(words, said) && named) {
+      succeed()
+      next
+    }
+    expect_s3_class(e, "zuray_store_error")
+    expect_match(said, words, info = paste(info, check))
+    fail(sprintf("%s (%s, check = %s)", said, paste(info, collapse = " "), check))
   }
 }
 
