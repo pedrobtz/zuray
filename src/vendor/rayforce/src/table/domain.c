@@ -4394,13 +4394,18 @@ ray_err_t ray_sym_domain_flush_append(ray_sym_domain_t* dom, bool durable) {
     /* Failed before the count: the file goes back to what it was, the old
      * count over the old records and the new bytes cut (best effort), so a
      * retry finds it at its persisted size. */
-    if (err != RAY_OK && !counted)
-        cut = dom_fseek(f, 4) && fwrite(&disk_count, 8, 1, f) == 1 && dom_ftruncate(f, (int64_t)disk_end);
+    if (err != RAY_OK && !counted) {
+        /* Through a new stream: this one can still have the bytes that it could
+         * not write, and every later call on it tries, and fails, again. */
+        (void)fclose(f);
+        f = fopen(dom->path, "rb+");
+        cut = f && dom_fseek(f, 4) && fwrite(&disk_count, 8, 1, f) == 1 && dom_ftruncate(f, (int64_t)disk_end);
+    }
     /* start writing the new records back now, so a later durable flush
      * waits for little */
     if (err == RAY_OK && !durable)
         ray_file_writeback_start(fileno(f), (int64_t)disk_end, (int64_t)(size - disk_end));
-    if (fclose(f) != 0 && err == RAY_OK) err = RAY_ERR_IO;
+    if (f && fclose(f) != 0 && err == RAY_OK) err = RAY_ERR_IO;
     /* The directory entry changes only when the file is made: synced once,
      * by the first durable flush after a non-durable or a new file's. */
     if (err == RAY_OK && durable) {

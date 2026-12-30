@@ -6,6 +6,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "core/platform.h"
 #include "lang/internal.h"
@@ -587,6 +588,26 @@ static ray_t *claim_names(ray_t *table, const char *dir)
     return NULL;
 }
 
+/* Put the names of the files in `dir` on the disk. The engine's function takes a file's
+ * path, and does so for the directory that the file is in. */
+static ray_err_t flush_dir(const char *dir)
+{
+    char path[PATH_ROOM];
+    ray_t *no = join(path, dir, ".");
+    if (!no) return ray_file_sync_dir(path);
+    ray_error_free(no);
+    return RAY_ERR_RANGE;
+}
+
+/* The same for a directory that was created, maybe with some above it. Not all of those
+ * can be opened, and then they were there before. */
+static void flush_new_dir(const char *dir)
+{
+    char path[PATH_ROOM];
+    snprintf(path, sizeof path, "%s", dir);
+    for (char *end; (end = strrchr(path, '/')) && end > path; *end = '\0') ray_file_sync_dir(path);
+}
+
 /* A file with these bytes, whole or not at all, and on the disk. */
 static ray_t *put_file(const char *dir, const char *name, zuray_bytes bytes)
 {
@@ -600,7 +621,7 @@ static ray_t *put_file(const char *dir, const char *name, zuray_bytes bytes)
     ray_fd_t fd = ok ? ray_file_open(next, RAY_OPEN_READ | RAY_OPEN_WRITE) : RAY_FD_INVALID;
     ok = fd != RAY_FD_INVALID && ray_file_sync(fd) == RAY_OK;
     if (fd != RAY_FD_INVALID) ray_file_close(fd);
-    if (ok) ok = ray_file_rename(next, path) == RAY_OK && ray_file_sync_dir(dir) == RAY_OK;
+    if (ok) ok = ray_file_rename(next, path) == RAY_OK && flush_dir(dir) == RAY_OK;
     if (ok) return NULL;
     remove(next);
     return ray_error("io", "`%s` cannot be written", name);
@@ -636,8 +657,10 @@ ray_t *zuray_write_splayed(ray_t *table, const char *dir, int replace, zuray_byt
     ray_t *no = join(symbols, dir, ".sym");
     if (no) return no;
     ray_splay_write_t w;
+    int is_new = !is_there(dir);
     ray_err_t err = ray_splay_write_begin_mode(dir, RAY_COMPRESS_OFF, &w);
     if (err != RAY_OK) return fail(err, "the directory cannot be written, or another process writes to it");
+    if (is_new) flush_new_dir(dir);
     w.no_auto_index = true;
     if (w.staged && !replace) no = ray_error("exists", "there is a table");
     /* First, so that a table is never there without it: the engine writes the list
@@ -722,6 +745,55 @@ static ray_t *without_key(const zuray_partition_job *in)
     return t ? t : no_memory();
 }
 
+/* Add the texts of a column of symbols to those of the store. */
+static ray_t *add_symbols(ray_t *v, ray_sym_domain_t *to)
+{
+    ray_sym_domain_t *from = ray_sym_vec_domain(v);
+    if (from == to) return NULL;
+    int64_t count = ray_sym_domain_count(from);
+    uint8_t *seen = ray_calloc_raw((size_t)count + 1);
+    ray_t *err = seen ? NULL : no_memory();
+    for (int64_t i = 0; !err && i < v->len; i++) {
+        int64_t at = ray_read_sym(ray_data(v), i, RAY_SYM, v->attrs);
+        if (i % BLOCK == 0 && ray_interrupted()) err = ray_error("cancel", NULL);
+        else if (at < 0 || at >= count) err = ray_error("range", "a symbol is not in its table");
+        else if (!seen[at]) {
+            ray_t *s = ray_sym_domain_str(from, at);
+            seen[at] = 1;
+            if (!s || ray_sym_domain_intern_stored(to, ray_str_ptr(s), ray_str_len(s)) < 0) err = no_memory();
+        }
+    }
+    ray_free_raw(seen);
+    return err;
+}
+
+/* Put all symbols in the store's symbol file, and that on the disk, before any other
+ * file is written. The engine would do it with the partitions, of which it flushes none.
+ * But this file is that of the table that is there too: when a power cut left it with the
+ * new number of texts and not all of them, that table was lost. */
+static ray_t *write_symbols(ray_t *values, const char *root)
+{
+    char path[PATH_ROOM];
+    ray_t *no = join(path, root, ".sym");
+    ray_sym_domain_t *dom = NULL;
+    for (int64_t c = 0; !no && c < ray_table_ncols(values); c++) {
+        ray_t *v = ray_table_col_idx(values, c);
+        if (!v || RAY_IS_ERR(v)) no = v ? v : no_memory();
+        else if (v->type != RAY_SYM) continue;
+        else if (!dom && !(dom = ray_sym_domain_open_or_create(path)))
+            no = ray_error("io", "the symbol file cannot be read");
+        /* The first one is empty in each such file. */
+        else if (ray_sym_domain_count(dom) == 0 && ray_sym_domain_intern(dom, "", 0) != 0) no = no_memory();
+        else no = add_symbols(v, dom);
+    }
+    if (!no && dom) {
+        ray_err_t err = ray_sym_domain_flush_append(dom, true);
+        if (err != RAY_OK) no = write_failed(err);
+    }
+    if (dom) ray_sym_domain_release(dom);
+    return no;
+}
+
 /* Write the rows of every partition to a directory of its own in `staging`. */
 static ray_t *stage(const zuray_partition_job *in, ray_t *values, const char *staging, int64_t *rows,
                     const int64_t *ends, bool durable)
@@ -765,12 +837,20 @@ static ray_err_t move_file(const char *from, const char *to, const char *name)
     return RAY_ERR_RANGE;
 }
 
-/* Move a written partition into the store, in place of the one there. */
-static ray_err_t move_in(ray_t *values, const char *staged, const char *day, const char *dir)
+/* Move a written partition into the store, in place of the one there. `moved` is
+ * whether it is there now, which an error does not rule out: the last flush can fail. */
+static ray_err_t move_in(ray_t *values, const char *staged, const char *day, const char *dir, int *moved)
 {
+    *moved = 0;
     if (!is_there(dir)) {
         ray_err_t err = ray_mkdir(day);
         if (err == RAY_OK) err = ray_file_rename_new(staged, dir);
+        if (err != RAY_OK) {
+            rmdir(day); /* if it is empty */
+            return err;
+        }
+        *moved = 1;
+        err = flush_dir(day);
         return err == RAY_OK ? ray_file_sync_dir(day) : err;
     }
     ray_splay_write_t w;
@@ -786,7 +866,12 @@ static ray_err_t move_in(ray_t *values, const char *staged, const char *day, con
         err = move_file(staged, w.dir, name);
     }
     if (err == RAY_OK) err = move_file(staged, w.dir, ".d");
-    return ray_splay_write_finish(&w, err, true);
+    if (err == RAY_OK && !w.staged) err = flush_dir(dir); /* there was no table in it */
+    err = ray_splay_write_finish(&w, err, true);
+    char now[PATH_ROOM];
+    *moved = ray_splay_has_schema(dir) && ray_splay_resolve_dir(dir, now, sizeof now) == RAY_OK &&
+             strcmp(now, w.dir) == 0;
+    return err;
 }
 
 /* Move all partitions in. The record says so meanwhile: a reader that finds it, or
@@ -796,19 +881,18 @@ static ray_t *publish(const zuray_partition_job *in, ray_t *values, const char *
 {
     ray_t *no = put_file(in->root, record, in->pending);
     int64_t p = 0;
+    int moved = 0, any = 0;
     ray_err_t err = RAY_OK;
     for (; !no && err == RAY_OK && p < in->n; p++) {
         char staged[PATH_ROOM], day[PATH_ROOM], dir[PATH_ROOM];
         no = join(staged, staging, in->dirs[p]);
         if (!no) no = join(day, in->root, in->dirs[p]);
         if (!no) no = join(dir, day, in->name);
-        if (!no) err = move_in(values, staged, day, dir);
+        if (!no) err = move_in(values, staged, day, dir, &moved);
+        any |= moved;
     }
-    if (!no && err == RAY_OK) {
-        ray_file_sync_dir(in->root);
-        return put_file(in->root, record, in->record);
-    }
-    if (p <= 1) { /* nothing was moved: what was there is still whole */
+    if (!no && err == RAY_OK) return put_file(in->root, record, in->record);
+    if (!any) { /* what was there is still whole */
         char path[PATH_ROOM];
         ray_t *undo = in->old.data ? put_file(in->root, record, in->old) : join(path, in->root, record);
         if (!undo && !in->old.data) remove(path);
@@ -843,8 +927,10 @@ ray_t *zuray_write_parted(const zuray_partition_job *in)
     no = join(path, in->root, record);
     if (no) return no;
 
+    int is_new = !is_there(in->root);
     ray_err_t err = ray_mkdir_p(in->root);
     if (err != RAY_OK) return fail(err, "the directory cannot be created");
+    if (is_new) flush_new_dir(in->root);
     ray_fd_t fd = ray_file_open(lock, RAY_OPEN_READ | RAY_OPEN_WRITE | RAY_OPEN_CREATE);
     if (fd == RAY_FD_INVALID) return ray_error("io", "the directory cannot be written");
     /* zuray_store_busy() has it for an instant, in a process that opens the table. */
@@ -880,6 +966,7 @@ ray_t *zuray_write_parted(const zuray_partition_job *in)
         values = without_key(in);
         if (RAY_IS_ERR(values)) { no = values; values = NULL; }
     }
+    if (!no) no = write_symbols(values, in->root);
     if (!no) {
         /* One flush for all files where the system has one, or each its own. */
         int tree = ray_file_sync_tree_begin(staging);

@@ -1,0 +1,35 @@
+Subject: Take back what was added to a symbol file when the disk is full
+Files: src/table/domain.c
+
+When texts cannot be added to a symbol file, the engine cuts it to the length it had.
+It did so through the stream that had failed. That still had the bytes it could not
+write, so moving in the file tried to write them, failed again, and nothing was cut.
+Then a process that had the table open took the file for a damaged one, and could
+neither open the table again nor write to it, also after there was room on the disk.
+Now the file is cut through a new stream.
+
+diff --git a/src/table/domain.c b/src/table/domain.c
+--- a/src/table/domain.c
++++ b/src/table/domain.c
+@@ -4394,13 +4394,18 @@
+     /* Failed before the count: the file goes back to what it was, the old
+      * count over the old records and the new bytes cut (best effort), so a
+      * retry finds it at its persisted size. */
+-    if (err != RAY_OK && !counted)
+-        cut = dom_fseek(f, 4) && fwrite(&disk_count, 8, 1, f) == 1 && dom_ftruncate(f, (int64_t)disk_end);
++    if (err != RAY_OK && !counted) {
++        /* Through a new stream: this one can still have the bytes that it could
++         * not write, and every later call on it tries, and fails, again. */
++        (void)fclose(f);
++        f = fopen(dom->path, "rb+");
++        cut = f && dom_fseek(f, 4) && fwrite(&disk_count, 8, 1, f) == 1 && dom_ftruncate(f, (int64_t)disk_end);
++    }
+     /* start writing the new records back now, so a later durable flush
+      * waits for little */
+     if (err == RAY_OK && !durable)
+         ray_file_writeback_start(fileno(f), (int64_t)disk_end, (int64_t)(size - disk_end));
+-    if (fclose(f) != 0 && err == RAY_OK) err = RAY_ERR_IO;
++    if (f && fclose(f) != 0 && err == RAY_OK) err = RAY_ERR_IO;
+     /* The directory entry changes only when the file is made: synced once,
+      * by the first durable flush after a non-durable or a new file's. */
+     if (err == RAY_OK && durable) {

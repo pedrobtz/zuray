@@ -836,6 +836,17 @@ Writing:
   to the disk, and then moves them in. Until the last one is in, the record lists
   them as pending. A reader waits as long as the writer lives, and refuses the
   table if the writer is gone. Writing these dates again mends it.
+- **This holds when the disk is full, a write fails, R is killed or the power is
+  cut**, at any step (2026-12-30, `tests/c/test_store.c`). For that every new name is
+  flushed in the directory that it is in. And the symbol file, which also belongs to the
+  table that is there already, is complete and flushed before any other file is written:
+  the engine wrote it without a flush, and a power cut then lost the old table. A symbol
+  file that cannot grow is cut back to what it was, so that the session can go on
+  (patch 0017).
+- **What such an end leaves.** The error of a last flush that fails comes although the
+  new table is there. When R is killed in the first write of a splayed table, its files
+  stay, and writing there is refused until they are deleted. A disk that says a file is
+  flushed when it is not can lose a table, and so can a network drive: neither is tested.
 - **Ctrl-C is heard until the moving begins**, and then waits for its end.
 - **One process writes at a time**, by a lock of the file `.zuray.lock` or of the
   engine's `.write.lock`. The second gets an error. It asks for the first lock for a
