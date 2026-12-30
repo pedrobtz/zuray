@@ -90,19 +90,27 @@ ray_filter(rt, Qty >= 75) |>
 ```
 
 [`ray_group()`](https://pedrobtz.github.io/zuray/reference/ray_group.md)
-gives one row for each group, in no particular order.
+gives one row for each group, in no particular order, so sort them if it
+matters.
 [`ray_pivot()`](https://pedrobtz.github.io/zuray/reference/ray_pivot.md)
 puts the groups side by side.
 
 ``` r
 
-ray_group(rt, .by = "Symbol", qty = sum(Qty), price = mean(Price)) |>
+ray_group(rt, .by = "Symbol", value = sum(Price * Qty), price = mean(Price)) |>
   ray_arrange(Symbol) |>
   ray_collect()
-#>   Symbol qty price
-#> 1    AAA 300 10.15
-#> 2    BBB 125 20.20
+#>   Symbol  value price
+#> 1    AAA 3050.0 10.15
+#> 2    BBB 2522.5 20.20
 ```
+
+The sum of a column of integers, such as `sum(Qty)`, has 64 bits,
+because it can be too large for an integer of R. R shows such numbers
+only with the [zuint](https://pedrobtz.github.io/zuint/) package, and
+zuray warns when it is not there. zuint is not on CRAN; the
+[README](https://pedrobtz.github.io/zuray/#installation) says where it
+is.
 
 [`ray_join()`](https://pedrobtz.github.io/zuray/reference/ray_join.md)
 adds the columns of another table. A left join keeps the trades that
@@ -225,12 +233,12 @@ list.files(dir)
 #> [1] "Price"  "Qty"    "Symbol" "Time"
 
 ray_open(dir) |>
-  ray_group(.by = "Symbol", qty = sum(Qty)) |>
+  ray_group(.by = "Symbol", trades = n(), high = max(Price)) |>
   ray_arrange(Symbol) |>
   ray_collect()
-#>   Symbol qty
-#> 1    AAA 300
-#> 2    BBB 125
+#>   Symbol trades high
+#> 1    AAA      2 10.2
+#> 2    BBB      2 20.3
 ```
 
 With `partition_by`, the rows of each date have a directory of their
@@ -263,6 +271,22 @@ its classes, time zones and levels.
 
 ## Where next
 
-The [reference
-index](https://pedrobtz.github.io/zuray/reference/index.html) lists
-every function.
+- [`?ray_filter`](https://pedrobtz.github.io/zuray/reference/ray_filter.md)
+  and
+  [`?ray_group`](https://pedrobtz.github.io/zuray/reference/ray_group.md)
+  list the functions that an expression can use, and where an answer
+  differs from R’s.
+- [`?ray_table`](https://pedrobtz.github.io/zuray/reference/ray_table.md)
+  has the type that each class of R gets in the engine, and how the
+  [zutempo](https://pedrobtz.github.io/zutempo/) package keeps times
+  exact to the nanosecond.
+- [`?ray_open`](https://pedrobtz.github.io/zuray/reference/ray_open.md)
+  says which files are checked, and what happens to an open table when
+  its files change.
+- The
+  [benchmark](https://pedrobtz.github.io/zuray/articles/benchmark.html)
+  compares zuray with data.table and DuckDB, and shows where another
+  package is faster.
+- The [reference
+  index](https://pedrobtz.github.io/zuray/reference/index.html) lists
+  every function.

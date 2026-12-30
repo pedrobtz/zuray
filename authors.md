@@ -13,13 +13,12 @@ Source:
 [`DESCRIPTION`](https://github.com/pedrobtz/zuray/blob/main/DESCRIPTION)
 
 Baltazar P (2026). *zuray: Interface to the 'Rayforce' Columnar
-Database*. R package version 0.0.0.9000,
-<https://pedrobtz.github.io/zuray/>.
+Database*. R package version 0.1.0, <https://pedrobtz.github.io/zuray/>.
 
     @Manual{,
       title = {zuray: Interface to the 'Rayforce' Columnar Database},
       author = {Pedro Baltazar},
       year = {2026},
-      note = {R package version 0.0.0.9000},
+      note = {R package version 0.1.0},
       url = {https://pedrobtz.github.io/zuray/},
     }

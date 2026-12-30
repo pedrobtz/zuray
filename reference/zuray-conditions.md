@@ -49,7 +49,12 @@ to the top level unless something catches it.
 `zuray_zuint_warning` says that a result holds 64-bit integers and the
 zuint package, which R needs to show them, is not installed.
 `zuray_zutempo_warning` says the same of zutempo's times and the zutempo
-package.
+package. Neither package is on CRAN. This installs both:
+
+    install.packages(
+      c("zuint", "zutempo"),
+      repos = c("https://pedrobtz.r-universe.dev", "https://cloud.r-project.org")
+    )
 
 ## Examples
 

@@ -1,8 +1,8 @@
 # Changelog
 
-## zuray 0.0.0.9000
+## zuray 0.1.0
 
-- Initial CRAN submission.
+- First release.
 
 - [`ray_table()`](https://pedrobtz.github.io/zuray/reference/ray_table.md)
   copies a data frame into the engine and
@@ -13,8 +13,8 @@
 - [`ray_eval()`](https://pedrobtz.github.io/zuray/reference/ray_eval.md)
   runs Rayfall source in the engine. Ctrl-C stops it. R values can be
   given names for the source to use:
-  `ray_eval("(sum x)", x = c(1.5, 2))`. Results come back as vectors and
-  data frames, with 64-bit integers as zuint’s `int64`.
+  `ray_eval("(sum x)", x = c(1.5, 2))`. Vectors and tables come back as
+  vectors and data frames, with 64-bit integers as zuint’s `int64`.
 
 - [`ray_filter()`](https://pedrobtz.github.io/zuray/reference/ray_filter.md),
   [`ray_select()`](https://pedrobtz.github.io/zuray/reference/ray_filter.md)
@@ -54,11 +54,15 @@
 
 - [`ray_window_join()`](https://pedrobtz.github.io/zuray/reference/ray_window_join.md)
   adds aggregates of the rows of another table in a window around each
-  row’s time. Both ends of the window are included, to the nanosecond.
+  row’s time, those of
+  [`ray_group()`](https://pedrobtz.github.io/zuray/reference/ray_group.md)
+  but for [`median()`](https://rdrr.io/r/stats/median.html). Both ends
+  of the window are included, to the nanosecond.
 
-- The dates and times of the zutempo package go in and come back to the
-  nanosecond. `times = "zutempo"` in
+- The dates and times of the zutempo package go in and come back without
+  rounding, or are an error. `times = "zutempo"` in
   [`ray_eval()`](https://pedrobtz.github.io/zuray/reference/ray_eval.md),
+  [`ray_collect()`](https://pedrobtz.github.io/zuray/reference/ray_collect.md),
   [`as.data.frame()`](https://rdrr.io/r/base/as.data.frame.html) and
   `as_tibble()` reads any result’s times as them.
 
@@ -67,9 +71,10 @@
   directory for each date with `partition_by`.
   [`ray_open()`](https://pedrobtz.github.io/zuray/reference/ray_open.md)
   opens it in another session without loading it, and every verb works
-  on it. All that R knows of a column comes back: levels, time zones,
-  units and classes. A damaged file is a `zuray_store_error`. Rayforce
-  can read these tables, and zuray those of Rayforce.
+  on it. A column comes back with its levels, time zone, units and
+  class. A file that is missing, cut off or points outside itself is a
+  `zuray_store_error`. Rayforce can read these tables, and zuray those
+  of Rayforce that have no compressed columns, lists or links.
 
 - [`ray_set_threads()`](https://pedrobtz.github.io/zuray/reference/ray_runtime_info.md)
   sets how many threads the engine uses, and

@@ -1,11 +1,31 @@
 # zuray
 
-The goal of zuray is to …
+zuray is an R package that runs [Rayforce](https://rayforcedb.com/), a
+columnar database written in C, inside your R session.
+
+- It keeps tables on disk as kdb+ does, with a file for each column and
+  a directory for each date. A query on such a table reads only the
+  parts that it needs.
+- It joins by time: each trade with the latest quote up to then, or with
+  a summary of all quotes in a window around it.
+- You write queries as R expressions, and `NA` means in them what it
+  means in R.
+- The engine is included, and no other package is required.
 
 ## Installation
 
-You can install the development version of zuray from
-[GitHub](https://github.com/) with:
+zuray is not on CRAN. Once it is on
+[r-universe](https://pedrobtz.r-universe.dev), this installs it:
+
+``` r
+
+install.packages(
+  "zuray",
+  repos = c("https://pedrobtz.r-universe.dev", "https://cloud.r-project.org")
+)
+```
+
+The version on GitHub compiles the engine, which takes a few minutes:
 
 ``` r
 
@@ -13,66 +33,130 @@ You can install the development version of zuray from
 pak::pak("pedrobtz/zuray")
 ```
 
-## Example
+Two packages are optional, and are on the same r-universe:
+[zuint](https://pedrobtz.github.io/zuint/), which R needs to show 64-bit
+integers, and [zutempo](https://pedrobtz.github.io/zutempo/), for times
+that are exact to the nanosecond.
 
-This is a basic example which shows you how to solve a common problem:
+## Usage
+
+[`ray_asof_join()`](https://pedrobtz.github.io/zuray/reference/ray_asof_join.md)
+gives each trade the quote that was in force at its time.
 
 ``` r
 
 library(zuray)
-## basic example code
+
+start <- as.POSIXct("2026-01-05 09:30:00", tz = "UTC")
+trades <- data.frame(
+  symbol = c("AAA", "BBB", "AAA"),
+  time = start + c(1, 2, 5),
+  price = c(10.1, 20.3, 10.2)
+)
+quotes <- data.frame(
+  symbol = c("AAA", "BBB", "AAA", "AAA"),
+  time = start + c(0, 1, 4, 6),
+  bid = c(10.0, 20.2, 10.1, 10.3)
+)
+
+ray_asof_join(
+  ray_table(trades), ray_table(quotes),
+  on = "symbol", by_time = "time"
+) |>
+  ray_collect()
+#>   symbol                time price  bid
+#> 1    AAA 2026-01-05 09:30:01  10.1 10.0
+#> 2    BBB 2026-01-05 09:30:02  20.3 20.2
+#> 3    AAA 2026-01-05 09:30:05  10.2 10.1
 ```
+
+A table on disk goes into the same join:
+[`ray_open()`](https://pedrobtz.github.io/zuray/reference/ray_open.md)
+opens one without loading it. zuray also filters, sorts, groups, joins
+by equal keys and makes wide tables, and [Get
+started](https://pedrobtz.github.io/zuray/articles/zuray.html) shows
+each of these.
+
+## Learn more
+
+- [Get started](https://pedrobtz.github.io/zuray/articles/zuray.html)
+  takes a few trades through queries, joins and a table on disk.
+- [Benchmark](https://pedrobtz.github.io/zuray/articles/benchmark.html)
+  compares zuray with data.table and DuckDB, and says where each is
+  faster.
+- [Write a table to
+  disk](https://pedrobtz.github.io/zuray/reference/ray_write_splayed.html)
+  explains how tables are stored, and what happens when a write fails.
+- The [reference](https://pedrobtz.github.io/zuray/reference/index.html)
+  lists every function.
+
+For filters, sorting and joins by equal keys on data that is already in
+R, [data.table](https://CRAN.R-project.org/package=data.table) is
+faster.
 
 # Package index
 
-## All functions
+## Data in and out
 
-- [`ray_asof_join()`](https://pedrobtz.github.io/zuray/reference/ray_asof_join.md)
-  : Match each row to the latest earlier one
+Copy a data frame into the engine and back, and run a query.
+
+- [`ray_table()`](https://pedrobtz.github.io/zuray/reference/ray_table.md)
+  [`as.data.frame(`*`<zuray_table>`*`)`](https://pedrobtz.github.io/zuray/reference/ray_table.md)
+  [`as_tibble(`*`<zuray_table>`*`)`](https://pedrobtz.github.io/zuray/reference/ray_table.md)
+  : Data frames in the engine
 - [`ray_collect()`](https://pedrobtz.github.io/zuray/reference/ray_collect.md)
   [`ray_explain()`](https://pedrobtz.github.io/zuray/reference/ray_collect.md)
   [`as.data.frame(`*`<zuray_query>`*`)`](https://pedrobtz.github.io/zuray/reference/ray_collect.md)
   [`as_tibble(`*`<zuray_query>`*`)`](https://pedrobtz.github.io/zuray/reference/ray_collect.md)
   : Run a query, or see it
-- [`ray_eval()`](https://pedrobtz.github.io/zuray/reference/ray_eval.md)
-  : Run Rayfall source
+
+## Rows and columns
+
 - [`ray_filter()`](https://pedrobtz.github.io/zuray/reference/ray_filter.md)
   [`ray_select()`](https://pedrobtz.github.io/zuray/reference/ray_filter.md)
   [`ray_arrange()`](https://pedrobtz.github.io/zuray/reference/ray_filter.md)
   : Choose rows, columns and their order
+
+## Groups
+
 - [`ray_group()`](https://pedrobtz.github.io/zuray/reference/ray_group.md)
   : Aggregate groups of rows
-- [`ray_join()`](https://pedrobtz.github.io/zuray/reference/ray_join.md)
-  : Join two tables
-- [`ray_open()`](https://pedrobtz.github.io/zuray/reference/ray_open.md)
-  : Open a table on disk
 - [`ray_pivot()`](https://pedrobtz.github.io/zuray/reference/ray_pivot.md)
   : Put groups side by side
+
+## Joins
+
+- [`ray_asof_join()`](https://pedrobtz.github.io/zuray/reference/ray_asof_join.md)
+  : Match each row to the latest earlier one
+- [`ray_window_join()`](https://pedrobtz.github.io/zuray/reference/ray_window_join.md)
+  : Aggregate the rows around a time
+- [`ray_join()`](https://pedrobtz.github.io/zuray/reference/ray_join.md)
+  : Join two tables
+
+## Tables on disk
+
+- [`ray_write_splayed()`](https://pedrobtz.github.io/zuray/reference/ray_write_splayed.md)
+  : Write a table to disk
+- [`ray_open()`](https://pedrobtz.github.io/zuray/reference/ray_open.md)
+  : Open a table on disk
+
+## The engine
+
+Run its own language, set its threads, and handle its errors.
+
+- [`ray_eval()`](https://pedrobtz.github.io/zuray/reference/ray_eval.md)
+  : Run Rayfall source
 - [`ray_runtime_info()`](https://pedrobtz.github.io/zuray/reference/ray_runtime_info.md)
   [`ray_set_threads()`](https://pedrobtz.github.io/zuray/reference/ray_runtime_info.md)
   : The engine: its version, threads and memory
-- [`ray_table()`](https://pedrobtz.github.io/zuray/reference/ray_table.md)
-  [`as.data.frame(`*`<zuray_table>`*`)`](https://pedrobtz.github.io/zuray/reference/ray_table.md)
-  [`as_tibble(`*`<zuray_table>`*`)`](https://pedrobtz.github.io/zuray/reference/ray_table.md)
-  : Data frames in the engine
-- [`ray_window_join()`](https://pedrobtz.github.io/zuray/reference/ray_window_join.md)
-  : Aggregate the rows around a time
-- [`ray_write_splayed()`](https://pedrobtz.github.io/zuray/reference/ray_write_splayed.md)
-  : Write a table to disk
 - [`zuray-conditions`](https://pedrobtz.github.io/zuray/reference/zuray-conditions.md)
   : Conditions zuray signals
 
 # Articles
 
-### All vignettes
+### Concepts
 
 - [Benchmark against data.table and
   DuckDB](https://pedrobtz.github.io/zuray/articles/benchmark.md):
 
   Where zuray is fast, and where another package is the better choice.
-
-- [Get started with
-  zuray](https://pedrobtz.github.io/zuray/articles/zuray.md):
-
-  Group, join and store a small table of trades with the Rayforce
-  engine.
