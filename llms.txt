@@ -82,17 +82,16 @@ each of these.
 - [Get started](https://pedrobtz.github.io/zuray/articles/zuray.html)
   takes a few trades through queries, joins and a table on disk.
 - [Benchmark](https://pedrobtz.github.io/zuray/articles/benchmark.html)
-  compares zuray with data.table and DuckDB, and says where each is
-  faster.
+  compares zuray with data.table, DuckDB and zutable, and says where
+  each is faster.
 - [Write a table to
   disk](https://pedrobtz.github.io/zuray/reference/ray_write_splayed.html)
   explains how tables are stored, and what happens when a write fails.
 - The [reference](https://pedrobtz.github.io/zuray/reference/index.html)
   lists every function.
 
-For filters, sorting and joins by equal keys on data that is already in
-R, [data.table](https://CRAN.R-project.org/package=data.table) is
-faster.
+For sorting, and for joins by equal keys on data that is already in R,
+[data.table](https://CRAN.R-project.org/package=data.table) is faster.
 
 # Package index
 
@@ -156,7 +155,7 @@ Run its own language, set its threads, and handle its errors.
 
 ### Concepts
 
-- [Benchmark against data.table and
-  DuckDB](https://pedrobtz.github.io/zuray/articles/benchmark.md):
+- [Benchmark against data.table, DuckDB and
+  zutable](https://pedrobtz.github.io/zuray/articles/benchmark.md):
 
   Where zuray is fast, and where another package is the better choice.
