@@ -23,7 +23,7 @@ Its branches are throwaway; Stage 1 rebuilds the work properly.
 | 7 | [On-disk store](#stage-7--on-disk-store) | full | [#9](https://github.com/pedrobtz/zuray/issues/9) | [#32](https://github.com/pedrobtz/zuray/pull/32) | 2026-12-30 |
 | 8 | [Assurance](#stage-8--assurance) | quick | [#10](https://github.com/pedrobtz/zuray/issues/10) | [#35](https://github.com/pedrobtz/zuray/pull/35) | 2026-12-30 |
 | 9 | [Full CI](#stage-9--full-ci) | full | [#11](https://github.com/pedrobtz/zuray/issues/11) | [#36](https://github.com/pedrobtz/zuray/pull/36), [#37](https://github.com/pedrobtz/zuray/pull/37), [#38](https://github.com/pedrobtz/zuray/pull/38) | 2026-12-30 |
-| 10 | [v0.1.0 readiness](#stage-10--v010-readiness) | full | [#12](https://github.com/pedrobtz/zuray/issues/12) | | |
+| 10 | [v0.1.0 readiness](#stage-10--v010-readiness) | full | [#12](https://github.com/pedrobtz/zuray/issues/12) | [#39](https://github.com/pedrobtz/zuray/pull/39) | 2026-12-30 |
 | 11 | [Review](#stage-11--review) | full | [#13](https://github.com/pedrobtz/zuray/issues/13) | | |
 
 ## Stage 0 — Package identity
@@ -800,6 +800,20 @@ read.
 - A full-profile run is green on the merge commit.
 
 **Design.** [§11](design.md#11-acceptance-criteria-for-v010).
+
+**What was found** (2026-12-30).
+
+- `pak`, which most of the shared workflows install with, does not read
+  `Additional_repositories`. Some of them run nothing of ours before that. So
+  `.Rprofile` adds the r-universe to the repositories of an R session that starts in the
+  package's directory. CI has the released zuint and zutempo now, and no longer their
+  `main`, which settles the deviation of Stage 3b.
+- The nosuggests check had not been turned on. It is now, and `tests/testthat.R` runs
+  nothing where testthat is not installed.
+- The vignette printed wrong numbers, with a warning, where zuint is not installed. Its
+  results have no 64-bit integers now.
+- The installed size on Linux is debug information
+  ([design §4.1](design.md#41-vendoring)).
 
 ## Stage 11 — Review
 

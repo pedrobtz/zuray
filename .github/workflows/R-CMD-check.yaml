@@ -39,6 +39,9 @@ jobs:
          {"os": "windows-latest", "r": "devel"},
          {"os": "ubuntu-latest", "r": "release"},
          {"os": "ubuntu-latest", "r": "oldrel-1"}]
+      # The examples without the suggested packages, on CRAN's Fedora compiler. testthat
+      # is one of them, so no test runs there. Full profile only.
+      nosuggests: true
       # The vendored engine is 122 C files.
       env: |
         MAKEFLAGS=-j4

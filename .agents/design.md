@@ -161,12 +161,19 @@ tag, the commit, a digest of the files taken and the patches applied (D17).
 `tools/verify-vendor` rebuilds the tree from upstream and compares.
 
 v3.6.0 needs the same kinds of patch as v3.0.2 and carries two more
-releases of fixes. It is about 347,000 lines, against 240,000. The spike's
-source package is 4 MB. Installed, it takes 6.1 MB on Windows, 6.8 MB on
-macOS and 30.2 MB on Linux. The Linux size is debug information: R compiles
-with `-g` there and keeps it in the library, 24 MB of it (measured 2026-12-29;
-without it the library is 7.4 MB). `R CMD check` reports the size as INFO, not
-as a NOTE, so nothing is done about it.
+releases of fixes. It is about 347,000 lines, against 240,000. Installed, the
+package takes 6.7 MB on Windows, 7.4 MB on macOS and 31.0 MB on Linux (CI,
+2026-12-30, at 50d9204). The compiled library is nearly all of it: 6.1, 6.7 and
+30.3 MB. The Linux size is debug information: R is set up there to compile with
+`-g`, and the library keeps it, some 23 MB. Without it the library was 7.4 MB
+(2026-12-29), and in the clang23 container, whose R compiles without `-g`, it is
+7.0 MB. The rest is the engine's code. `R CMD check` reports the size as INFO, not
+as a NOTE.
+
+It stays as it is. R's checks allow no `-g0` in `src/Makevars`. A rule there that
+strips the library would take away the line numbers that valgrind and the
+sanitizers report. Who wants a small library sets `_R_SHLIB_STRIP_=true`, or runs
+`R CMD INSTALL --strip`.
 
 The networking can be left out, but `ops/system.c` and others still refer
 to it. One small file of stubs, `src/zuray_net.c`, supplies the missing
@@ -986,9 +993,10 @@ past patches that upstream could accept.
   `bit64`'s `integer64` (§6). Its arithmetic is exact once the result is in R,
   and it still inherits `integer64` for packages that know only that. `zuint`
   is in `Suggests`, so nothing depends on it, and the class does not either. It
-  is not on CRAN yet: `Remotes` finds it for CI, and
-  `Additional_repositories` names <https://pedrobtz.r-universe.dev>, where
-  users get it.
+  is not on CRAN yet, and nor is zutempo: `Additional_repositories` names
+  <https://pedrobtz.r-universe.dev>, where users and CI get both. Since Stage 10
+  (2026-12-30) there is no `Remotes`. `pak`, which CI uses, does not read
+  `Additional_repositories`, so `.Rprofile` adds that repository.
 - **D19 (maintainer, 2026-12-29).** zutempo's `instant`, `plain_date`,
   `plain_time` and `duration` go in and out exactly, and `times = "zutempo"`
   reads any result as them (§6.1). Base R's types stay the default, and are

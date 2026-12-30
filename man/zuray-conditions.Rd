@@ -39,7 +39,13 @@ the top level unless something catches it.
 \code{zuray_zuint_warning} says that a result holds 64-bit integers and the zuint
 package, which R needs to show them, is not installed.
 \code{zuray_zutempo_warning} says the same of zutempo's times and the zutempo
-package.
+package. Neither package is on CRAN. This installs both:
+
+\if{html}{\out{<div class="sourceCode r">}}\preformatted{install.packages(
+  c("zuint", "zutempo"),
+  repos = c("https://pedrobtz.r-universe.dev", "https://cloud.r-project.org")
+)
+}\if{html}{\out{</div>}}
 }
 \examples{
 tryCatch(ray_eval("(+ 1 'a)"), zuray_engine_error = function(e) e$code)

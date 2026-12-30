@@ -1,6 +1,6 @@
 Package: zuray
 Title: Interface to the 'Rayforce' Columnar Database
-Version: 0.0.0.9000
+Version: 0.1.0
 Authors@R: c(
     person("Pedro", "Baltazar", email = "pedrobtz@gmail.com",
            role = c("aut", "cre", "cph")),
@@ -21,7 +21,10 @@ Copyright: file inst/COPYRIGHTS
 URL: https://pedrobtz.github.io/zuray/, https://github.com/pedrobtz/zuray
 BugReports: https://github.com/pedrobtz/zuray/issues
 Encoding: UTF-8
+Language: en-GB
 Roxygen: list(markdown = TRUE)
+Depends: 
+    R (>= 4.1.0)
 Suggests: 
     bit64,
     callr,
@@ -36,9 +39,6 @@ Suggests:
     withr,
     zuint,
     zutempo (>= 0.1.0)
-Remotes: 
-    pedrobtz/zuint,
-    pedrobtz/zutempo
 Additional_repositories: https://pedrobtz.r-universe.dev
 Config/testthat/edition: 3
 VignetteBuilder: knitr

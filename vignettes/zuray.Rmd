@@ -69,14 +69,20 @@ ray_filter(rt, Qty >= 75) |>
   ray_collect()
 ```
 
-`ray_group()` gives one row for each group, in no particular order.
-`ray_pivot()` puts the groups side by side.
+`ray_group()` gives one row for each group, in no particular order, so sort them if
+it matters. `ray_pivot()` puts the groups side by side.
 
 ```{r}
-ray_group(rt, .by = "Symbol", qty = sum(Qty), price = mean(Price)) |>
+ray_group(rt, .by = "Symbol", value = sum(Price * Qty), price = mean(Price)) |>
   ray_arrange(Symbol) |>
   ray_collect()
 ```
+
+The sum of a column of integers, such as `sum(Qty)`, has 64 bits, because it can be
+too large for an integer of R. R shows such numbers only with the
+[zuint](https://pedrobtz.github.io/zuint/) package, and zuray warns when it is not
+there. zuint is not on CRAN; the
+[README](https://pedrobtz.github.io/zuray/#installation) says where it is.
 
 `ray_join()` adds the columns of another table. A left join keeps the trades that
 have no match.
@@ -156,7 +162,7 @@ ray_write_splayed(rt, dir)
 list.files(dir)
 
 ray_open(dir) |>
-  ray_group(.by = "Symbol", qty = sum(Qty)) |>
+  ray_group(.by = "Symbol", trades = n(), high = max(Price)) |>
   ray_arrange(Symbol) |>
   ray_collect()
 ```
@@ -186,5 +192,14 @@ zones and levels.
 
 ## Where next
 
-The [reference index](https://pedrobtz.github.io/zuray/reference/index.html)
-lists every function.
+- `?ray_filter` and `?ray_group` list the functions that an expression can use, and
+  where an answer differs from R's.
+- `?ray_table` has the type that each class of R gets in the engine, and how the
+  [zutempo](https://pedrobtz.github.io/zutempo/) package keeps times exact to the
+  nanosecond.
+- `?ray_open` says which files are checked, and what happens to an open table when
+  its files change.
+- The [benchmark](https://pedrobtz.github.io/zuray/articles/benchmark.html) compares
+  zuray with data.table and DuckDB, and shows where another package is faster.
+- The [reference index](https://pedrobtz.github.io/zuray/reference/index.html) lists
+  every function.
