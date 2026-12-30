@@ -4,9 +4,9 @@
 \name{zuray-package}
 \alias{zuray}
 \alias{zuray-package}
-\title{zuray: As-of Joins and Splayed Tables with the 'Rayforce' Engine}
+\title{zuray: Interface to the 'Rayforce' Columnar Database}
 \description{
-Embeds the 'Rayforce' columnar analytics engine \url{https://github.com/RayforceDB/rayforce} for work with time-stamped tables. Data frames are copied into and out of the engine. Tables can be stored on disk, splayed by column and partitioned by date in the manner of 'kdb+', then opened with memory mapping and queried without reading them into R first. Joins include as-of and window joins, for example to match each trade with the latest quote at or before its time.
+Embeds 'Rayforce' \url{https://rayforcedb.com/}, a columnar database for analytics and time series, written in C with no dependencies. Functions that can be chained filter, sort, group, join and reshape data frames and tables stored on disk. Joins by time match each row to the latest earlier one, such as a trade to its last quote, or summarise the rows in a time window around it. Stored tables can be partitioned by date as in 'kdb+', and are queried through memory mapping, without first being read into R.
 }
 \seealso{
 Useful links:
