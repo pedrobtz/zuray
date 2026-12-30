@@ -27,6 +27,7 @@ static char home[PATH];
 /* What the processes of a test tell each other. */
 static struct {
     int calls;
+    int left_open;               /* files of the write that it did not close */
     char last[1200];             /* the call with the fault */
     char error[200], state[600]; /* the write's, or "", and what the store has then */
     char files[8000];            /* and which files */
@@ -57,6 +58,7 @@ typedef struct {
     int parted;
     const char *before, *after; /* Rayfall */
     const char *old, *new;      /* what the store holds: the column x, s and t */
+    const char *empty;          /* a directory for a partition with nothing in it */
 } write_test;
 
 #define TEXTS_1 "[\"x\" \"longer than twelve bytes\" \"y\"]"
@@ -74,6 +76,11 @@ static const write_test splayed_over = {
 static const write_test parted_new = {
     1, NULL, "(table [d x s t] (list [2024.01.03 2024.01.02] [10 20] ['c 'a] " TEXTS_2 "))",
     "none", "2024.01.02 2024.01.03: [20 10] [a c] [\"another of more than twelve\" \"z\"]",
+};
+static const write_test parted_empty = {
+    1, NULL, "(table [d x s t] (list [2024.01.03 2024.01.02] [10 20] ['c 'a] " TEXTS_2 "))",
+    "error: 2024.01.02: the list of columns is missing ()",
+    "2024.01.02 2024.01.03: [20 10] [a c] [\"another of more than twelve\" \"z\"]", "2024.01.02",
 };
 static const write_test parted_add = {
     1, "(table [d x s t] (list [2024.01.02 2024.01.01 2024.01.02] [1 2 3] ['a 'b 'a] " TEXTS_1 "))",
@@ -237,8 +244,16 @@ static void limit_files(const job *in, int on)
     if (setrlimit(RLIMIT_FSIZE, &now) != 0) _exit(4);
 }
 
+static int open_files(void)
+{
+    int n = 0;
+    for (int fd = 0; fd < 256; fd++) n += fcntl(fd, F_GETFD) != -1;
+    return n;
+}
+
 static void write_store(const job *in, disk_fault fault, char *error)
 {
+    int before = open_files();
     ray_t *t = ray_eval_str(in->table), *no;
     if (in->parted) {
         static int32_t found[ZURAY_DAYS];
@@ -259,6 +274,7 @@ static void write_store(const job *in, disk_fault fault, char *error)
         no = zuray_write_splayed(t, in->root, 1, (zuray_bytes){in->record, strlen(in->record)});
     }
     drop(t);
+    told->left_open += open_files() - before;
     error[0] = '\0';
     if (!no) return;
     snprintf(error, sizeof told->error, "%s: %s", ray_err_code(no), ray_err_msg(no) ? ray_err_msg(no) : "");
@@ -338,6 +354,11 @@ static void check_writes(const write_test *test, disk_fault fault, int one_flush
     } else {
         strcpy(old, test->old);
     }
+    if (test->empty) {
+        char dir[PATH + 64];
+        snprintf(dir, sizeof dir, "%s/%s/t", base, test->empty);
+        ray_mkdir_p(dir);
+    }
     snprintf(new, sizeof new, "%s (new)", test->new);
     int bad = failures, ends = 0, cuts = 0;
 #define SEEN(cond) \
@@ -354,7 +375,7 @@ static void check_writes(const write_test *test, disk_fault fault, int one_flush
     char root[PATH + 32], chosen[1200] = "";
     int calls = 0, at = 0, lose = 0;
     snprintf(root, sizeof root, "%s/clean", home);
-    if (test->before) copy_dir(base, root);
+    if (is_dir(base)) copy_dir(base, root);
     list(base, "", first, sizeof first);
     job this = again;
     this.root = root;
@@ -372,7 +393,7 @@ static void check_writes(const write_test *test, disk_fault fault, int one_flush
     for (at = 1; at <= calls + (fault == DISK_LOSES) && failures < bad + 8; at += step ? atoi(step) : 1) {
         for (lose = 0; ; lose++) {
             snprintf(root, sizeof root, "%s/%d-%d", home, at, lose);
-            if (test->before) copy_dir(base, root);
+            if (is_dir(base)) copy_dir(base, root);
             this.at = at;
             this.lose = lose;
             this.same = fault < DISK_STOPS && at % 2;
@@ -382,13 +403,16 @@ static void check_writes(const write_test *test, disk_fault fault, int one_flush
             if (status == DISK_NO_DIR) { ray_splay_remove_tree(root); break; }
             if (!this.same) apart(mend, &this);
             const char *state = told->state;
-            int is_old = strcmp(state, old) == 0, is_new = strcmp(state, new) == 0;
+            /* An empty directory may go when nothing comes into it. */
+            int is_gone = test->empty && strcmp(state, "none") == 0;
+            int is_old = strcmp(state, old) == 0 || is_gone, is_new = strcmp(state, new) == 0;
             int is_cut = strcmp(state, "cut off") == 0, is_tidy = 1;
             cuts += is_cut;
             if (fault < DISK_STOPS) {
                 SEEN(status == 0);
                 SEEN(told->error[0] ? is_old || is_cut || (is_new && is_dir_flush(chosen)) : is_new);
-                SEEN(!is_old || strcmp(told->files, first) == 0);
+                SEEN(!is_old || strcmp(told->files, first) == 0 ||
+                     (is_gone && strncmp(told->files, first, strlen(told->files)) == 0));
                 /* The engine goes on when it cannot remove a file, which then stays. */
                 is_tidy = told->error[0] != '\0';
             } else {
@@ -404,6 +428,9 @@ static void check_writes(const write_test *test, disk_fault fault, int one_flush
                 apart(mend, &this);
             }
             SEEN(told->error_2[0] == '\0' && strcmp(told->state_2, new) == 0);
+            SEEN(told->left_open == 0);
+            /* A code alone, "io: ", says nothing to a reader. */
+            SEEN(!told->error[0] || told->error[strlen(told->error) - 1] != ' ');
             told->files[0] = '\0';
             list(root, "", told->files, sizeof told->files);
             SEEN(is_cut ? !strstr(told->files, "tmp") : !is_tidy || strcmp(told->files, is_new ? over : last) == 0);
@@ -420,8 +447,10 @@ static void check_writes(const write_test *test, disk_fault fault, int one_flush
 
 static void prepare(void)
 {
-    const char *tmp = getenv("TMPDIR");
+    /* Without links in it, for the engine has the symbol file's real path. */
+    char *tmp = realpath(getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp", NULL);
     snprintf(home, sizeof home, "%s/zuray_disk_%ld", tmp ? tmp : "/tmp", (long)getpid());
+    free(tmp);
     told = mmap(NULL, sizeof *told, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
     if (told == MAP_FAILED) exit(3);
     disk_last = told->last;
@@ -432,7 +461,7 @@ static void prepare(void)
 static void each_way(disk_fault fault)
 {
     prepare();
-    static const write_test *const tests[] = {&splayed_new, &splayed_over, &parted_new, &parted_add, &parted_over};
+    static const write_test *const tests[] = {&splayed_new, &splayed_over, &parted_new, &parted_empty, &parted_add, &parted_over};
     for (size_t i = 0; i < sizeof tests / sizeof *tests; i++)
         for (int one_flush = 0; one_flush <= tests[i]->parted; one_flush++)
             check_writes(tests[i], fault, one_flush);
@@ -473,12 +502,38 @@ static void write_to_a_file_that_cannot_grow(void)
     }
 }
 
+/* A row with a date that is not among the partitions is an error, not a row less, or one
+ * in another partition. The dates come from zuray_store_days(), so R never asks for it. */
+static void write_a_date_without_a_partition(void)
+{
+    prepare();
+    char root[PATH + 8], table[200];
+    snprintf(root, sizeof root, "%s/store", home);
+    mkdir(home, 0755);
+    static const int others[] = {DAY_1 - 1, DAY_1 + 1, -730485, -730486, ZURAY_DAYS - 730486, ZURAY_DAYS - 730485};
+    for (size_t i = 0; i < sizeof others / sizeof *others; i++) {
+        snprintf(table, sizeof table, "(table [d x] (list (as 'DATE [%d %d]) [1 2]))", DAY_1, others[i]);
+        ray_t *t = ray_eval_str(table);
+        CHECK(!RAY_IS_ERR(t));
+        ray_t *no = zuray_write_parted(&(zuray_partition_job){.table = t, .root = root, .name = "t", .n = 1,
+            .dirs = all_days, .days = (const int32_t[]){DAY_1}, .replace = 1, .pending = {"pending", 7},
+            .record = {"new", 3}});
+        CHECK(no && strcmp(ray_err_code(no), "range") == 0);
+        told->files[0] = '\0';
+        list(root, "", told->files, sizeof told->files);
+        CHECK(told->files[0] == '\0');
+        if (no) ray_error_free(no);
+        ray_release(t);
+    }
+    ray_splay_remove_tree(home);
+}
+
 int main(int argc, char **argv)
 {
     static const test_case cases[] = {
         CASE(write_with_a_failure), CASE(write_to_a_full_disk),
         CASE(write_that_is_killed), CASE(write_in_a_power_cut),
-        CASE(write_to_a_file_that_cannot_grow),
+        CASE(write_to_a_file_that_cannot_grow), CASE(write_a_date_without_a_partition),
     };
     return run_case(argc, argv, cases, sizeof cases / sizeof *cases);
 }

@@ -114,6 +114,7 @@ static void text_without_memory(void)
 {
     CHECK(!zuray_text_lost());
     CHECK(fwrite("abc", 1, SIZE_MAX, stdout) == 0);
+    CHECK(fwrite("abc", 2, SIZE_MAX / 2 + 1, stdout) == 0); /* 2 of these are 0 bytes */
     CHECK(zuray_text_lost());
     CHECK(!zuray_text_lost());
     CHECK(fputs("d", stdout) >= 0 && !zuray_text_lost());

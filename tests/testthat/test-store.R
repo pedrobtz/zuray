@@ -689,11 +689,14 @@ test_that("arguments are checked before anything is written", {
 
   # The years with four digits are the ones with a directory.
   for (bad in list(NA, -719529, 2932897)) {
-    df <- data.frame(on = .Date(c(0, bad, 0)), x = 1)
-    e <- tryCatch(ray_write_splayed(ray_table(df), dir, "on"), error = identity)
-    expect_s3_class(e, "zuray_value_error")
-    expect_identical(e$column, "on")
-    expect_identical(e$row, 2)
+    for (row in 1:3) {
+      df <- data.frame(on = .Date(replace(numeric(3), row, bad)), x = 1)
+      rt <- ray_table(df)
+      e <- tryCatch(ray_write_splayed(rt, dir, "on"), error = identity)
+      expect_s3_class(e, "zuray_value_error")
+      expect_identical(e$column, "on")
+      expect_equal(e$row, row)
+    }
   }
   expect_false(file.exists(dir))
 })

@@ -782,9 +782,7 @@ static ray_t *write_symbols(ray_t *values, const char *root)
         else if (v->type != RAY_SYM) continue;
         else if (!dom && !(dom = ray_sym_domain_open_or_create(path)))
             no = ray_error("io", "the symbol file cannot be read");
-        /* The first one is empty in each such file. */
-        else if (ray_sym_domain_count(dom) == 0 && ray_sym_domain_intern(dom, "", 0) != 0) no = no_memory();
-        else no = add_symbols(v, dom);
+        else no = add_symbols(v, dom); /* the engine makes the first one "" in each file */
     }
     if (!no && dom) {
         ray_err_t err = ray_sym_domain_flush_append(dom, true);
