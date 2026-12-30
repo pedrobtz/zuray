@@ -4617,6 +4617,17 @@ static bool asof_sort_rows(int64_t* restrict idx, int64_t* restrict tmp, int64_t
     return true;
 }
 
+/* A time column as 64-bit integers in the order of its values: its own cells, or
+ * a copy, which *hdr then owns.  NULL: no memory. */
+static int64_t* asof_time_i64(ray_t* col, int64_t n, ray_t** hdr) {
+    const void* data = ray_data(col);
+    int8_t t = col->type;
+    if (t == RAY_I64 || t == RAY_TIMESPAN || t == RAY_TIMESTAMP) return (int64_t*)data;
+    int64_t* v = (int64_t*)scratch_alloc(hdr, (size_t)n * sizeof(int64_t));
+    for (int64_t i = 0; v && i < n; i++) v[i] = read_time_i64(data, i, t, col->attrs);
+    return v;
+}
+
 static ray_t* exec_window_join_flat(ray_graph_t* g, ray_op_t* op,
                                ray_t* left_table, ray_t* right_table) {
     ray_op_ext_t* ext = find_ext(g, op->id);
@@ -4659,9 +4670,7 @@ static ray_t* exec_window_join_flat(ray_graph_t* g, ray_op_t* op,
         eq_syms[k] = ek->sym;
     }
 
-    /* Get time vectors — use int64 representation for comparison.
-     * TIME uses 4-byte i32 (ms), TIMESTAMP uses 8-byte i64 (ns).
-     * We expand to a temporary i64 array for uniform comparison. */
+    /* Get time vectors — each side read by its own type (asof_time_i64). */
     ray_t* lt_time_vec = ray_table_col(left_table, time_sym);
     ray_t* rt_time_vec = ray_table_col(right_table, time_sym);
     if ((lt_time_vec && RAY_IS_ERR(lt_time_vec)) ||
@@ -4676,37 +4685,22 @@ static ray_t* exec_window_join_flat(ray_graph_t* g, ray_op_t* op,
         scratch_free(eqbuf_hdr);
         return ray_error("schema", "window-join: a time key column is missing from its table");
     }
-    int8_t time_type = lt_time_vec->type;
-
-    /* Helper macro to read time value as int64_t regardless of storage type */
-    #define READ_TIME(vec, idx) \
-        ((time_type == RAY_TIME || time_type == RAY_DATE) \
-            ? (int64_t)((int32_t*)ray_data(vec))[(idx)] \
-            : ((int64_t*)ray_data(vec))[(idx)])
-
-    /* Time values as int64 for uniform comparison.  8-byte storage
-     * (TIMESTAMP / I64) aliases the column data directly; 4-byte storage
-     * (TIME / DATE) widens into a scratch copy. */
-    bool time_is_i64 = !(time_type == RAY_TIME || time_type == RAY_DATE);
-    ray_t* lt_time_hdr = NULL, *rt_time_hdr = NULL;
-    int64_t* lt_time;
-    int64_t* rt_time;
-    if (time_is_i64) {
-        lt_time = (int64_t*)ray_data(lt_time_vec);
-        rt_time = (int64_t*)ray_data(rt_time_vec);
-    } else {
-        lt_time = (int64_t*)scratch_alloc(&lt_time_hdr, (size_t)left_n * sizeof(int64_t));
-        rt_time = (int64_t*)scratch_alloc(&rt_time_hdr, (size_t)right_n * sizeof(int64_t));
-        if ((!lt_time && left_n > 0) || (!rt_time && right_n > 0)) {
-            if (lt_time_hdr) scratch_free(lt_time_hdr);
-            if (rt_time_hdr) scratch_free(rt_time_hdr);
-            scratch_free(eqbuf_hdr);
-            return ray_error("oom", NULL);
-        }
-        for (int64_t i = 0; i < left_n; i++) lt_time[i] = READ_TIME(lt_time_vec, i);
-        for (int64_t i = 0; i < right_n; i++) rt_time[i] = READ_TIME(rt_time_vec, i);
+    /* a side without rows can have lost its column's type, and needs none */
+    if (left_n > 0 && right_n > 0 &&
+        !join_times_comparable(lt_time_vec->type, rt_time_vec->type)) {
+        scratch_free(eqbuf_hdr);
+        return ray_error("type", "asof-join: a time of type %s on the left and %s on the right cannot be compared",
+                         ray_type_name(lt_time_vec->type), ray_type_name(rt_time_vec->type));
     }
-    #undef READ_TIME
+    ray_t* lt_time_hdr = NULL, *rt_time_hdr = NULL;
+    int64_t* lt_time = asof_time_i64(lt_time_vec, left_n, &lt_time_hdr);
+    int64_t* rt_time = asof_time_i64(rt_time_vec, right_n, &rt_time_hdr);
+    if ((!lt_time && left_n > 0) || (!rt_time && right_n > 0)) {
+        if (lt_time_hdr) scratch_free(lt_time_hdr);
+        if (rt_time_hdr) scratch_free(rt_time_hdr);
+        scratch_free(eqbuf_hdr);
+        return ray_error("oom", NULL);
+    }
 
     /* Get eq key vectors — stored as ray_t* for type-safe access.
      * lt_eq/rt_eq point into the eqbuf carve above (no separate alloc). */

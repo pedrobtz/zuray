@@ -1,0 +1,254 @@
+Subject: Read each time of an as-of or window join by its own type
+Files: src/ops/internal.h, src/ops/join.c, src/ops/query.c
+
+`asof-join`, and `window-join` with the tables first, widened a time of 32 bits
+only when the left one is a TIME or a DATE, and then both. Any other time was
+read as 64 bits: one of I32, I16 or U8 past the end of its column, which gave
+wrong rows in silence. A double was compared by its bits, whose order below 0
+is the other way round, and in `window-join1` by one byte of them. Now each
+side is read by its own type, and a double, or an F32, is mapped to an integer
+in the order of its value, -0 equal to 0 and a null before all others, as an
+integer's is. Two times whose integers count different things, such as a DATE
+and a TIMESTAMP, or a type that is no time, are an error: they gave wrong rows
+too. An integer still compares with the count of any time but a float.
+
+The join of two date-partitioned tables, one day after the other, sorts a day
+with `xasc`, which puts -0 before 0. So where the time is a float it is left to
+the join of the whole tables.
+
+`window-join` and `window-join1` read a column in partitions as if it was one
+vector. Now they make such a table whole first, as `asof-join` does.
+
+diff --git a/src/ops/internal.h b/src/ops/internal.h
+--- a/src/ops/internal.h
++++ b/src/ops/internal.h
+@@ -370,8 +370,42 @@ static inline int64_t read_col_i64(const void* data, i
+     }
+     default: /* RAY_BOOL, RAY_U8 */
+         return (int64_t)((const uint8_t*)data)[row];
++    }
++}
++
++/* A cell of a join's time column as an integer in the order of its values, with
++ * the null of every type below all others.  The bits of a float are in no such
++ * order below 0 and are turned there; -0 is 0. */
++static inline int64_t read_time_i64(const void* data, int64_t row,
++                                    int8_t type, uint8_t attrs) {
++    if (type == RAY_F64 || type == RAY_F32) {
++        double v = type == RAY_F64 ? ((const double*)data)[row] : (double)((const float*)data)[row];
++        int64_t b;
++        memcpy(&b, &v, sizeof b);
++        return v != v ? INT64_MIN : b < 0 ? INT64_MIN - b : b;
++    }
++    int64_t v = read_col_i64(data, row, type, attrs);
++    bool null = type == RAY_I16 ? v == INT16_MIN
++              : (type == RAY_I32 || type == RAY_DATE || type == RAY_TIME) && v == INT32_MIN;
++    return null ? INT64_MIN : v;
++}
++
++/* What those integers count: 1 a number, which is in the unit of whatever it is
++ * compared with, 2 a float, 3 days, 4 ms, 5 ns; 0 for a type that is no time. */
++static inline int join_time_unit(int8_t type) {
++    switch (type) {
++    case RAY_BOOL: case RAY_U8: case RAY_I16: case RAY_I32: case RAY_I64: return 1;
++    case RAY_F32: case RAY_F64: return 2;
++    case RAY_DATE: return 3;
++    case RAY_TIME: return 4;
++    case RAY_TIMESPAN: case RAY_TIMESTAMP: return 5;
++    default: return 0;
+     }
+ }
++static inline bool join_times_comparable(int8_t a, int8_t b) {
++    int u = join_time_unit(a), v = join_time_unit(b);
++    return u && v && (u == v || (u == 1 && v > 2) || (v == 1 && u > 2));
++}
+ 
+ static inline void write_col_i64(void* data, int64_t row, int64_t val,
+                                   int8_t type, uint8_t attrs) {
+diff --git a/src/ops/join.c b/src/ops/join.c
+--- a/src/ops/join.c
++++ b/src/ops/join.c
+@@ -4617,6 +4617,17 @@ static bool asof_sort_rows(int64_t* restrict idx, int6
+     return true;
+ }
+ 
++/* A time column as 64-bit integers in the order of its values: its own cells, or
++ * a copy, which *hdr then owns.  NULL: no memory. */
++static int64_t* asof_time_i64(ray_t* col, int64_t n, ray_t** hdr) {
++    const void* data = ray_data(col);
++    int8_t t = col->type;
++    if (t == RAY_I64 || t == RAY_TIMESPAN || t == RAY_TIMESTAMP) return (int64_t*)data;
++    int64_t* v = (int64_t*)scratch_alloc(hdr, (size_t)n * sizeof(int64_t));
++    for (int64_t i = 0; v && i < n; i++) v[i] = read_time_i64(data, i, t, col->attrs);
++    return v;
++}
++
+ static ray_t* exec_window_join_flat(ray_graph_t* g, ray_op_t* op,
+                                ray_t* left_table, ray_t* right_table) {
+     ray_op_ext_t* ext = find_ext(g, op->id);
+@@ -4659,9 +4670,7 @@ static ray_t* exec_window_join_flat(ray_graph_t* g, ra
+         eq_syms[k] = ek->sym;
+     }
+ 
+-    /* Get time vectors — use int64 representation for comparison.
+-     * TIME uses 4-byte i32 (ms), TIMESTAMP uses 8-byte i64 (ns).
+-     * We expand to a temporary i64 array for uniform comparison. */
++    /* Get time vectors — each side read by its own type (asof_time_i64). */
+     ray_t* lt_time_vec = ray_table_col(left_table, time_sym);
+     ray_t* rt_time_vec = ray_table_col(right_table, time_sym);
+     if ((lt_time_vec && RAY_IS_ERR(lt_time_vec)) ||
+@@ -4676,37 +4685,22 @@ static ray_t* exec_window_join_flat(ray_graph_t* g, ra
+         scratch_free(eqbuf_hdr);
+         return ray_error("schema", "window-join: a time key column is missing from its table");
+     }
+-    int8_t time_type = lt_time_vec->type;
+-
+-    /* Helper macro to read time value as int64_t regardless of storage type */
+-    #define READ_TIME(vec, idx) \
+-        ((time_type == RAY_TIME || time_type == RAY_DATE) \
+-            ? (int64_t)((int32_t*)ray_data(vec))[(idx)] \
+-            : ((int64_t*)ray_data(vec))[(idx)])
+-
+-    /* Time values as int64 for uniform comparison.  8-byte storage
+-     * (TIMESTAMP / I64) aliases the column data directly; 4-byte storage
+-     * (TIME / DATE) widens into a scratch copy. */
+-    bool time_is_i64 = !(time_type == RAY_TIME || time_type == RAY_DATE);
++    /* a side without rows can have lost its column's type, and needs none */
++    if (left_n > 0 && right_n > 0 &&
++        !join_times_comparable(lt_time_vec->type, rt_time_vec->type)) {
++        scratch_free(eqbuf_hdr);
++        return ray_error("type", "asof-join: a time of type %s on the left and %s on the right cannot be compared",
++                         ray_type_name(lt_time_vec->type), ray_type_name(rt_time_vec->type));
++    }
+     ray_t* lt_time_hdr = NULL, *rt_time_hdr = NULL;
+-    int64_t* lt_time;
+-    int64_t* rt_time;
+-    if (time_is_i64) {
+-        lt_time = (int64_t*)ray_data(lt_time_vec);
+-        rt_time = (int64_t*)ray_data(rt_time_vec);
+-    } else {
+-        lt_time = (int64_t*)scratch_alloc(&lt_time_hdr, (size_t)left_n * sizeof(int64_t));
+-        rt_time = (int64_t*)scratch_alloc(&rt_time_hdr, (size_t)right_n * sizeof(int64_t));
+-        if ((!lt_time && left_n > 0) || (!rt_time && right_n > 0)) {
+-            if (lt_time_hdr) scratch_free(lt_time_hdr);
+-            if (rt_time_hdr) scratch_free(rt_time_hdr);
+-            scratch_free(eqbuf_hdr);
+-            return ray_error("oom", NULL);
+-        }
+-        for (int64_t i = 0; i < left_n; i++) lt_time[i] = READ_TIME(lt_time_vec, i);
+-        for (int64_t i = 0; i < right_n; i++) rt_time[i] = READ_TIME(rt_time_vec, i);
++    int64_t* lt_time = asof_time_i64(lt_time_vec, left_n, &lt_time_hdr);
++    int64_t* rt_time = asof_time_i64(rt_time_vec, right_n, &rt_time_hdr);
++    if ((!lt_time && left_n > 0) || (!rt_time && right_n > 0)) {
++        if (lt_time_hdr) scratch_free(lt_time_hdr);
++        if (rt_time_hdr) scratch_free(rt_time_hdr);
++        scratch_free(eqbuf_hdr);
++        return ray_error("oom", NULL);
+     }
+-    #undef READ_TIME
+ 
+     /* Get eq key vectors — stored as ray_t* for type-safe access.
+      * lt_eq/rt_eq point into the eqbuf carve above (no separate alloc). */
+diff --git a/src/ops/query.c b/src/ops/query.c
+--- a/src/ops/query.c
++++ b/src/ops/query.c
+@@ -75851,6 +75851,16 @@ static ray_t* window_join_impl(ray_t** args, int64_t n
+         eargs[2]->type == RAY_TABLE && eargs[3]->type == RAY_TABLE) {
+         /* Rayforce convention: implement at eval level.
+          * See file-scope wj_scan_fn / wj_scan_ctx_t for the parallel worker. */
++        /* a column in partitions is not the one vector that is read below */
++        for (int t = 2; t < 4; t++) {
++            ray_t* flat = exec_flatten_parted_table(eargs[t]);
++            if (!flat) continue;
++            ray_release(eargs[t]);
++            eargs[t] = flat;
++            if (!RAY_IS_ERR(flat)) continue;
++            for (int i = 0; i < 4; i++) if (i != t) ray_release(eargs[i]);
++            return flat;
++        }
+         ray_t* keys_vec = eargs[0];      /* [Sym Time] — equality + time keys */
+         ray_t* intervals = eargs[1];     /* list of [lo hi] time windows */
+         ray_t* left_tbl = eargs[2];      /* trades */
+@@ -76146,7 +76156,7 @@ static ray_t* window_join_impl(ray_t** args, int64_t n
+             const void* rt_data = ray_data(right_time);
+             for (int64_t rr = 0; rr < right_nrows; rr++) {
+                 right_sort[rr] = rr;
+-                rt_time_i[rr]  = read_col_i64(rt_data, rr, rt_type, rt_attrs);
++                rt_time_i[rr]  = read_time_i64(rt_data, rr, rt_type, rt_attrs);
+             }
+             int64_t unseen = 0;   /* rows merged since the last look for a cancel */
+             /* Bottom-up merge sort on index array */
+@@ -76294,9 +76304,15 @@ static ray_t* window_join_impl(ray_t** args, int64_t n
+                 ? collection_elem(intervals, 0, &alloc_lo_v) : NULL;
+             ray_t* hi_vec = (ray_len(intervals) >= 2)
+                 ? collection_elem(intervals, 1, &alloc_hi_v) : NULL;
++            int8_t time_type = right_time->type;
++            bool comparable = true;
+             if (!lo_vec || !hi_vec || RAY_IS_ERR(lo_vec) || RAY_IS_ERR(hi_vec) ||
+                 !ray_is_vec(lo_vec) || !ray_is_vec(hi_vec) ||
+-                ray_len(lo_vec) != left_nrows || ray_len(hi_vec) != left_nrows) {
++                ray_len(lo_vec) != left_nrows || ray_len(hi_vec) != left_nrows ||
++                /* no rows, no type: as in exec_window_join_flat */
++                !(comparable = left_nrows == 0 || right_nrows == 0 ||
++                               (join_times_comparable(time_type, lo_vec->type) &&
++                                join_times_comparable(time_type, hi_vec->type)))) {
+                 /* an endpoint that could not be made for lack of memory
+                  * raises that oom; any other error is freed */
+                 ray_t* oom = NULL;
+@@ -76315,6 +76331,9 @@ static ray_t* window_join_impl(ray_t** args, int64_t n
+                 for (int i = 0; i < 4; i++) ray_release(eargs[i]);
+                 scratch_free(agg_hdr); scratch_free(eq_hdr);
+                 if (oom) return oom;
++                if (!comparable)
++                    return ray_error("type", "window-join: intervals must be of the time key's type, %s, in the right table",
++                                     ray_type_name(time_type));
+                 return ray_error("domain", "window-join: intervals must be [lo hi] vectors matching left row count");
+             }
+             const void* lo_d = ray_data(lo_vec);
+@@ -76322,8 +76341,8 @@ static ray_t* window_join_impl(ray_t** args, int64_t n
+             int8_t  lo_t = lo_vec->type,  hi_t = hi_vec->type;
+             uint8_t lo_a = lo_vec->attrs, hi_a = hi_vec->attrs;
+             for (int64_t lr = 0; lr < left_nrows; lr++) {
+-                lo_arr[lr] = read_col_i64(lo_d, lr, lo_t, lo_a);
+-                hi_arr[lr] = read_col_i64(hi_d, lr, hi_t, hi_a);
++                lo_arr[lr] = read_time_i64(lo_d, lr, lo_t, lo_a);
++                hi_arr[lr] = read_time_i64(hi_d, lr, hi_t, hi_a);
+             }
+             if (alloc_lo_v) ray_release(lo_vec);
+             if (alloc_hi_v) ray_release(hi_vec);
+@@ -77578,6 +77597,7 @@ static ray_t* asof_join_run(ray_t** args, int64_t n) {
+         ray_t* err     = NULL;
+         ray_t* empty_r = NULL;   /* lazily-built 0-row right schema (reused) */
+         ray_t* carry   = NULL;   /* running last-prevailing-quote per eq tuple */
++        bool   floats  = false;  /* the time is one: no streaming */
+ 
+         /* Equality-key column name ids = keys_vec minus the trailing time key.
+          * The carry keys on the FULL eq tuple so (AAPL,NYSE) never matches an
+@@ -77655,6 +77675,11 @@ static ray_t* asof_join_run(ray_t** args, int64_t n) {
+             if (rseg >= 0) {
+                 day_r_seg = asof_eval_select_segment(rdict, rparted, (int32_t)rseg);
+                 if (!day_r_seg || RAY_IS_ERR(day_r_seg)) { err = day_r_seg ? day_r_seg : ray_error("type", "asof-join: a right partition's select answered no value"); break; }
++                /* The sort below puts -0 before 0, which are one time to the join:
++                 * it would change which of them comes last. */
++                ray_col_meta_t tm;
++                floats = ray_table_col_meta(day_r_seg, time_name, &tm) && join_time_unit(tm.type) == 2;
++                if (floats) { ray_release(day_r_seg); break; }
+             }
+ 
+             /* qtab = prior carry rows PREPENDED to today's quotes.  Carry rows
+@@ -77761,6 +77786,7 @@ static ray_t* asof_join_run(ray_t** args, int64_t n) {
+         scratch_free(eqn_hdr);
+         if (carry) ray_release(carry);
+         if (empty_r) ray_release(empty_r);
++        if (floats) { if (accum) ray_release(accum); goto eager; }
+         ray_release(lparted); ray_release(rparted); ray_release(keys_vec);
+         if (err) { if (accum) ray_release(accum); return err; }
+         return accum ? accum : ray_error("domain", "asof stream: no partitions produced");
+@@ -77769,6 +77795,7 @@ static ray_t* asof_join_run(ray_t** args, int64_t n) {
+     /* Fallback: not the parted-select shape, or a non-date partition scheme —
+      * evaluate operands and run the flat kernel (identical to pre-spike
+      * behaviour, always correct). */
++eager:
+     if (lparted) ray_release(lparted);
+     if (rparted) ray_release(rparted);
+ 

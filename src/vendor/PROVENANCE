@@ -24,6 +24,8 @@ Vendored dependency: Rayforce, a columnar analytics engine
                  0015-windows-sharing.patch
                  0016-symbol-file-time.patch
                  0017-symbol-file-full-disk.patch
+                 0018-join-times.patch
+                 0019-window-aggregates.patch
 
 src/vendor/rayforce/ is every .c and .h file under src/ and include/ of the
 commit above, less the files named in tools/rayforce-exclude.txt, plus
