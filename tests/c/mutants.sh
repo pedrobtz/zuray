@@ -9,7 +9,21 @@ build=$here/build/mutants
 file=$(env | sed -n 's/^[a-z_]*:.*\/\(zuray[a-z_]*\)\.c:[0-9:]*=.*/\1/p' | head -n 1)
 TMPDIR=$(mktemp -d)
 export TMPDIR R_LIBS=$build/library${R_LIBS:+:$R_LIBS} NOT_CRAN=false
-trap 'rm -rf "$TMPDIR"' EXIT
+# The R processes that a test starts outlive it when it is stopped for its time, and one in
+# an endless loop would take a core from all later mutants, whose tests then have no time
+# either. They are found by the directory that only this run has.
+finish() {
+  # Too slow is no proof that a test noticed: build/mutants/late.txt has these.
+  if [ $? = 124 ]; then env | sed -n 's/^\([a-z_]*:.*\.c:[0-9:]*\)=.*/\1/p' >> "$build/late.txt"; fi
+  if [ -d /proc/self ]; then
+    pids=$(grep -lzF "TMPDIR=$TMPDIR" /proc/[0-9]*/environ 2> /dev/null | cut -d / -f 3)
+  else
+    pids=$(ps eww -axo pid=,command= | awk -v dir="TMPDIR=$TMPDIR" 'index($0, dir) { print $1 }')
+  fi
+  kill -9 $pids 2> /dev/null || true
+  rm -rf "$TMPDIR"
+}
+trap finish EXIT
 # NOT_CRAN: the tests that are skipped on CRAN need a machine that is not busy, and
 # Mull's code looks at the environment at each place where it can change something.
 

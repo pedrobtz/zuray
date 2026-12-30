@@ -25,6 +25,8 @@ jobs:
       build: >-
         sudo apt-get install -y -q r-base-dev r-cran-testthat r-cran-withr r-cran-callr
         r-cran-data.table r-cran-bit64 r-cran-tibble r-cran-hms &&
+        sudo Rscript -e 'install.packages(c("zuint", "zutempo"), repos =
+        c("https://pedrobtz.r-universe.dev", "https://cloud.r-project.org"))' &&
         make -j4 -C src -f ../tests/c/Makefile FLAVOUR=mutants MULL_CC="$MULL_CC" mutants
       tests: tests/c/build/mutants/mutants
       # Never the engine, which is not ours to test.
