@@ -8,16 +8,17 @@ in_process <- function(
   env = character(),
   start = callr::r
 ) {
-  wrapper <- function(fun, args, library) {
-    # On the path as well: a function first used after zuray is unloaded loads it again.
-    .libPaths(c(library, .libPaths()))
+  wrapper <- function(fun, args) {
     library("zuray", character.only = TRUE)
     environment(fun) <- globalenv()
     do.call(fun, args)
   }
+  # `fun` can come with zuray's namespace, and then zuray is loaded before `wrapper`
+  # runs. So the process has the library from its start.
   start(
     wrapper,
-    list(fun, args, this_library()),
+    list(fun, args),
+    libpath = c(this_library(), .libPaths()),
     env = c(callr::rcmd_safe_env(), env)
   )
 }
