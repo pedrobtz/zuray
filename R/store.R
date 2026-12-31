@@ -410,17 +410,17 @@ choose_table <- function(dir, table, dates, call) {
 
 # A handle to the table over these dates, or a failure.
 open_dates <- function(dir, table, dates, record, check, call) {
-  subject <- subject("the dates", NULL, "", call)
-  keys <- copy_in(column_plan(as_days(dates), subject), FALSE, subject)
+  what <- subject("the dates", NULL, "", call)
+  keys <- copy_in(column_plan(as_days(dates), what), FALSE, what)
   on.exit(handle_release(keys))
-  if (is.null(record$key)) {
-    key <- "date"
-    place <- 0L
-  } else {
-    key <- record$columns[[record$key]]$name
-    place <- record$key - 1L
-  }
+  key <- key_name(record)
+  place <- if (is.null(record$key)) 0L else record$key - 1L
   .Call(zuray_parted_open, dir, table, dates, keys, key, place, check)
+}
+
+# The column that a table is partitioned by. Rayforce calls it `date`.
+key_name <- function(record) {
+  if (is.null(record$key)) "date" else record$columns[[record$key]]$name
 }
 
 # The table with what the record knows of its columns. It says nothing of a column
@@ -469,9 +469,10 @@ with_record <- function(x, record, call) {
 #' If R is killed or the disk fails just then, [ray_open()] refuses the table until
 #' these dates are written again.
 #'
-#' Two processes cannot write to one table at a time: the second gets an error, for
-#' a partitioned table after it has waited for a second.
-#' Others can read it meanwhile.
+#' Two processes cannot write to one directory at a time: the second gets an error
+#' after it has waited for a second. Others can read the table meanwhile. A query
+#' runs before that. If another process has written a table by its end that this one
+#' does not fit, the write is refused.
 #'
 #' @section What is stored:
 #' * The names of the columns become names of files. So a name such as `a/b` or
@@ -538,19 +539,36 @@ ray_write_splayed <- function(
     partition_by <- check_text(partition_by, "partition_by", call)
     table <- check_table_name(if (is.null(table)) "table" else table, call)
   }
+  parted <- !is.null(partition_by)
   # Before the query runs, which can take long.
-  store <- look_store(dir, call)
-  check_place(store, dir, !is.null(partition_by), overwrite, call)
-
+  check_place(look_store(dir, call), dir, parted, overwrite, call)
   source <- stored_source(rt, call)
   on.exit(handle_release(source$handle))
-  if (is.null(partition_by)) {
-    write_splayed(source, dir, overwrite, call)
+  days <- if (parted) partition_days(source, partition_by, call)
+  bytes <- checked_record(list(columns = source$columns), dir, call)
+
+  # What is there decides what may be written. So look again, now that no other process
+  # can write (#58).
+  lock <- store_lock(dir, call)
+  on.exit(store_unlock(lock), add = TRUE)
+  store <- look_store(dir, call)
+  check_place(store, dir, parted, overwrite, call)
+  if (parted) {
+    dates <- store$dates
+    write_parted(source, days, dir, table, partition_by, dates, overwrite, call)
   } else {
-    write_parted(source, dir, table, partition_by, overwrite, call)
+    done <- .Call(zuray_splayed_write, source$handle, dir, overwrite, bytes)
+    store_value(done, dir, cannot_write, call)
   }
   invisible(dir)
 }
+
+# Only one process at a time has the lock of a store. It creates the directory.
+store_lock <- function(dir, call) {
+  store_value(.Call(zuray_store_lock, dir), dir, cannot_write, call)
+}
+
+store_unlock <- function(lock) .Call(zuray_store_unlock, lock)
 
 check_place <- function(store, dir, parted, overwrite, call) {
   if (store$kind == "splayed") {
@@ -612,13 +630,8 @@ stored_source <- function(rt, call) {
 
 cannot_write <- "cannot be written"
 
-write_splayed <- function(source, dir, overwrite, call) {
-  bytes <- checked_record(list(columns = source$columns), dir, call)
-  done <- .Call(zuray_splayed_write, source$handle, dir, overwrite, bytes)
-  store_value(done, dir, cannot_write, call)
-}
-
-write_parted <- function(source, dir, table, by, overwrite, call) {
+# The days of the column to partition by.
+partition_days <- function(source, by, call) {
   at <- match(by, column_names(source$columns))
   if (is.na(at)) {
     message <- sprintf("`partition_by`: there is no column `%s`", by)
@@ -639,21 +652,32 @@ write_parted <- function(source, dir, table, by, overwrite, call) {
   days <- engine_value(.Call(zuray_table_days, source$handle, at), call)
   if (inherits(days, "zuray_misfit")) {
     problem <- "has no date from the year 0 to 9999 in row %.0f"
-    subject <- subject(sprintf("column `%s`", by), by, "", call)
-    refuse(subject, sprintf(problem, days$row), days$row)
+    where <- subject(sprintf("column `%s`", by), by, "", call)
+    refuse(where, sprintf(problem, days$row), days$row)
   }
+  days
+}
+
+# `there` are the dates of the store, which is locked.
+write_parted <- function(
+  source,
+  days,
+  dir,
+  table,
+  by,
+  there,
+  overwrite,
+  call
+) {
   dates <- date_dirs(days)
 
   bytes <- read_bytes(parted_record_path(dir, table))
   old <- record_at(bytes, dir, call)
-  # Once more, for the query can have taken long. If another process writes from here
-  # on, it changes the record, and then nothing is written.
-  store <- look_store(dir, call)
-  check_place(store, dir, TRUE, overwrite, call)
-  check_table_case(dir, table, store$dates, call)
-  had <- dates_with(dir, table, store$dates)
+  check_table_case(dir, table, there, call)
+  had <- dates_with(dir, table, there)
   check_dates(dir, table, old, had, dates, overwrite, call)
   columns <- source$columns
+  at <- match(by, column_names(columns))
   kept <- setdiff(had, dates)
   if (length(kept)) {
     x <- open_dates(dir, table, kept, old, FALSE, call)

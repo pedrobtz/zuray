@@ -93,6 +93,7 @@ cannot apply.
 | Engine table | an engine handle, so `test-handles.R`; `test-values.R`: used in a query, then copied out | `test-fork.R`: made and copied out in a child, then right in the parent | `test-refuse.R`: refused; `test-interrupt.R`: Ctrl-C during a copy in and out; `test-memory.R`: no memory on either side | R's external pointer, which also holds what the engine does not keep; the columns' own handles are released when the table has them |
 | Lazy query | `test-query.R`: run twice, added to after it has run, run after its table is gone from R, read from a file, used after unload | `test-fork.R`: built and run in a child, then right in the parent | `test-query.R`: stopped while it sorts, then run again; twenty runs leave nothing in the engine | an R list; the engine handle in it owns the table, and its rules are that row's |
 | Opened store | `test-store.R`: replaced, added to and deleted while open, by this process and another; opened while another writes; written over itself; twenty openings leave nothing in the engine | `test-fork.R`: opened and written in a child, then right in the parent | `test-store.R`: a write stopped by Ctrl-C, by a kill and by a lack of permission leaves a whole table, or one that is refused; a Ctrl-C while partitions are moved in waits for the last | an engine handle, whose rules are those above; the files belong to the directory, and a table keeps those it opened (`test-store.R`) |
+| Lock of a store | `test-store.R`: taken twice, let go twice, held at every step of a write from the look at the store on, and free after it; another process waits for it | `test-store.R`: let go in a child, and still held in the parent | `test-store.R`: a write that is refused when it has the lock; one that nobody lets go is freed by the collector | R's external pointer; the system lets it go when the process ends |
 <!-- markdownlint-enable MD013 -->
 
 ## Limits
@@ -165,7 +166,7 @@ These are left:
 | A buffer is a little too short, and `R_alloc()` or the engine's heap had rounded it up | `print_engine_text()`, `native_to_utf8()`, `zuray_handle_format()`, `add_symbols()`, `zuray_write_parted()` |
 | A flush that the next write to the same directory repeats | `move_in()`, for the name of a new date |
 | Only after another failure that the tests do not make: no memory in the middle of a table of partitions, a list that R has refused before | `new_parts()`, `write_failed()` |
-| The test is skipped there, because it depends on how fast the machine is | the tries for the lock in `zuray_write_parted()` |
+| The test is skipped there, because it depends on how fast the machine is | the tries for the lock in `zuray_lock_store()` |
 | Only the words of an error that is a mistake in this package | `zuray_flat_column()` |
 <!-- markdownlint-enable MD013 -->
 

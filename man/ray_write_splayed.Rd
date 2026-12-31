@@ -58,9 +58,10 @@ partitions are being moved into their place, Ctrl-C waits until all of them are.
 If R is killed or the disk fails just then, \code{\link[=ray_open]{ray_open()}} refuses the table until
 these dates are written again.
 
-Two processes cannot write to one table at a time: the second gets an error, for
-a partitioned table after it has waited for a second.
-Others can read it meanwhile.
+Two processes cannot write to one directory at a time: the second gets an error
+after it has waited for a second. Others can read the table meanwhile. A query
+runs before that. If another process has written a table by its end that this one
+does not fit, the write is refused.
 }
 
 \section{What is stored}{

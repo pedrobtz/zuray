@@ -899,10 +899,16 @@ Writing:
   with the checks of `ray_open(check = TRUE)`. So a table that cannot be opened never
   replaces one that can, whatever the reason.
 - **Ctrl-C is heard until the moving begins**, and then waits for its end.
-- **One process writes at a time**, by a lock of the file `.zuray.lock` or of the
-  engine's `.write.lock`. The second gets an error. It asks for the first lock for a
-  second, because a reader also has it for an instant, to see whether a writer lives.
-  Rayforce's own functions do not know that lock.
+- **One process writes at a time**, by a lock of the file `.zuray.lock`, for tables of
+  both kinds (2026-12-31, #58). The second gets an error after a second. It asks for so
+  long because a reader also has the lock for an instant, to see whether a writer lives.
+  For a splayed table there was the engine's `.write.lock` alone, which is waited for
+  without end, and which does not keep a partitioned table out. Rayforce's own functions
+  do not know our lock.
+- **What is there is looked at under that lock** (2026-12-31, #58): the kind of table,
+  its record, dates, columns and key. The query runs before, without it, for it can take
+  long, and other processes can write meanwhile. What they leave decides whether this
+  table fits.
 - **The files of an open table are never changed.** A new table has new files, so
   a table that is open has its old rows until it is opened again. Its files can
   also be deleted, on GitHub's Windows runners too. An older Windows refuses that.
@@ -919,10 +925,8 @@ Writing:
   that is replaced while it is opened is opened again, twenty times in all. More would
   not help: a reader that is always slower than a whole write never gets one.
 - **The dates of a table are listed after its record is read, and before it is read
-  again** (2026-12-31, #44), when it is opened and when it is written. They were listed
-  first. So a write that ended just then was opened without its new dates, and one that
-  ended while another's query ran was not seen: the second write could have other
-  columns, and then nothing could open the table.
+  again** (2026-12-31, #44, #57). They were listed first. So a write that ended just then
+  was opened without its new dates.
 - **The symbol file only grows**, for places in it are in the files of all
   partitions.
 

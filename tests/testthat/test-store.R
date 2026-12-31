@@ -968,46 +968,85 @@ test_that("a table whose partitions vanish while it is opened is an error (#44)"
   expect_identical(no$code, "io")
 })
 
-test_that("a write just before the record is read is in the table as a whole", {
-  dir <- local_store()
-  trades <- stored_trades()
-  write_trades(dir, trades, partition_by = "date")
-  # The first of its dates is there already, and the second is new.
-  more <- trades[1:2, ]
-  more$date <- as.Date("2024-01-04") + 0:1
-  more$size <- 1000:1001
-  real <- read_bytes
-  written <- FALSE
-  local_mocked_bindings(read_bytes = function(path) {
-    if (!written) {
-      written <<- TRUE
-      write_trades(dir, more, partition_by = "date", overwrite = TRUE)
+test_that("a table is opened whole, whenever another one replaces it (#57)", {
+  old <- data.frame(date = as.Date("2024-01-02") + 0:1, v = 1:2)
+  # One call that replaces a date and adds two.
+  more <- data.frame(date = as.Date("2024-01-02") + c(0, 2, 3), v = 11:13)
+  for (by in list(NULL, "date")) {
+    new <- if (is.null(by)) more else rbind(more[1, ], old[2, ], more[2:3, ])
+    row.names(new) <- NULL
+    for (k in 1:100) {
+      dir <- local_store()
+      ray_write_splayed(ray_table(old), dir, by)
+      got <- with_other_write(
+        k,
+        dir,
+        function() as.data.frame(ray_open(dir)),
+        function() ray_write_splayed(ray_table(more), dir, by, overwrite = TRUE)
+      )
+      if (is.null(got)) {
+        break
+      }
+      expect_false(inherits(got$other, "error"))
+      expect_in(list(got$run), list(old, new))
     }
-    real(path)
-  })
-  got <- as.data.frame(ray_open(dir))$size
-  expect_identical(got, c(trades$size[trades$date < "2024-01-04"], 1000:1001))
+    expect_gt(k, 2)
+  }
 })
 
-test_that("a write sees what another one left while its query ran", {
-  dir <- local_store()
-  trades <- stored_trades()
-  real <- read_bytes
-  written <- FALSE
-  local_mocked_bindings(read_bytes = function(path) {
-    if (!written) {
-      written <<- TRUE
-      write_trades(dir, trades, partition_by = "date")
-    }
-    real(path)
-  })
-  other <- data.frame(date = as.Date("2024-02-01"), x = 1)
-  e <- expect_error(
-    ray_write_splayed(ray_table(other), dir, "date"),
-    class = "zuray_store_error"
+test_that("of two writes that do not fit, one is refused, whenever it comes (#58)", {
+  day <- as.Date("2024-01-02")
+  whole <- data.frame(date = day + 1, price = 1:2)
+  other <- data.frame(date = day, price = c(1.5, 2.5))
+  write <- function(df, by = NULL, ...) {
+    force(df)
+    function(dir) ray_write_splayed(ray_table(df), dir, by, ...)
+  }
+  # Each is list(what is there before, two writes); the rows they write are `data`.
+  pairs <- list(
+    types = list(NULL, write(whole, "date"), write(other, "date")),
+    splayed = list(NULL, write(whole), write(other, "date")),
+    parted = list(NULL, write(whole, "date"), write(other)),
+    names = list(NULL, write(whole, "date"), write(other, "date", "Table")),
+    replaced = list(
+      write(other, "date"),
+      write(transform(whole, date = day), "date", overwrite = TRUE),
+      write(transform(other, date = day + 5), "date")
+    )
   )
-  expect_match(conditionMessage(e), "other columns", fixed = TRUE)
-  expect_identical(read_store(dir), trades)
+  for (name in names(pairs)) {
+    pair <- pairs[[name]]
+    # What each of them leaves when it is alone.
+    alone <- lapply(pair[2:3], function(second) {
+      dir <- local_store()
+      if (!is.null(pair[[1]])) {
+        pair[[1]](dir)
+      }
+      second(dir)
+      as.data.frame(ray_open(dir))
+    })
+    for (k in 1:100) {
+      dir <- local_store()
+      if (!is.null(pair[[1]])) {
+        pair[[1]](dir)
+      }
+      got <- with_other_write(
+        k,
+        dir,
+        function() pair[[2]](dir),
+        function() pair[[3]](dir)
+      )
+      if (is.null(got)) {
+        break
+      }
+      failed <- vapply(got, inherits, NA, "zuray_store_error")
+      label <- paste(name, k)
+      expect_identical(sum(failed), 1L, label = label)
+      rows <- tryCatch(as.data.frame(ray_open(dir)), error = conditionMessage)
+      expect_identical(rows, alone[[which(!failed)[1]]], label = label)
+    }
+    expect_gt(k, 2)
+  }
 })
 
 test_that("arguments are checked before anything is written", {
@@ -1411,12 +1450,11 @@ test_that("a write waits for a lock that is soon let go", {
   # A process that opens the table has it for an instant, to see whether a writer does.
   process <- in_process(
     function(dir) {
-      lock <- .Call(zuray:::zuray_test_lock, file.path(dir, ".zuray.lock"))
+      lock <- zuray:::store_lock(dir, NULL)
       cat("ready\n")
       flush(stdout())
       Sys.sleep(0.4)
-      .Call(zuray:::zuray_test_lock, NULL)
-      lock
+      zuray:::store_unlock(lock)
     },
     list(dir),
     start = callr::r_bg
@@ -1424,36 +1462,65 @@ test_that("a write waits for a lock that is soon let go", {
   wait_ready(process)
   expect_no_error(write_trades(dir, partition_by = "date", overwrite = TRUE))
   process$wait()
-  expect_true(process$get_result())
+  expect_null(process$get_result())
   expect_identical(read_store(dir), stored_trades())
 })
 
-test_that("one process at a time writes to a partitioned table", {
+test_that("one process at a time writes to a store", {
   skip_if_not_installed("callr")
+  for (by in list(NULL, "date")) {
+    dir <- local_store()
+    write_trades(dir, partition_by = by)
+    process <- in_process(
+      function(dir, done) {
+        # A write that waits for this file when it has the lock.
+        lock <- zuray:::store_lock(dir, NULL)
+        cat("ready\n")
+        flush(stdout())
+        while (!file.exists(done)) {
+          Sys.sleep(0.02)
+        }
+        zuray:::store_unlock(lock)
+      },
+      list(dir, done <- withr::local_tempfile()),
+      start = callr::r_bg
+    )
+    wait_ready(process)
+    write <- function() write_trades(dir, partition_by = by, overwrite = TRUE)
+    e <- expect_store_error(write(), dir)
+    expect_identical(e$code, "locked")
+    expect_match(conditionMessage(e), "another process")
+    # The table can be read meanwhile.
+    expect_identical(read_store(dir), stored_trades())
+    file.create(done)
+    process$wait()
+    expect_null(process$get_result())
+    write()
+    expect_identical(read_store(dir), stored_trades())
+  }
+})
+
+test_that("a store is let go after any end, and by a fork not at all", {
   dir <- local_store()
+  busy <- function() .Call(zuray_parted_busy, dir)
+  lock <- store_lock(dir, quote(test()))
+  expect_true(busy())
+  again <- tryCatch(store_lock(dir, quote(test())), error = identity)
+  expect_identical(again$code, "locked")
+  if (.Platform$OS.type == "unix") {
+    # The fork has the lock's file open too. That it lets go is not for this process.
+    job <- parallel::mcparallel(store_unlock(lock))
+    parallel::mccollect(job)
+    expect_true(busy())
+  }
+  store_unlock(lock)
+  store_unlock(lock)
+  expect_false(busy())
+  # A write that is refused when it has the lock, and one that nobody lets go.
   write_trades(dir, partition_by = "date")
-  # A lock of the same process is none on every system, so it is another's.
-  process <- in_process(
-    function(dir, done) {
-      # A write that waits for this file when it has the lock.
-      lock <- .Call(zuray:::zuray_test_lock, file.path(dir, ".zuray.lock"))
-      cat("ready\n")
-      flush(stdout())
-      while (!file.exists(done)) {
-        Sys.sleep(0.02)
-      }
-      lock
-    },
-    list(dir, done <- withr::local_tempfile()),
-    start = callr::r_bg
-  )
-  wait_ready(process)
-  write <- function() write_trades(dir, partition_by = "date", overwrite = TRUE)
-  e <- expect_error(write(), class = "zuray_store_error")
-  expect_match(conditionMessage(e), "another process")
-  file.create(done)
-  process$wait()
-  expect_true(process$get_result())
-  write()
-  expect_identical(read_store(dir), stored_trades())
+  expect_store_error(write_trades(dir, partition_by = "date"), dir)
+  expect_false(busy())
+  store_lock(dir, quote(test()))
+  gc()
+  expect_false(busy())
 })

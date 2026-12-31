@@ -269,9 +269,12 @@ int LLVMFuzzerInitialize(int *argc, char ***argv)
     int64_t n, bad;
     ray_t *err = zuray_store_days(t, 1, found, &n, &bad);
     NEED(!err && n == PARTS && bad == -1);
+    ray_fd_t lock;
+    NEED(!zuray_lock_store(stores[1].dir, &lock));
     err = zuray_write_parted(&(zuray_partition_job){.table = t, .column = 1, .root = stores[1].dir,
         .name = "t", .n = n, .dirs = days, .days = found, .pending = {"p", 1}, .record = {"r", 1}});
     NEED(!err);
+    zuray_unlock_store(lock);
     ray_release(t);
     for (int i = 0; i < STORES; i++) {
         describe(stores + i);

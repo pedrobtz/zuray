@@ -675,10 +675,8 @@ ray_t *zuray_write_splayed(ray_t *table, const char *dir, int replace, zuray_byt
     ray_t *no = join(symbols, dir, ".sym");
     if (no) return no;
     ray_splay_write_t w;
-    int is_new = !is_there(dir);
     ray_err_t err = ray_splay_write_begin_mode(dir, RAY_COMPRESS_OFF, &w);
     if (err != RAY_OK) return fail(err, "the directory cannot be written, or another process writes to it");
-    if (is_new) flush_new_dir(dir);
     w.no_auto_index = true;
     if (w.staged && !replace) no = ray_error("exists", "there is a table");
     /* First, so that a table is never there without it: the engine writes the list
@@ -939,6 +937,38 @@ static ray_t *publish(const zuray_partition_job *in, ray_t *values, const char *
 
 #define LOCK ".zuray.lock"
 
+ray_t *zuray_lock_store(const char *root, ray_fd_t *fd)
+{
+    char path[PATH_ROOM];
+    *fd = RAY_FD_INVALID;
+    ray_t *no = join(path, root, LOCK);
+    if (no) return no;
+    int is_new = !is_there(root);
+    ray_err_t err = ray_mkdir_p(root);
+    if (err != RAY_OK) return fail(err, "the directory cannot be created");
+    if (is_new) flush_new_dir(root);
+    ray_fd_t file = ray_file_open(path, RAY_OPEN_READ | RAY_OPEN_WRITE | RAY_OPEN_CREATE);
+    if (file == RAY_FD_INVALID) return ray_error("io", "the directory cannot be written");
+    /* zuray_store_busy() has it for an instant, in a process that opens the table. */
+    err = ray_file_trylock_ex(file);
+    for (int tries = 0; err != RAY_OK && tries < 100; tries++) {
+        wait_a_little();
+        err = ray_file_trylock_ex(file);
+    }
+    if (err != RAY_OK) {
+        ray_file_close(file);
+        return ray_error("locked", "another process is writing to the store");
+    }
+    *fd = file;
+    return NULL;
+}
+
+void zuray_unlock_store(ray_fd_t fd)
+{
+    ray_file_unlock(fd);
+    ray_file_close(fd);
+}
+
 int zuray_store_busy(const char *root)
 {
     char path[PATH_ROOM];
@@ -954,31 +984,13 @@ int zuray_store_busy(const char *root)
 
 ray_t *zuray_write_parted(const zuray_partition_job *in)
 {
-    char staging[PATH_ROOM], lock[PATH_ROOM], record[PATH_ROOM], path[PATH_ROOM], dir[PATH_ROOM];
+    char staging[PATH_ROOM], record[PATH_ROOM], path[PATH_ROOM], dir[PATH_ROOM];
     ray_t *no = join(staging, in->root, ".zuray.tmp");
-    if (!no) no = join(lock, in->root, LOCK);
     if (no) return no;
     if (snprintf(record, sizeof record, ZURAY_RECORD "-%s", in->name) >= PATH_ROOM)
         return ray_error("range", "the table's name is too long");
     no = join(path, in->root, record);
     if (no) return no;
-
-    int is_new = !is_there(in->root);
-    ray_err_t err = ray_mkdir_p(in->root);
-    if (err != RAY_OK) return fail(err, "the directory cannot be created");
-    if (is_new) flush_new_dir(in->root);
-    ray_fd_t fd = ray_file_open(lock, RAY_OPEN_READ | RAY_OPEN_WRITE | RAY_OPEN_CREATE);
-    if (fd == RAY_FD_INVALID) return ray_error("io", "the directory cannot be written");
-    /* zuray_store_busy() has it for an instant, in a process that opens the table. */
-    err = ray_file_trylock_ex(fd);
-    for (int tries = 0; err != RAY_OK && tries < 100; tries++) {
-        wait_a_little();
-        err = ray_file_trylock_ex(fd);
-    }
-    if (err != RAY_OK) {
-        ray_file_close(fd);
-        return ray_error("locked", "another process is writing to the store");
-    }
 
     int64_t *rows = NULL, *ends = NULL;
     ray_t *values = NULL;
@@ -1020,7 +1032,5 @@ ray_t *zuray_write_parted(const zuray_partition_job *in)
     ray_free_raw(rows);
     ray_free_raw(ends);
     ray_splay_remove_tree(staging);
-    ray_file_unlock(fd);
-    ray_file_close(fd);
     return no;
 }

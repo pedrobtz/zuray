@@ -215,6 +215,8 @@ Fixed by the design. Add others when a stage establishes them.
   maps the old ones. The list of columns, `.d`, is written last (§7).
 - **A store's dates are listed between two readings of the record**, when a table is
   opened and when it is written. Listed before, those of a write in between are missed.
+- **What is in a store is looked at under its lock** (`store_lock()`), for it decides what
+  may be written. The query runs before, and what was read then is not used again (§7).
 - **A new name is on the disk only when its own directory is flushed.** The engine's
   `ray_file_sync_dir(path)` flushes the one above `path`: use `flush_dir()`. And the
   symbol file is complete and flushed before any other file is written, for the table
@@ -255,6 +257,8 @@ Fixed by the design. Add others when a stage establishes them.
   and need bit64 too. The engine's own joins, as text, have `rolled()` and
   `in_windows()`, in `test-join-text.R`: the verbs avoid what patches 0018 and 0019 change.
 - `helper-store.R`: `local_store()`, `stored_trades()` and `write_trades()`.
+  `with_other_write()` makes a write as of another process before step `k` of a call: a
+  new look at the disk in `R/store.R` goes in its list of steps.
   `read_store()` gives a table as it was written. `rayforce_write()` writes one without
   a record, as Rayforce does. `change_file()` damages a file, as a new one.
   `expect_store_error()` also checks that no file of the store has changed.

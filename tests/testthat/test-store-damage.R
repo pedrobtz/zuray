@@ -685,8 +685,7 @@ test_that("a store waits for a writer that lives, and not for one that is gone",
   writer <- function(whole, seconds) {
     process <- in_process(
       function(path, whole, seconds) {
-        lock <- file.path(dirname(path), ".zuray.lock")
-        stopifnot(.Call(zuray:::zuray_test_lock, lock))
+        lock <- zuray:::store_lock(dirname(path), NULL)
         cat("ready\n")
         flush(stdout())
         Sys.sleep(seconds)

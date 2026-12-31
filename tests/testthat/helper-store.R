@@ -135,6 +135,55 @@ record_with <- function(lines) {
   c(charToRaw(first), body)
 }
 
+# Run `run()`, and `other()`, a write as of another process, just before its step `k`. A
+# step is a look at the disk, or the query. Gives what both returned, or NULL when
+# `run()` has fewer steps before it has the store's lock. From there on no other write
+# can come in, so every step only looks whether the lock is held.
+with_other_write <- function(k, dir, run, other) {
+  steps <- c(
+    "look_store",
+    "stored_source",
+    "read_bytes",
+    "dates_with",
+    "store_tables",
+    "open_dates"
+  )
+  before <- 0
+  locked <- FALSE
+  written <- NULL
+  inside <- FALSE
+  try_store <- function(f) {
+    tryCatch(f(), zuray_store_error = identity)
+  }
+  hook <- function(f) {
+    force(f)
+    function(...) {
+      if (locked) {
+        expect_true(.Call(zuray_parted_busy, dir))
+      } else if (!inside) {
+        before <<- before + 1
+        if (before == k) {
+          inside <<- TRUE
+          written <<- list(try_store(other))
+          inside <<- FALSE
+        }
+      }
+      f(...)
+    }
+  }
+  mocks <- lapply(mget(steps, asNamespace("zuray")), hook)
+  take <- store_lock
+  mocks$store_lock <- function(...) {
+    lock <- take(...)
+    locked <<- !inside
+    lock
+  }
+  do.call(local_mocked_bindings, c(mocks, .package = "zuray"))
+  value <- try_store(run)
+  expect_false(.Call(zuray_parted_busy, dir))
+  if (!is.null(written)) list(run = value, other = written[[1]])
+}
+
 # Whether a write has ended, for a store that is written to all the time. To open it
 # would be a race with the writer, which a slow process loses.
 is_written <- function(dir) {
