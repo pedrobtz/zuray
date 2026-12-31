@@ -236,7 +236,7 @@
 <li>
 <code>coverage.yaml</code> calls the shared one, pinned to a commit, with <code>native: true</code> and <code>tools/ci-run-tests.R</code> as <code>native-run</code>. It fails below 93 %.</li>
 <li>
-<code>native-checks.yaml</code> calls the shared sanitizers, valgrind, lto, rchk, analyzers, threadcheck and cran-special, and <code>gctorture.yaml</code> the shared gctorture (step 100 daily, 8000 on a pull request). Step 100 runs in eight jobs, each with its share of the tests, so a test must not need another of its file to have run. The analyzers skip the engine, which they do not finish.</li>
+<code>native-checks.yaml</code> calls the shared sanitizers, valgrind, lto, rchk, analyzers, threadcheck and cran-special, and <code>gctorture.yaml</code> the shared gctorture (step 100 weekly, 8000 on a pull request). Step 100 runs in eight jobs, each with its share of the tests, so a test must not need another of its file to have run. The analyzers skip the engine, which they do not finish.</li>
 <li>
 <code>platforms.yaml</code> calls the shared one, which runs <code>tools/ci/platform.sh</code> on each system: the C tests and the symbol check, and under the full profile sanitizers, valgrind and, on macOS and Windows, upstream’s tests.</li>
 <li>
