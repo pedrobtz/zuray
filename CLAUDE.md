@@ -37,7 +37,7 @@ is vendored, R runs Rayfall text in it, data frames go in and come back, with
 zutempo's times to the nanosecond, the verbs build queries on rows, groups
 and two tables, by equal keys and by time, and tables are written to disk and
 opened again. Every check that `.agents/assurance.md` asks for runs. The version is
-0.1.0, and it is not published anywhere yet: r-universe comes first.
+0.1.0, on r-universe, which builds `main`. It is not on CRAN.
 Exported: `ray_table()`, `ray_eval()`, `ray_filter()`, `ray_select()`,
 `ray_arrange()`, `ray_group()`, `ray_join()`, `ray_asof_join()`,
 `ray_window_join()`, `ray_pivot()`, `ray_collect()`, `ray_explain()`,
