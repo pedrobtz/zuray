@@ -239,16 +239,18 @@ Fixed by the design. Add others when a stage establishes them.
 - **An engine function passed as an argument** is a `rayfall_function()`
   in the tree, or the check for rebound ones does not see it.
 - **A window join takes only a column made before, `h1` and so on**: the
-  engine drops an expression in silence. And an aggregate that is right
-  in
+  engine refuses an expression (patch 0019; it dropped one in silence).
+  And an aggregate that is right in
   [`ray_group()`](https://pedrobtz.github.io/zuray/reference/ray_group.md)
-  can be wrong there; the reasons are in design §5.2. Test a new one
-  with `expect_window_like_dt()`.
+  can be wrong or missing there: a sum wraps round, `med` is an error.
+  The reasons are in design §5.2. Test a new one with
+  `expect_window_like_dt()`.
 - **A window’s width is never a double on the way to the engine**,
   unless it was given as one. `window_ends()` has the engine split it in
   two exact parts.
-- **`asof-join` is not told that a time is of 32 bits**: it reads 64.
-  `time_type()` widens it.
+- **The two times of a join are of one unit, or one is an integer**
+  (patch 0018): Rayforce compares counts, so days with nanoseconds are
+  an error there. `time_type()` gives both sides of a verb one type.
 - **The engine sorts -0 before 0**, so a double is sorted as `x + 0.0`.
 - **An untranslatable function in a verb is an error that names it**,
   never a silent fallback to R (§5, D7).
@@ -307,7 +309,9 @@ Fixed by the design. Add others when a stage establishes them.
   `expect_joins_like_dt()` compare with data.table, which works only
   when called from outside a package’s namespace (`by_groups()`).
   `expect_asof_like_dt()` and `expect_window_like_dt()` do so for the
-  joins by time, and need bit64 too.
+  joins by time, and need bit64 too. The engine’s own joins, as text,
+  have `rolled()` and `in_windows()`, in `test-join-text.R`: the verbs
+  avoid what patches 0018 and 0019 change.
 - `helper-store.R`: `local_store()`, `stored_trades()` and
   `write_trades()`. `read_store()` gives a table as it was written.
   `rayforce_write()` writes one without a record, as Rayforce does.
@@ -411,6 +415,8 @@ records it, and `tools/rayforce-exclude.txt` lists the files left out
 | 0015 | a file can be read while another process replaces it or adds to it (Windows) |
 | 0016 | a symbol file that another process is just adding to is not refused |
 | 0017 | a symbol file that a full disk cut is cut back to what it was |
+| 0018 | as-of and window joins read each time by its own type, or refuse it (#28) |
+| 0019 | a window join’s aggregates are right for every type, or an error (#28) |
 
 The C test build keeps the shell (`-DZURAY_SHELL`), which upstream’s
 tests use. On Windows `tests/c/win_sh.c` sends their commands to Rtools’

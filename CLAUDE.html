@@ -167,11 +167,11 @@
 <li>
 <strong>An engine function passed as an argument</strong> is a <code>rayfall_function()</code> in the tree, or the check for rebound ones does not see it.</li>
 <li>
-<strong>A window join takes only a column made before, <code>h1</code> and so on</strong>: the engine drops an expression in silence. And an aggregate that is right in <code><a href="reference/ray_group.html">ray_group()</a></code> can be wrong there; the reasons are in design §5.2. Test a new one with <code>expect_window_like_dt()</code>.</li>
+<strong>A window join takes only a column made before, <code>h1</code> and so on</strong>: the engine refuses an expression (patch 0019; it dropped one in silence). And an aggregate that is right in <code><a href="reference/ray_group.html">ray_group()</a></code> can be wrong or missing there: a sum wraps round, <code>med</code> is an error. The reasons are in design §5.2. Test a new one with <code>expect_window_like_dt()</code>.</li>
 <li>
 <strong>A window’s width is never a double on the way to the engine</strong>, unless it was given as one. <code>window_ends()</code> has the engine split it in two exact parts.</li>
 <li>
-<strong><code>asof-join</code> is not told that a time is of 32 bits</strong>: it reads 64. <code>time_type()</code> widens it.</li>
+<strong>The two times of a join are of one unit, or one is an integer</strong> (patch 0018): Rayforce compares counts, so days with nanoseconds are an error there. <code>time_type()</code> gives both sides of a verb one type.</li>
 <li>
 <strong>The engine sorts -0 before 0</strong>, so a double is sorted as <code>x + 0.0</code>.</li>
 <li>
@@ -197,7 +197,7 @@
 <li>
 <code>helper-table.R</code>: <code>column_types()</code> has a column of every type, for loops over them all; add a new type there. A test that needs zutempo begins with <code>skip_without_zutempo()</code>. <code>engine_text()</code> is what the engine prints, the oracle against two opposite errors. <code>refused()</code> also checks that nothing stayed in the engine.</li>
 <li>
-<code>helper-oracle.R</code>: <code>expect_like_r()</code> runs expressions in the engine, as columns and as filters, and in base R. <code>edge_values()</code> has the values of each kind that the rules turn on, and <code>expect_pairs_like_r()</code> tries every pair of two kinds. A new function in <code>translators</code> goes in this grid and in <code>random_expr()</code>. Compare 64-bit integers as text: to <code><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical()</a></code> many are one NaN. For <code>%%</code> and <code>%/%</code> of doubles the oracle is <code>exact_division()</code>: R’s own differ between x86_64 and arm64, so a green local run says nothing about CI there. <code>expect_groups_like_dt()</code> and <code>expect_joins_like_dt()</code> compare with data.table, which works only when called from outside a package’s namespace (<code>by_groups()</code>). <code>expect_asof_like_dt()</code> and <code>expect_window_like_dt()</code> do so for the joins by time, and need bit64 too.</li>
+<code>helper-oracle.R</code>: <code>expect_like_r()</code> runs expressions in the engine, as columns and as filters, and in base R. <code>edge_values()</code> has the values of each kind that the rules turn on, and <code>expect_pairs_like_r()</code> tries every pair of two kinds. A new function in <code>translators</code> goes in this grid and in <code>random_expr()</code>. Compare 64-bit integers as text: to <code><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical()</a></code> many are one NaN. For <code>%%</code> and <code>%/%</code> of doubles the oracle is <code>exact_division()</code>: R’s own differ between x86_64 and arm64, so a green local run says nothing about CI there. <code>expect_groups_like_dt()</code> and <code>expect_joins_like_dt()</code> compare with data.table, which works only when called from outside a package’s namespace (<code>by_groups()</code>). <code>expect_asof_like_dt()</code> and <code>expect_window_like_dt()</code> do so for the joins by time, and need bit64 too. The engine’s own joins, as text, have <code>rolled()</code> and <code>in_windows()</code>, in <code>test-join-text.R</code>: the verbs avoid what patches 0018 and 0019 change.</li>
 <li>
 <code>helper-store.R</code>: <code>local_store()</code>, <code>stored_trades()</code> and <code>write_trades()</code>. <code>read_store()</code> gives a table as it was written. <code>rayforce_write()</code> writes one without a record, as Rayforce does. <code>change_file()</code> damages a file, as a new one. <code>expect_store_error()</code> also checks that no file of the store has changed.</li>
 <li>
@@ -291,6 +291,10 @@
 <td>a symbol file that another process is just adding to is not refused</td>
 </tr><tr><td>0017</td>
 <td>a symbol file that a full disk cut is cut back to what it was</td>
+</tr><tr><td>0018</td>
+<td>as-of and window joins read each time by its own type, or refuse it (#28)</td>
+</tr><tr><td>0019</td>
+<td>a window join’s aggregates are right for every type, or an error (#28)</td>
 </tr></tbody></table><p>The C test build keeps the shell (<code>-DZURAY_SHELL</code>), which upstream’s tests use. On Windows <code>tests/c/win_sh.c</code> sends their commands to Rtools’ <code>sh</code>.</p>
 <p>Never open an issue or pull request on Rayforce’s repository without the maintainer’s word.</p>
 </div>
