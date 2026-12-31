@@ -167,6 +167,9 @@ kind_types <- c(
   duration = "TIMESPAN"
 )
 
+# What says of the engine's integers that they are logicals with NA.
+logical_template <- list(attributes = NULL, storage = "logical")
+
 # A node as a column of a query's result.
 output <- function(node) {
   if (!is.null(node$column)) {
@@ -183,7 +186,7 @@ output <- function(node) {
       # The engine's logical has no null.
       value <- three_valued(node)
       type <- "I32"
-      template <- list(attributes = NULL, storage = "logical")
+      template <- logical_template
     }
   } else if (isTRUE(node$string)) {
     type <- "STR"

@@ -241,3 +241,47 @@ test_that("a join that has no one answer is an error that says why", {
   expect_error(ray_join(x, y), class = "zuray_argument_error")
   expect_error(ray_join(x, y, "k", "full"), class = "zuray_argument_error")
 })
+
+test_that("a logical without a match is NA, wherever it is from (#46)", {
+  a <- data.frame(k = 1:3, at = 1:3)
+  b <- data.frame(k = 1:2, at = 1:2, x = c(1, NA))
+  y <- ray_table(b)
+  dir <- local_store()
+  # Rayforce writes no record that says what a column is in R.
+  rayforce_write(cbind(b, missing = is.na(b$x)), dir)
+  tables <- list(
+    computed = ray_select(y, k, at, missing = is.na(x)),
+    in_groups = ray_select(
+      ray_group(y, c("k", "at"), n = sum(is.na(x))),
+      k,
+      at,
+      missing = !is.na(n) & n %in% 1
+    ),
+    stored = ray_select(ray_open(dir), k, at, missing),
+    table = ray_table(data.frame(b[1:2], missing = is.na(b$x)))
+  )
+  x <- ray_table(a)
+  want <- data.frame(a, missing = c(FALSE, TRUE, NA))
+  for (name in names(tables)) {
+    y <- tables[[name]]
+    joined <- list(
+      left = ray_arrange(ray_join(x, y, c("k", "at"), "left"), k),
+      asof = ray_asof_join(x, y, "k", "at"),
+      twice = ray_select(x, k, at) |>
+        ray_join(ray_join(x, y, c("k", "at"), "left"), c("k", "at"), "left") |>
+        ray_arrange(k)
+    )
+    for (how in names(joined)) {
+      q <- joined[[how]]
+      label <- paste(name, how)
+      expect_identical(ray_collect(q), want, label = label)
+      # And the next verb takes it for one.
+      got <- ray_collect(ray_filter(q, missing))
+      expect_identical(got$k, 2L, label = label)
+      got <- ray_collect(ray_select(q, no = !missing))
+      expect_identical(got$no, c(TRUE, FALSE, NA), label = label)
+      none <- ray_collect(ray_filter(q, k > 3L))
+      expect_identical(none, want[0, ], label = label)
+    }
+  }
+})

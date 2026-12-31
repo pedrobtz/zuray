@@ -122,6 +122,10 @@ join_sides <- function(x, y, on, gaps, call, type_of = common_type) {
       if (added[[i]]$type %in% c("B8", "U8")) {
         id <- added[[i]]$id
         y_values[[id]] <- list("as", "'I32", id)
+        if (added[[i]]$type == "B8" && is.null(added[[i]]$template)) {
+          # From a query or from Rayforce, so only its type said what it is.
+          added[[i]]$template <- logical_template
+        }
         added[[i]]$type <- "I32"
       }
     }

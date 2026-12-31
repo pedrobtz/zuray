@@ -417,7 +417,8 @@ Decided in Stage 5, for groups, joins and pivots (2026-12-29):
   logical, a double and an `int64` are made the wider of the two, but an `int64` and
   a double are refused, for a double is not exact above 2^53. A factor is its text.
 - **A logical column of `y` can become `NA` in a left join**, so it is passed as an
-  integer and made a logical again.
+  integer and made a logical again. Since 2026-12-31 (#46) also one that a query
+  computed, or that Rayforce wrote.
 - **`ray_pivot()` reads the distinct values of `cols` when it is called**, as
   dbplyr's `pivot_wider()` does: a query must know its columns. All else is lazy.
 - **`fun` is the name of an aggregate**, bare or a string. An R function could not

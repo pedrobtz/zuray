@@ -112,6 +112,7 @@ test_that("what any verb gives is written and opened, for every type (#43)", {
   # Of the rows of the other table those of one group have a match.
   other <- ray_filter(rt, g == 1L)
   renamed <- lapply(setNames(types, paste0("y_", types)), as.name)
+  renamed$missing <- quote(is.na(double))
   other <- do.call(ray_select, c(list(other, quote(g), quote(row)), renamed))
   columns <- lapply(setNames(nm = types), as.name)
   picked <- function(fun, ...) {
