@@ -880,6 +880,110 @@ test_that("a store has more than one table", {
 
 # ---- what is refused ---------------------------------------------------------
 
+test_that("a file in the directory of a date is no table (#44)", {
+  dir <- local_store()
+  day <- file.path(dir, "2024.01.02")
+  dir.create(day, recursive = TRUE)
+  no_table <- function(...) {
+    e <- expect_store_error(ray_open(dir, ...), dir)
+    expect_match(conditionMessage(e), "no table", fixed = TRUE)
+  }
+  no_table()
+  writeLines("a,b", file.path(day, "foo"))
+  no_table()
+  no_table("foo")
+
+  # Beside a good table it is left alone.
+  trades <- stored_trades()
+  write_trades(dir, trades, partition_by = "date")
+  writeLines("x", file.path(dir, "README"))
+  for (name in c("README", "Thumbs.db", "TABLE.csv")) {
+    writeLines("x", file.path(dir, "2024.01.01", name))
+  }
+  expect_identical(read_store(dir), trades)
+  expect_identical(read_store(dir, "table"), trades)
+  no_table("README")
+  later <- trades[1:2, ]
+  later$date <- as.Date("2024-02-01") + 0:1
+  write_trades(dir, later, partition_by = "date")
+  expect_identical(nrow(read_store(dir)), nrow(trades) + 2L)
+  # A second table is one still.
+  write_trades(dir, later, partition_by = "date", table = "other")
+  expect_error(
+    ray_open(dir),
+    "`other`, `table`",
+    class = "zuray_argument_error"
+  )
+})
+
+test_that("a table whose partitions vanish while it is opened is an error (#44)", {
+  dir <- local_store()
+  write_trades(dir, partition_by = "date")
+  # Another process deletes them when their dates have been read.
+  local_mocked_bindings(read_bytes = function(path) {
+    unlink(Sys.glob(file.path(dir, "*", "table")), recursive = TRUE)
+    NULL
+  })
+  e <- expect_error(ray_open(dir), class = "zuray_store_error")
+  expect_match(conditionMessage(e), "has no table `table`", fixed = TRUE)
+  # And the engine is not asked for a table of no parts.
+  keys <- eval_handle("(as 'DATE [])")
+  no <- .Call(
+    zuray_parted_open,
+    dir,
+    "table",
+    character(),
+    keys,
+    "date",
+    0L,
+    TRUE
+  )
+  expect_s3_class(no, "zuray_failure")
+  expect_identical(no$code, "io")
+})
+
+test_that("a write just before the record is read is in the table as a whole", {
+  dir <- local_store()
+  trades <- stored_trades()
+  write_trades(dir, trades, partition_by = "date")
+  # The first of its dates is there already, and the second is new.
+  more <- trades[1:2, ]
+  more$date <- as.Date("2024-01-04") + 0:1
+  more$size <- 1000:1001
+  real <- read_bytes
+  written <- FALSE
+  local_mocked_bindings(read_bytes = function(path) {
+    if (!written) {
+      written <<- TRUE
+      write_trades(dir, more, partition_by = "date", overwrite = TRUE)
+    }
+    real(path)
+  })
+  got <- as.data.frame(ray_open(dir))$size
+  expect_identical(got, c(trades$size[trades$date < "2024-01-04"], 1000:1001))
+})
+
+test_that("a write sees what another one left while its query ran", {
+  dir <- local_store()
+  trades <- stored_trades()
+  real <- read_bytes
+  written <- FALSE
+  local_mocked_bindings(read_bytes = function(path) {
+    if (!written) {
+      written <<- TRUE
+      write_trades(dir, trades, partition_by = "date")
+    }
+    real(path)
+  })
+  other <- data.frame(date = as.Date("2024-02-01"), x = 1)
+  e <- expect_error(
+    ray_write_splayed(ray_table(other), dir, "date"),
+    class = "zuray_store_error"
+  )
+  expect_match(conditionMessage(e), "other columns", fixed = TRUE)
+  expect_identical(read_store(dir), trades)
+})
+
 test_that("arguments are checked before anything is written", {
   dir <- local_store()
   rt <- ray_table(stored_trades(), strings = "note")

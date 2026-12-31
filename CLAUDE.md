@@ -211,6 +211,8 @@ Fixed by the design. Add others when a stage establishes them.
   has to pass `is_template()`. A change to its form is a new `record_version` (D6).
 - **Files that are in place never change.** A new table has new files, for an open one
   maps the old ones. The list of columns, `.d`, is written last (§7).
+- **A store's dates are listed between two readings of the record**, when a table is
+  opened and when it is written. Listed before, those of a write in between are missed.
 - **A new name is on the disk only when its own directory is flushed.** The engine's
   `ray_file_sync_dir(path)` flushes the one above `path`: use `flush_dir()`. And the
   symbol file is complete and flushed before any other file is written, for the table

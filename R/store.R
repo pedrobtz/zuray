@@ -131,10 +131,10 @@ dates_with <- function(dir, table, dates) {
   dates[dir.exists(file.path(dir, dates, table))]
 }
 
-# The names of a store's tables.
+# The names of a store's tables, which are directories. A date can have files too.
 store_tables <- function(dir, dates) {
-  files <- list.files(file.path(dir, dates))
-  sort(unique(files), method = "radix")
+  paths <- list.files(file.path(dir, dates), full.names = TRUE)
+  sort(unique(basename(paths[dir.exists(paths)])), method = "radix")
 }
 
 record_path <- function(files) file.path(files, ".zuray")
@@ -337,8 +337,7 @@ open_parted <- function(dir, table, check, call) {
   tries <- 0
   until <- Sys.time() + writer_seconds
   repeat {
-    found <- look_store(dir, call)$dates
-    table <- choose_table(dir, table, found, call)
+    table <- choose_table(dir, table, look_store(dir, call)$dates, call)
     path <- parted_record_path(dir, table)
     bytes <- read_bytes(path)
     record <- record_at(bytes, dir, call)
@@ -355,7 +354,12 @@ open_parted <- function(dir, table, check, call) {
       Sys.sleep(0.05)
       next
     }
-    dates <- dates_with(dir, table, found)
+    # Listed after the record was read, and before it is read again: so a write in
+    # between is noticed, and one before has all of its dates here.
+    dates <- dates_with(dir, table, look_store(dir, call)$dates)
+    if (length(dates) == 0) {
+      abort_no_table(dir, table, call)
+    }
     x <- open_dates(dir, table, dates, record, check, call)
     if (!is_code(x, "changed") && identical(read_bytes(path), bytes)) {
       return(with_record(store_value(x, dir, cannot_open, call), record, call))
@@ -381,10 +385,14 @@ and_more <- function(x) {
   if (length(x) > 1) sprintf(" and %d more", length(x) - 1L) else ""
 }
 
+abort_no_table <- function(dir, table, call) {
+  store_abort(dir, sprintf("has no table `%s`", table), call)
+}
+
 choose_table <- function(dir, table, dates, call) {
   if (!is.null(table)) {
     if (length(dates_with(dir, table, dates)) == 0) {
-      store_abort(dir, sprintf("has no table `%s`", table), call)
+      abort_no_table(dir, table, call)
     }
     return(table)
   }
@@ -539,7 +547,7 @@ ray_write_splayed <- function(
   if (is.null(partition_by)) {
     write_splayed(source, dir, overwrite, call)
   } else {
-    write_parted(source, dir, table, partition_by, store, overwrite, call)
+    write_parted(source, dir, table, partition_by, overwrite, call)
   }
   invisible(dir)
 }
@@ -610,7 +618,7 @@ write_splayed <- function(source, dir, overwrite, call) {
   store_value(done, dir, cannot_write, call)
 }
 
-write_parted <- function(source, dir, table, by, store, overwrite, call) {
+write_parted <- function(source, dir, table, by, overwrite, call) {
   at <- match(by, column_names(source$columns))
   if (is.na(at)) {
     message <- sprintf("`partition_by`: there is no column `%s`", by)
@@ -635,10 +643,14 @@ write_parted <- function(source, dir, table, by, store, overwrite, call) {
     refuse(subject, sprintf(problem, days$row), days$row)
   }
   dates <- date_dirs(days)
-  check_table_case(dir, table, store$dates, call)
 
   bytes <- read_bytes(parted_record_path(dir, table))
   old <- record_at(bytes, dir, call)
+  # Once more, for the query can have taken long. If another process writes from here
+  # on, it changes the record, and then nothing is written.
+  store <- look_store(dir, call)
+  check_place(store, dir, TRUE, overwrite, call)
+  check_table_case(dir, table, store$dates, call)
   had <- dates_with(dir, table, store$dates)
   check_dates(dir, table, old, had, dates, overwrite, call)
   columns <- source$columns

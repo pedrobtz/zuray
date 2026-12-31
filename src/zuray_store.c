@@ -483,6 +483,7 @@ static ray_t *joined_parts(const zuray_parted *in, ray_t *const *parts, ray_sym_
 
 ray_t *zuray_open_parted(const zuray_parted *in)
 {
+    if (in->n < 1) return ray_error("io", "the table has no partitions");
     ray_sym_domain_t *dom;
     ray_t *t = open_symbols(in->root, &dom);
     if (t) return t;

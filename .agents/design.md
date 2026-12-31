@@ -810,6 +810,8 @@ Decided in Stage 7 (2026-12-29). The interface:
   another system, and an error then would come too late.
 - **A directory with anything else in it is refused**, and so is a splayed table
   where there are partitions and the other way round.
+- **In the directory of a date only a directory is a table** (2026-12-31, #44). A file
+  there, which a desktop can put anywhere, is ignored.
 
 The record:
 
@@ -902,6 +904,11 @@ Writing:
   its symbol file, which then has a new time but its old size (patch 0016). A table
   that is replaced while it is opened is opened again, twenty times in all. More would
   not help: a reader that is always slower than a whole write never gets one.
+- **The dates of a table are listed after its record is read, and before it is read
+  again** (2026-12-31, #44), when it is opened and when it is written. They were listed
+  first. So a write that ended just then was opened without its new dates, and one that
+  ended while another's query ran was not seen: the second write could have other
+  columns, and then nothing could open the table.
 - **The symbol file only grows**, for places in it are in the files of all
   partitions.
 
