@@ -240,6 +240,33 @@ test_that("arithmetic on numbers and logicals is R's", {
   expect_like_r(list(quote(x^2), quote(i^2), quote(i^2L)), df)
 })
 
+test_that("arithmetic on what is the same for all rows has R's type", {
+  df <- data.frame(b = c(TRUE, FALSE), i = c(1L, NA))
+  one <- list(quote(is.na(b)), quote(!is.na(b)), quote((i > NA)))
+  exprs <- lapply(one, function(x) {
+    list(
+      call("-", x),
+      call("+", x),
+      call("-", call("-", x)),
+      call("+", x, 1L),
+      call("*", x, quote(i)),
+      call("-", x, x),
+      call("%%", x, 2L),
+      call("%/%", x, 2L),
+      call("/", x, 2L),
+      call("^", x, 2)
+    )
+  })
+  for (expr in unlist(exprs)) {
+    for (rows in list(1:2, 0L)) {
+      rt <- ray_table(df[rows, ])
+      got <- ray_collect(do.call(ray_select, list(rt, z = expr)))$z
+      want <- eval(expr, df[rows, ])
+      expect_identical(got, want, label = deparse(expr))
+    }
+  }
+})
+
 test_that("the exact division that tests compare with is right", {
   # Written by hand, from arithmetic on fractions.
   x <- c(46341, 2147483647, -2147483647, 1e10, 1, -7, 7, -1e-20, 7.5, -7.5)

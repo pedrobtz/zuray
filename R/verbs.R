@@ -232,7 +232,22 @@ ray_arrange <- function(.rt, ...) {
     }
     c(sort_key(node), order = order)
   })
-  sorted(q, keys)
+  # One that reads no column, such as `is.na(x)` where `x` has no NA, is one value to
+  # the engine, which it cannot sort by.
+  ids <- column_ids(q$columns)
+  keys <- Filter(function(key) reads_any(key$value, ids), keys)
+  if (length(keys)) sorted(q, keys) else q
+}
+
+# Whether a tree has one of these names.
+reads_any <- function(tree, ids) {
+  if (is_rayfall_value(tree)) {
+    return(FALSE)
+  }
+  if (is.character(tree)) {
+    return(any(tree %in% ids))
+  }
+  any(vapply(tree, reads_any, NA, ids = ids))
 }
 
 # `q` sorted by `keys`, each a sort_key() with its `order`.

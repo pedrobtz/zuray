@@ -777,8 +777,16 @@ checked_int64 <- function(name, x, y) {
   list(list("fn", "[x y]", body), wide(x), wide(y))
 }
 
+# What three_valued() writes for a logical that is the same for all rows, and its
+# negative. The engine's `neg` of one 32-bit integer has 64 bits.
+negative <- c("0i" = "0i", "1i" = "-1i", "-1i" = "1i", "0Ni" = "0Ni")
+
 sign_of <- function(name, x) {
-  value <- if (name == "-") list("neg", x$value) else x$value
+  value <- x$value
+  if (name == "-") {
+    single <- is.character(value) && value %in% names(negative)
+    value <- if (single) negative[[value]] else list("neg", value)
+  }
   list(kind = x$kind, value = value, nullable = x$nullable)
 }
 
