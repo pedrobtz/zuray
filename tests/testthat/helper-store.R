@@ -88,17 +88,24 @@ damage_stores <- function(dir) {
 # order, type, attributes, count of references, number of values.
 header_ends <- c(4, 16, 17, 18, 19, 20, 24, 32)
 
-# What the checks in src/zuray_store.c say. The engine refuses many of these files
-# too, but not all, and only after it has mapped them.
-our_words <- paste(
-  "is cut short|is empty|is missing|is not a file|is damaged",
-  "has a type that is not known|has -?[0-9]+ values for [0-9]+ rows",
-  "has (symbols|text|a logical value) (that|outside)",
-  "is not that of the other partitions|has the name of the partitions' key",
-  sep = "|"
-)
+# What the checks in src/zuray_store.c and R/record.R call a file of a store.
+file_label <- function(path) {
+  name <- basename(path)
+  if (startsWith(name, ".zuray")) {
+    return("the file of zuray's own beside the columns")
+  }
+  switch(
+    name,
+    .d = "the list of columns",
+    .sym = "the symbol file",
+    sprintf("column `%s`", name)
+  )
+}
 
-expect_damaged <- function(store, ..., info = NULL, words = our_words) {
+# Opening the store is an error, with these `words`, a pattern. They say which of our
+# checks refused it. The engine refuses many of these files too, but not all, and only
+# after it has mapped them.
+expect_damaged <- function(store, words, info = NULL) {
   for (check in c(TRUE, FALSE)) {
     e <- tryCatch(ray_open(store$dir, check = check), error = identity)
     said <- if (inherits(e, "error")) conditionMessage(e) else ""
@@ -133,6 +140,55 @@ record_with <- function(lines) {
   body <- charToRaw(paste0(lines, "\n", collapse = ""))
   first <- sprintf("zuray-store 1 %s\n", checksum(body))
   c(charToRaw(first), body)
+}
+
+# Run `run()`, and `other()`, a write as of another process, just before its step `k`. A
+# step is a look at the disk, or the query. Gives what both returned, or NULL when
+# `run()` has fewer steps before it has the store's lock. From there on no other write
+# can come in, so every step only looks whether the lock is held.
+with_other_write <- function(k, dir, run, other) {
+  steps <- c(
+    "look_store",
+    "stored_source",
+    "read_bytes",
+    "dates_with",
+    "store_tables",
+    "open_dates"
+  )
+  before <- 0
+  locked <- FALSE
+  written <- NULL
+  inside <- FALSE
+  try_store <- function(f) {
+    tryCatch(f(), zuray_store_error = identity)
+  }
+  hook <- function(f) {
+    force(f)
+    function(...) {
+      if (locked) {
+        expect_true(.Call(zuray_parted_busy, dir))
+      } else if (!inside) {
+        before <<- before + 1
+        if (before == k) {
+          inside <<- TRUE
+          written <<- list(try_store(other))
+          inside <<- FALSE
+        }
+      }
+      f(...)
+    }
+  }
+  mocks <- lapply(mget(steps, asNamespace("zuray")), hook)
+  take <- store_lock
+  mocks$store_lock <- function(...) {
+    lock <- take(...)
+    locked <<- !inside
+    lock
+  }
+  do.call(local_mocked_bindings, c(mocks, .package = "zuray"))
+  value <- try_store(run)
+  expect_false(.Call(zuray_parted_busy, dir))
+  if (!is.null(written)) list(run = value, other = written[[1]])
 }
 
 # Whether a write has ended, for a store that is written to all the time. To open it
@@ -179,14 +235,14 @@ stop_writing <- function(dir, by, stop, pause = 0) {
   stop(process)
 }
 
-# The pause for a writer that a reader here can keep up with: none, unless valgrind or
-# gctorture slows this process down, for they leave the other one as fast as it is.
+# The pause for a writer that a reader here can keep up with: five times what it takes to
+# open a small table. That is little, unless valgrind or gctorture slows this process
+# down, for they leave the other one as fast as it is.
 reader_pause <- function(by) {
   dir <- local_store()
   write_trades(dir, partition_by = by)
   # The first time R compiles the functions too.
-  took <- min(replicate(3, system.time(ray_open(dir))[["elapsed"]]))
-  if (took > 0.05) 5 * took else 0
+  5 * min(replicate(3, system.time(ray_open(dir))[["elapsed"]]))
 }
 
 expect_whole <- function(dir) {

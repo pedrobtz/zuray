@@ -1,5 +1,5 @@
 /* Tests of the host side (src/zuray_host.c, src/zuray_net.c) and of the places
- * tools/patches changes, without R.
+ * tools/patches changes, without R, and of a symbol file that another process adds to.
  *
  * One process per case (cases.h), because the fatal flag cannot be cleared. */
 #include <rayforce.h>
@@ -16,7 +16,9 @@
 
 #include "cases.h"
 #include "shim.h"
+#include "zuray_store_files.h"
 
+#include <inttypes.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -701,6 +703,52 @@ static void text_aggregates(void)
     ray_runtime_destroy(rt);
 }
 
+/* ---- groups -------------------------------------------------------------- */
+
+/* A first and a last each go by their own rows (patch 0020). `w`, a TIMESPAN, sends the
+ * query to the arrays of groups. */
+static void group_ends(void)
+{
+    ray_runtime_t *rt = start();
+    drop(ray_eval_str("(set t (table [g v u w] (list ['x 'x 'x 'y] [0Nl 5 6 7] [1.5 2.5 0Nf 0Nf]"
+                      " (as 'TIMESPAN [2 1 3 4]))))"));
+    CHECK(gives("(at (select {from: t by: {g: g} a: (first v) b: (first w)}) 'a)", "[5 7]"));
+    CHECK(gives("(at (select {from: t by: {g: g} b: (first w) a: (first v)}) 'a)", "[5 7]"));
+    CHECK(gives("(at (select {from: t by: {g: g} a: (last u) b: (last w)}) 'a)", "[2.5 0Nf]"));
+    CHECK(gives("(at (select {from: t by: {g: g} a: (first u) b: (first w) c: (first v)}) 'c)", "[5 7]"));
+
+    /* On several threads, which take the rows in no order: more than once. Below `lo` and
+     * above `hi` all is null, in one column each. */
+    drop(ray_eval_str("(set n 1000000) (set i (til n)) (set lo 300000) (set hi 700000)"
+                      "(set t (table [g h v u w] (list (% i 7) (% i 2) (if (< i hi) i 0Nl) (if (>= i lo) i 0Nl)"
+                      " (as 'TIMESPAN i))))"));
+    static const char *const by[] = {"{g: g}", "{h: h g: g}"}, *const keys[] = {"['g]", "['h 'g]"};
+    for (int k = 0; k < 10; k++) {
+        char src[500];
+        snprintf(src, sizeof src,
+                 "(set r (xasc (select {from: t by: %s a: (last v) b: (last w) c: (first u) d: (first w)}) %s))"
+                 "(set s (xasc (select {from: t by: %s a: (max v) b: (max w) c: (min u) d: (min w)}) %s))",
+                 by[k % 2], keys[k % 2], by[k % 2], keys[k % 2]);
+        drop(ray_eval_str(src));
+        CHECK(gives("(+ (sum (!= (at r 'a) (at s 'a))) (sum (!= (at r 'c) (at s 'c))))", "0"));
+        CHECK(gives("(+ (sum (!= (at r 'b) (at s 'b))) (sum (!= (at r 'd) (at s 'd))))", "0"));
+    }
+    ray_runtime_destroy(rt);
+}
+
+/* The groups of a TIMESPAN, where an output is no plain aggregate (patch 0021). */
+static void group_by_timespan(void)
+{
+    ray_runtime_t *rt = start();
+    drop(ray_eval_str("(set t (table [g d s] (list [1 1 2 3 3] (as 'TIMESPAN [5 5 -1 0Nl 0Nl]) ['b 'c 'a 'c 'c])))"
+                      "(set l ['c 'b 'a])"));
+    CHECK(gives("(at (select {from: t by: {d: d} a: (max (find l s))}) 'a)", "[1 2 0]"));
+    CHECK(gives("(at (select {from: t by: {g: g} a: (max (find l s))}) 'a)", "[1 2 0]"));
+    CHECK(gives("(at (select {from: t by: {d: d g: g} a: (max (find l s))}) 'a)", "[1 2 0]"));
+    CHECK(gives("(at (select {from: t by: {d: d} a: (min (find l s)) b: (reverse s)}) 'a)", "[0 2 0]"));
+    ray_runtime_destroy(rt);
+}
+
 /* ---- a cancelled join ---------------------------------------------------- */
 
 static int64_t bytes_used(void)
@@ -821,7 +869,7 @@ static void same_rows(const char *join, const char *left, const char *right, con
     CHECK(bytes_used() == before);
 }
 
-/* A join reads each time at its own width: a column of one or two bytes a row that
+/* #28. A join reads each time at its own width: a column of one or two bytes a row that
  * is taken for 64 bits is read past its end. The columns from disk are mapped, so
  * that this is past the end of the file too. */
 static void join_times(void)
@@ -912,7 +960,7 @@ static void joins_refused(void)
     ray_runtime_destroy(rt);
 }
 
-/* Every value of a window join's result is written, and none by a sum that a signed
+/* #28. Every value of a window join's result is written, and none by a sum that a signed
  * integer has no room for: the sanitizers see to that. */
 static void window_values(void)
 {
@@ -999,6 +1047,61 @@ static void version(void)
     CHECK(strcmp(ray_git_commit(), RAYFORCE_GIT_COMMIT) == 0);
 }
 
+/* ---- a symbol file ------------------------------------------------------ */
+
+static int more_symbols;         /* how often another process adds to the file */
+static uint64_t symbols_claimed; /* how many it says are there in the end, over those that are */
+
+/* Ten times as many as there are, so that the file never has room for them before. The
+ * engine does it so: the texts, and then their number. */
+static void add_symbols(const char *path)
+{
+    if (!more_symbols) return;
+    more_symbols--;
+    uint64_t count = 0;
+    FILE *f = fopen(path, "r+b");
+    CHECK(f && fseek(f, 4, SEEK_SET) == 0 && fread(&count, 8, 1, f) == 1 && fseek(f, 0, SEEK_END) == 0);
+    for (uint64_t i = 0, n = 10 * count; i < n; i++, count++) {
+        char text[24];
+        uint32_t len = (uint32_t)snprintf(text, sizeof text, "%" PRIu64, count);
+        CHECK(fwrite(&len, 4, 1, f) == 1 && fwrite(text, 1, len, f) == len);
+    }
+    if (!more_symbols) count += symbols_claimed;
+    CHECK(fseek(f, 4, SEEK_SET) == 0 && fwrite(&count, 8, 1, f) == 1 && fclose(f) == 0);
+}
+
+/* A reader that has the size from before, and the number from after, looks again. */
+static void symbols_added(void)
+{
+    static const int counts[] = {1, 11, 121};
+    ray_runtime_t *rt = start();
+    char root[1024], path[1100];
+    zt_sized = add_symbols;
+    for (int cut = 0; cut < 2; cut++)
+        for (int times = 0; times < 3; times++) {
+            snprintf(root, sizeof root, "%s_%d_%d", tmp_path("symbols"), cut, times);
+            snprintf(path, sizeof path, "%s/.sym", root);
+            CHECK(ray_mkdir(root) == RAY_OK);
+            FILE *f = fopen(path, "wb");
+            CHECK(f && fwrite("STRL\1\0\0\0\0\0\0\0\1\0\0\0a", 1, 17, f) == 17 && fclose(f) == 0);
+            more_symbols = times;
+            symbols_claimed = cut ? 1000000 : 0;
+            ray_sym_domain_t *dom = NULL;
+            ray_t *no = zuray_open_symbols(root, &dom);
+            if (cut && times) {
+                /* It says so, though the file has grown while it looked. */
+                CHECK(no && strstr(ray_err_msg(no), "is cut short") && !dom);
+            } else {
+                if (no) say("  added %d times: %s\n", times, ray_err_msg(no));
+                CHECK(!no && dom && more_symbols == 0 && ray_sym_domain_count(dom) == counts[times]);
+            }
+            if (no) ray_error_free(no);
+            if (dom) ray_sym_domain_release(dom);
+            ray_splay_remove_tree(root);
+        }
+    ray_runtime_destroy(rt);
+}
+
 /* ---- main --------------------------------------------------------------- */
 
 static const test_case cases[] = {
@@ -1008,9 +1111,9 @@ static const test_case cases[] = {
     CASE(fatal_register_bind_flat), CASE(fatal_register_ilike), CASE(fatal_register_fn),
     CASE(fatal_start_no_memory), CASE(fatal_heap_merge),
     CASE(fatal_sym_audit), CASE(retire_append), CASE(retire_batch), CASE(retire_extend),
-    CASE(text_aggregates), CASE(cancel_asof), CASE(cancel_window),
+    CASE(text_aggregates), CASE(group_ends), CASE(group_by_timespan), CASE(cancel_asof), CASE(cancel_window),
     CASE(join_times), CASE(joins_refused), CASE(window_values),
-    CASE(exit_refused), CASE(networking_refused), CASE(version)};
+    CASE(symbols_added), CASE(exit_refused), CASE(networking_refused), CASE(version)};
 
 int main(int argc, char **argv)
 {

@@ -36,11 +36,19 @@
 #'
 #' * The engine has no infinite number, so `min()` and `max()` of no values are
 #'   `NA`, without R's warning. So is `mean()` of none, which is `NaN` in R. And so
-#'   is a sum of doubles that is too large for one, or a mean that needs it.
+#'   is a sum of doubles that is too large for one, or a mean or a median that needs
+#'   it.
+#' * A sum of doubles, and what needs one, can differ from R's in the last digits, and
+#'   for the same rows between a partitioned table and one that is not.
+#' * `sd()` and `var()` lose digits where the values are far from 0 beside their
+#'   spread. At 1e12 times the spread about eight digits are right, at 1e14 times
+#'   about four. Subtract a number near the values first.
 #' * `sum()` of an integer is a 64-bit integer, the `int64` of the zuint package.
 #'   One too large for that is `NA`.
 #' * `median()` of numbers is always a double.
-#' * Text is compared by its bytes, as [ray_arrange()] sorts it.
+#' * Text is compared by its bytes, as [ray_arrange()] sorts it. An ordered factor is
+#'   compared by its levels. Text that is none of them, which a partition that
+#'   Rayforce wrote can have, is as `NA` there.
 #' * The sum, mean and median of a date or a time of day are refused: a mean can be
 #'   a part of a day or of a millisecond, which the engine's types cannot hold. So
 #'   are the mean and median of zutempo's types, which zutempo does not define.
@@ -130,10 +138,7 @@ grouped <- function(q, keys, exprs, env, call) {
     zuray_abort("a table without columns has no groups", "argument", call)
   }
   scope <- group_scope(q$columns, keys, env, call)
-  kept <- lapply(keys, function(column) {
-    column$value <- column$id
-    column
-  })
+  kept <- lapply(keys, passed_on)
   out <- with_columns(q, exprs, scope, kept)
   if (length(scope$groups$values) == 0) {
     # Without an aggregate the engine reads all columns, for their first values.
@@ -141,22 +146,31 @@ grouped <- function(q, keys, exprs, env, call) {
   }
   clauses <- list(from = q$from)
   clauses$where <- q$where
-  if (length(keys)) {
-    ids <- column_ids(keys)
-    clauses$by <- rayfall_dict(structure(as.list(ids), names = ids))
+  values <- scope$groups$values
+  ahead <- scope$groups$ahead
+  if (length(ahead)) {
+    # Symbols as text. The engine makes that row by row, and an aggregate of it has no
+    # type where there are no rows (#53).
+    ids <- column_ids(q$columns)
+    read <- c(column_ids(keys), Filter(function(id) reads_any(values, id), ids))
+    clauses <- list(from = select_tree(c(clauses, ahead, by_id(unique(read)))))
   }
-  tree <- list("select", rayfall_dict(c(clauses, scope$groups$values)))
-  new_query(tree, out$columns, out$ids)
+  if (length(keys)) {
+    clauses$by <- rayfall_dict(own_values(keys))
+  }
+  new_query(select_tree(c(clauses, values)), out$columns, out$ids)
 }
 
 # What an expression on groups can refer to: the keys, outside an aggregate, and in
-# one all columns, which are in `rows`. `groups` collects the aggregates.
+# one all columns, which are in `rows`. `groups` collects the aggregates, and what they
+# need made ahead of the groups.
 group_scope <- function(columns, keys, env, call) {
   scope <- new_scope(keys, env, call)
   scope$rows <- new_scope(columns, env, call)
   scope$place <- "group"
   scope$groups <- new.env(parent = emptyenv())
   scope$groups$values <- list()
+  scope$rows$ahead <- function(tree) named_once(tree, "ahead", "s", scope)
   scope
 }
 
@@ -167,6 +181,9 @@ aggregated <- function(tree, scope) {
   }
   named_once(tree, "values", "a", scope)
 }
+
+# A function that takes an aggregate and what it is of, and gives its name.
+adder <- function(scope) function(...) aggregated(list(...), scope)
 
 # The name of a tree among those in `field`. One that is there is used again.
 named_once <- function(tree, field, prefix, scope) {
@@ -234,7 +251,7 @@ check_aggregate <- function(name, x, scope) {
     text <- sprintf(message, called(name), kinds[[x$kind]], shown(x$expr))
     refuse_expr(text, scope)
   }
-  class <- x$column$template$attributes$class
+  class <- x$column$template$attributes[["class"]]
   if (name %in% c("min", "max") && "factor" %in% class) {
     if (!"ordered" %in% class) {
       message <- "%s has no meaning for the factor `%s`, which is not ordered"
@@ -249,7 +266,7 @@ check_aggregate <- function(name, x, scope) {
 
 # An aggregate of `x`, a node on the rows, as a node on the groups.
 aggregate_node <- function(name, x, na_rm, scope) {
-  add <- function(...) aggregated(list(...), scope)
+  add <- adder(scope)
   if (name %in% c("first", "last")) {
     return(end_node(name, x, na_rm, add))
   }
@@ -292,9 +309,18 @@ aggregate_node <- function(name, x, na_rm, scope) {
   only_if(known, value, like_column(node, x))
 }
 
-# Whether no value was missing. The engine passes over those.
+# Whether no value was missing. The engine passes over those. In a factor so is text
+# that is none of its levels, which a partition that Rayforce wrote can have (#66).
 none_missing <- function(x, add) {
-  if (x$nullable) list("==", add("sum", missing_tree(x)), "0") else "true"
+  if (!x$nullable) {
+    return("true")
+  }
+  missing <- if (is.null(x$levels)) {
+    missing_tree(x)
+  } else {
+    list("nil?", level_number(x))
+  }
+  list("==", add("sum", missing), "0")
 }
 
 # `node` with `value`, or NA where not all are `known`.

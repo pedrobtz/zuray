@@ -1,6 +1,7 @@
 test_that("each aggregate is data.table's, over types, NA and sizes of groups", {
   skip_if_not_installed("data.table")
   skip_if_not_installed("bit64")
+  skip_if_not_installed("hms")
   big <- .Machine$integer.max
   start <- as.POSIXct("2026-01-05 09:30:00.123456", tz = "Europe/Lisbon")
   values <- list(
@@ -13,26 +14,196 @@ test_that("each aggregate is data.table's, over types, NA and sizes of groups", 
     f = factor(c("lo", "hi", "lo"), levels = c("lo", "mid", "hi")),
     day = as.Date("2026-01-05") + c(3, 0, 1),
     at = start + c(60.5, 0, 1e-6, 7),
-    mins = as.difftime(c(1.5, -90, 60, 0), units = "mins")
+    mins = as.difftime(c(1.5, -90, 60, 0), units = "mins"),
+    whole_day = .Date(c(20458L, 20455L, 20456L)),
+    whole_at = .POSIXct(c(1767605401L, 1767605400L, 1767605407L), "UTC"),
+    whole_mins = as.difftime(c(3L, -90L, 60L, 0L), units = "mins"),
+    tod = hms::hms(c(3600.5, 0, 60)),
+    b = int64(c("9007199254740993", "-5", "9007199254740992"))
   )
   kinds <- c(
     c(i = "number", x = "number", l = "number", s = "text", t = "text"),
-    c(ends = "whole", f = "label", day = "day", at = "moment", mins = "span")
+    c(ends = "whole", f = "label", day = "day", at = "moment", mins = "span"),
+    c(whole_day = "day", whole_at = "moment", whole_mins = "span"),
+    c(tod = "time", b = "number")
   )
-  if (requireNamespace("hms", quietly = TRUE)) {
-    values$tod <- hms::hms(c(3600.5, 0, 60))
-    kinds[["tod"]] <- "time"
-  }
-  if (requireNamespace("zuint", quietly = TRUE)) {
-    values$b <- zuint::int64(c("9007199254740993", "-5", "9007199254740992"))
-    kinds[["b"]] <- "number"
-  }
   df <- in_groups(values)
   expect_groups_like_dt(df, "key", kinds, strings = "t")
   expect_groups_like_dt(df, c("twos", "key"), kinds, strings = c("key", "t"))
   expect_groups_like_dt(df, NULL, kinds, strings = "t")
   expect_groups_like_dt(df[0, ], "key", kinds, strings = "t")
   expect_groups_like_dt(df[0, ], NULL, kinds, strings = "t")
+})
+
+test_that("two aggregates are right beside each other, whatever they are (#49)", {
+  skip_if_not_installed("data.table")
+  kinds <- c(
+    c(i = "number", x = "number", span = "span", span2 = "span"),
+    c(at = "moment", day = "day", l = "number", s = "text", t = "text")
+  )
+  df <- with_gaps(48)
+  rt <- engine_table(df, "t")
+  plan <- aggregate_plan(kinds, na_rm = TRUE)
+  # To the engine these two are of a type that another column has.
+  ends <- plan$fun %in% c("first", "last")
+  plan <- plan[ends | !plan$name %in% c("span2", "l"), ]
+  want <- dt_groups(df, "g", plan)
+  pairs <- utils::combn(nrow(plan), 2, simplify = FALSE)
+  few <- unless_torture(length(pairs), 40)
+  pairs <- pairs[unique(round(seq(1, length(pairs), length.out = few)))]
+  expect_identical(wrong_queries(rt, "g", plan, pairs, want), character())
+  # The engine groups each day of a partitioned table, and then the results.
+  dir <- local_store()
+  held <- cbind(df[names(df) != "l"], on = as.Date("2026-01-05") + 0:47 %/% 16)
+  ray_write_splayed(ray_table(held, strings = "t"), dir, "on")
+  end <- vapply(
+    pairs,
+    function(pair) {
+      !"l" %in% plan$name[pair] &&
+        all(plan$fun[pair] %in% c("first", "last", "max"))
+    },
+    NA
+  )
+  wrong <- wrong_queries(ray_open(dir), "g", plan, pairs[end], want)
+  expect_identical(wrong, character())
+  # And with what tells whether a value is missing beside them.
+  plan <- aggregate_plan(kinds, na_rm = FALSE)
+  plan <- plan[plan$fun %in% c("first", "last", "max"), ]
+  want <- dt_groups(df, "g", plan)
+  pairs <- utils::combn(nrow(plan), 2, simplify = FALSE)
+  few <- unless_torture(length(pairs), 20)
+  pairs <- pairs[unique(round(seq(1, length(pairs), length.out = few)))]
+  expect_identical(wrong_queries(rt, "g", plan, pairs, want), character())
+})
+
+test_that("first() and last() on several threads are each their own (#49)", {
+  skip_if_not_installed("data.table")
+  old <- ray_set_threads(2)
+  withr::defer(ray_set_threads(old))
+  df <- with_gaps(300000)
+  # Missing at one end, in all that a thread takes.
+  df$i[1:120000] <- NA
+  df$x[180001:300000] <- NA
+  kinds <- c(i = "number", x = "number", span = "span", span2 = "span")
+  plan <- aggregate_plan(kinds, na_rm = TRUE)
+  plan <- plan[plan$fun %in% c("first", "last"), ]
+  want <- dt_groups(df, "g", plan)
+  rt <- ray_table(df[c("g", names(kinds))])
+  # The threads take the rows in no order, so more than once.
+  sets <- rep(list(seq_len(nrow(plan)), c(3L, 4L), c(7L, 6L, 5L)), 5)
+  expect_identical(wrong_queries(rt, "g", plan, sets, want), character())
+})
+
+test_that("every type of key takes every aggregate (#52)", {
+  skip_if_not_installed("data.table")
+  skip_if_not_installed("bit64")
+  kinds <- c(
+    c(i = "number", x = "number", span = "span", at = "moment"),
+    c(day = "day", s = "text", t = "text", o = "text")
+  )
+  n <- 24L
+  df <- with_gaps(n)[names(kinds)[-8]]
+  levels <- c("lo", "mid", "hi")
+  df$o <- factor(
+    rep_len(c("hi", "lo", NA, "mid", "lo"), n),
+    levels,
+    ordered = TRUE
+  )
+  df$two <- rep_len(1:2, n)
+  plan <- aggregate_plan(kinds)
+  # `na.rm = FALSE` adds only what the other test pairs.
+  plan <- plan[plan$na_rm | plan$name == "o", ]
+  each <- as.list(seq_len(nrow(plan)))
+  text <- function(x) {
+    if (is.list(x) || is.complex(x)) format(x) else plain_values(x)
+  }
+  types <- column_types()
+  for (name in unless_torture(names(types), c("character", "secs"))) {
+    values <- types[[name]]
+    values <- values_at(values, which(!duplicated(text(values))))
+    g <- rep_len(seq_len(count_values(values)), n)
+    df$key <- values_at(values, g)
+    rt <- ray_table(df, strings = "t")
+    # data.table has the place of each value for a key, and that of each level.
+    held <- function(x) {
+      x$key <- match(text(x$key), text(values))
+      x
+    }
+    places <- held(df)
+    places$o <- as.integer(places$o)
+    for (by in list("key", c("key", "two"), c("two", "key"))) {
+      sets <- if (length(by) == 1) each else each[plan$name == "o"]
+      want <- dt_groups(places, by, plan)
+      of_o <- plan$name == "o"
+      want$values[of_o] <- lapply(want$values[of_o], function(i) levels[i])
+      wrong <- wrong_queries(rt, by, plan, sets, want, held)
+      expect_identical(wrong, character(), label = paste(name, length(by)))
+    }
+  }
+})
+
+test_that("two aggregates of any types are right together, for any key (#66)", {
+  withr::local_seed(66)
+  n <- 24L
+  types <- column_types()
+  kinds <- vapply(types, function(x) class(x)[1], "")
+  kinds <- c(
+    c(logical = "number", integer = "number", numeric = "number"),
+    c(zu_int64 = "number", POSIXct = "moment"),
+    c(difftime = "span", zutempo_duration = "span", factor = "label")
+  )[kinds]
+  # The others have an order, and no more: text, dates, times of day and instants.
+  kinds[is.na(kinds)] <- "other"
+  names(kinds) <- names(types)
+  plan <- aggregate_plan(kinds)
+  # The mean of these would be cut to a nanosecond.
+  plan <- plan[plan$name != "duration" | !plan$fun %in% c("mean", "median"), ]
+  plan <- plan[sample(nrow(plan), unless_torture(nrow(plan), 6L)), ]
+  df <- lapply(types, function(x) {
+    values_at(x, sample(count_values(x), n, replace = TRUE))
+  })
+  text <- function(x) {
+    if (is.list(x) || is.complex(x)) format(x) else plain_values(x)
+  }
+  # Each aggregate alone, with a number as the key, which data.table has checked. The
+  # groups are the same for each type of key.
+  alone <- lapply(2:3, function(groups) {
+    df$id <- rep_len(seq_len(groups), n)
+    rt <- ray_table(structure(df, class = "data.frame", row.names = seq_len(n)))
+    lapply(plan$expr, function(expr) {
+      got <- ray_collect(do.call(ray_group, list(rt, "id", v = expr)))
+      text(got$v)[order(got$id)]
+    })
+  })
+  for (name in unless_torture(names(types), c("character", "secs"))) {
+    values <- types[[name]]
+    values <- values_at(values, which(!duplicated(text(values))))
+    # The last one is NA for most types.
+    groups <- min(count_values(values), 3L)
+    values <- values_at(values, c(count_values(values), seq_len(groups - 1L)))
+    df$key <- values_at(values, rep_len(seq_len(groups), n))
+    rt <- ray_table(structure(df, class = "data.frame", row.names = seq_len(n)))
+    # Another pairing for each key, in which each aggregate comes once.
+    order <- sample(nrow(plan))
+    for (i in seq_len(nrow(plan) %/% 2L)) {
+      pair <- order[c(2L * i - 1L, 2L * i)]
+      exprs <- setNames(plan$expr[pair], c("a", "b"))
+      got <- tryCatch(
+        ray_collect(do.call(ray_group, c(list(rt, "key"), exprs))),
+        zuray_error = conditionMessage
+      )
+      label <- paste(c(name, vapply(exprs, deparse, "")), collapse = ", ")
+      if (is.character(got)) {
+        fail(paste0(label, ": ", got))
+        next
+      }
+      at <- match(text(values), text(got$key))
+      got <- lapply(unname(got[c("a", "b")]), function(x) text(x)[at])
+      want <- alone[[groups - 1L]][pair]
+      same <- unlist(Map(like_answer, got, want, plan$fun[pair]))
+      expect_identical(same, c(TRUE, TRUE), label = label)
+    }
+  }
 })
 
 test_that("many groups of many rows, on more than one thread, are data.table's", {
@@ -223,6 +394,71 @@ test_that("a key, and the values that an aggregate picks, keep their R type", {
     expect_identical(collect(q)$a, least, label = paste("the least", name))
     most <- sorted[c(known, has_na)]
     expect_identical(collect(q)$b, most, label = paste("the most", name))
+  }
+})
+
+test_that("an aggregate of a time that R has as an integer keeps its fraction (#45)", {
+  for (time in integer_times()) {
+    stored <- list(time$x, as_doubles(time$x))
+    for (x in unless_torture(stored, stored[1])) {
+      df <- one_column(x)
+      df$i <- seq_along(x)
+      df$g <- rep(1:3, each = 2)
+      rt <- ray_table(df)
+      plan <- expand.grid(
+        fun = time$funs,
+        na_rm = c(FALSE, TRUE),
+        stringsAsFactors = FALSE
+      )
+      exprs <- Map(
+        function(fun, na_rm) call(fun, quote(x), na.rm = na_rm),
+        plan$fun,
+        plan$na_rm
+      )
+      names(exprs) <- sprintf("e%d", seq_along(exprs))
+      # The rows of each group, and those of each window: a row and the one before.
+      groups <- split(df$i, df$g)
+      windows <- lapply(df$i, function(i) max(1L, i - 1L):i)
+      got <- list(
+        group = do.call(ray_group, c(list(rt, "g"), exprs)) |> ray_arrange(g),
+        one = do.call(ray_group, c(list(rt, NULL), exprs)),
+        window = do.call(
+          ray_window_join,
+          c(list(rt, rt, NULL, "i", c(-1L, 0L)), exprs[plan$fun != "median"])
+        )
+      )
+      rows <- list(group = groups, one = list(df$i), window = windows)
+      for (how in names(got)) {
+        answer <- ray_collect(got[[how]])
+        for (j in intersect(
+          seq_along(exprs),
+          match(names(answer), names(exprs))
+        )) {
+          want <- lapply(rows[[how]], function(i) {
+            y <- x[i]
+            attributes(y) <- attributes(x)
+            time_aggregate(plan$fun[j], y, plan$na_rm[j])
+          })
+          value <- answer[[names(exprs)[j]]]
+          label <- paste(class(x)[1], typeof(x), deparse(exprs[[j]]), how)
+          expect_identical(attributes(value), attributes(x), label = label)
+          expect_equal(
+            as.double(unclass(value)),
+            unlist(
+              lapply(want, function(x) as.double(unclass(x))),
+              FALSE,
+              FALSE
+            ),
+            tolerance = 1e-15,
+            label = label
+          )
+          # One of the values that went in is as it went in.
+          if (plan$fun[j] %in% c("min", "max", "first", "last")) {
+            expect_type(value, typeof(x))
+          }
+        }
+      }
+    }
   }
 })
 

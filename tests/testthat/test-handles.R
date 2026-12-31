@@ -46,25 +46,37 @@ test_that("a handle collected during a query is released after it", {
   expect_lt(used_bytes() - before, 1e6)
 })
 
-test_that("the engine is not entered while it runs a query", {
-  h <- eval_handle("(til 5)")
-  threads <- ray_runtime_info()$threads
+test_that("no function enters the engine while it runs a query", {
+  dir <- local_store()
+  entries <- entry_points(dir)
+  old <- ray_runtime_info()$threads
+  withr::defer(ray_set_threads(old))
+  # Without a query there is nothing wrong with any of them.
+  now <- setdiff(names(entries), "release")
+  expect_identical(
+    unique(vapply(entries[now], function(f) raised(f()), "")),
+    "none"
+  )
+  ray_set_threads(2)
   seen <- list()
   enter <- function() {
-    seen[[length(seen) + 1]] <<- c(
-      raised(ray_eval("(+ 1 2)")),
-      raised(format(h)),
-      raised(ray_set_threads(1)),
-      raised(ray_runtime_info())
-    )
+    seen[[length(seen) + 1]] <<- vapply(entries, function(f) raised(f()), "")
   }
   answer <- eval_with(slow_query(), during = enter, after = enter)
   expect_gte(length(seen), 2)
-  busy <- "zuray_busy_error"
-  expect_identical(unique(seen), list(c(busy, busy, busy, "none")))
+  busy <- vapply(entries, function(f) "zuray_busy_error", "")
+  # Of the engine only its version, threads and sizes; and a handle is let go after.
+  busy[c("info", "release")] <- "none"
+  expect_identical(unique(seen), list(busy))
   expect_identical(answer, int64(slow_answer))
-  expect_identical(ray_runtime_info()$threads, threads)
-  expect_identical(format(h), "[0 1 2 3 4]")
+  # All is as it was, but for the handle.
+  expect_identical(ray_runtime_info()$threads, 2L)
+  after <- vapply(entries, function(f) raised(f()), "")
+  expect_identical(names(which(after != "none")), c("format", "print"))
+  expect_identical(
+    as.data.frame(ray_open(dir)),
+    data.frame(x = c("a", "b"), i = 1:2)
+  )
 })
 
 test_that("a handle from a file is refused", {

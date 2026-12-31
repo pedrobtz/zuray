@@ -31,11 +31,11 @@
       ; t: c1 Symbol, c2 a\nb, c3 Qty, c4 Time
       ; result: c1 Symbol, c2 a\nb, c3 Qty, c4 Time
       (xcols (select {from: (xcol t [c1 c2 c3 c4])
+                      k1: (nil? c1)
                       c1: c1
                       c2: c2
                       c3: c3
                       c4: c4
-                      k1: (nil? c1)
                       asc: k1
                       asc: c1
                       desc: c3}) [c1 c2 c3 c4])
@@ -85,8 +85,8 @@
                                                                                                                 by: {c2: c2}
                                                                                                                 a1: (count c1)})
                                                                                                  c2: c2})
-                                                                                  c2: c2
                                                                                   k1: (nil? c2)
+                                                                                  c2: c2
                                                                                   asc: k1
                                                                                   asc: c2}) [c2])
                                                             c2: c2
@@ -118,8 +118,8 @@
                                                                                                                  by: {c2: c2}
                                                                                                                  a1: (count c1)})
                                                                                                   c2: c2})
-                                                                                   c2: c2
                                                                                    k1: (nil? c2)
+                                                                                   c2: c2
                                                                                    asc: k1
                                                                                    asc: c2}) [c2])
                                                              c2: c2

@@ -11,6 +11,11 @@
 # functions are visible to them. The tests in each file run in a random order,
 # so one that leans on another's leftovers fails here. The seed is printed;
 # set ZURAY_TEST_SEED to replay an order.
+#
+# All tests run, also those that skip_on_cran() is for.
+if (!nzchar(Sys.getenv("NOT_CRAN"))) {
+  Sys.setenv(NOT_CRAN = "true")
+}
 library(testthat)
 library(zuray)
 seed <- suppressWarnings(as.integer(Sys.getenv("ZURAY_TEST_SEED")))

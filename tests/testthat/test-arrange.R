@@ -168,3 +168,35 @@ test_that("a wrong key is an error that names it", {
   wrong(ray_arrange(rt, desc(x, s)))
   wrong(ray_arrange(data.frame(x = 1), x))
 })
+
+test_that("a key that is the same for all rows changes no order (#51)", {
+  df <- data.frame(b = c(TRUE, FALSE, TRUE), i = c(3L, NA, 1L), at = 1:3)
+  keys <- list(
+    quote(is.na(b)),
+    quote(!is.na(b)),
+    quote(i > NA),
+    quote(NA & is.na(b)),
+    quote(is.na(b) & i > 1L),
+    quote(is.na(b) + 1L),
+    quote(-is.na(b)),
+    quote(desc(is.na(b)))
+  )
+  for (rows in list(1:3, 0L)) {
+    rt <- ray_table(df[rows, ])
+    order_of <- function(...) {
+      ray_collect(do.call(ray_arrange, list(rt, ...)))$at
+    }
+    given <- df$at[rows]
+    by_i <- given[order(df$i[rows])]
+    for (key in keys) {
+      label <- deparse(key)
+      expect_identical(order_of(key), given, label = label)
+      expect_identical(order_of(key, quote(i)), by_i, label = label)
+      expect_identical(order_of(quote(i), key), by_i, label = label)
+      expect_identical(order_of(key, key, quote(i)), by_i, label = label)
+    }
+  }
+  # A value from R is a mistake still.
+  expect_error(ray_arrange(rt, 5L), class = "zuray_argument_error")
+  expect_error(ray_arrange(rt, i, NA), class = "zuray_argument_error")
+})

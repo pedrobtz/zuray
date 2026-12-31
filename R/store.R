@@ -74,7 +74,13 @@ check_column_files <- function(names, call) {
 
 check_table_name <- function(table, call) {
   table <- check_text(table, "table", call)
-  problem <- if (table == "") "is empty" else file_name_problems(table)
+  problem <- if (table == "") {
+    "is empty"
+  } else if (enc2utf8(enc2native(table)) != enc2utf8(table)) {
+    "has a letter that the encoding of this session does not have"
+  } else {
+    file_name_problems(table)
+  }
   if (!is.na(problem)) {
     message <- "`table` is the name of a directory, and `%s` %s"
     zuray_abort(sprintf(message, table, problem), "argument", call)
@@ -104,7 +110,8 @@ look_store <- function(dir, call) {
     return(list(kind = "splayed", dates = character(), others = FALSE))
   }
   plain <- files[!startsWith(files, ".")]
-  parts <- plain[grepl("^[0-9.]+$", plain)]
+  # As bytes, for a name need not be text.
+  parts <- plain[grepl("^[0-9.]+$", plain, useBytes = TRUE)]
   parts <- parts[dir.exists(file.path(dir, parts))]
   dates <- grepl(date_dir, parts)
   dates[dates] <- !is.na(as_days(parts[dates]))
@@ -131,10 +138,13 @@ dates_with <- function(dir, table, dates) {
   dates[dir.exists(file.path(dir, dates, table))]
 }
 
-# The names of a store's tables.
+# The names of a store's tables, which are directories. A date can have files too.
 store_tables <- function(dir, dates) {
-  files <- list.files(file.path(dir, dates))
-  sort(unique(files), method = "radix")
+  paths <- list.files(file.path(dir, dates), full.names = TRUE)
+  # R does not mark their encoding, and sort() needs it. One that is no text is none of
+  # a table.
+  names <- enc2utf8(basename(paths[dir.exists(paths)]))
+  sort(unique(names[validUTF8(names)]), method = "radix")
 }
 
 record_path <- function(files) file.path(files, ".zuray")
@@ -157,8 +167,9 @@ read_bytes <- function(path) {
     )
   }
   suppressWarnings(
-    for (try in 1:100) {
-      if (!is.null(bytes <- try_to_read())) {
+    for (i in 1:100) {
+      bytes <- try_to_read()
+      if (!is.null(bytes)) {
         return(bytes)
       }
       if (!is_listed()) {
@@ -230,8 +241,9 @@ is_code <- function(x, code) inherits(x, "zuray_failure") && x$code == code
 #' @section Which files are trusted:
 #' A file can be damaged, or made to do harm, and the engine reads files without
 #' looking twice. So `ray_open()` first checks that every file has the length it
-#' claims. With `check = TRUE` it also reads those columns whose values point
-#' somewhere: text, factors and logicals. For large tables that takes some time. Use
+#' claims. With `check = TRUE` it also reads the values. Those of text, factors and
+#' logicals point somewhere, and a column that says it has no `NA` must have none. That
+#' reads most of the files once, which takes some time for a large table. Use
 #' `check = FALSE` only for files that you trust.
 #'
 #' A changed number, or a changed letter in a text, is not noticed.
@@ -263,7 +275,8 @@ is_code <- function(x, code) inherits(x, "zuray_failure") && x$code == code
 #' file is missing or damaged, when a newer version of zuray or Rayforce has written
 #' it in a form that this one does not know, and when a write to a partitioned
 #' table was cut off while it moved partitions in. It also raises one when other
-#' processes write to the table faster than it can be opened, after twenty tries.
+#' processes write to the table faster than it can be opened, after twenty tries, or
+#' when one is still moving partitions in after 60 seconds.
 #' @seealso [ray_write_splayed()] to write one, [zuray-conditions] for the errors.
 #' @examples
 #' dir <- tempfile()
@@ -316,7 +329,7 @@ abort_changing <- function(dir, call) {
 }
 
 open_splayed <- function(dir, check, call) {
-  for (try in seq_len(most_tries)) {
+  for (i in seq_len(most_tries)) {
     files <- .Call(zuray_splayed_dir, dir)
     files <- store_value(files, dir, cannot_open, call)
     bytes <- read_bytes(record_path(files))
@@ -337,8 +350,7 @@ open_parted <- function(dir, table, check, call) {
   tries <- 0
   until <- Sys.time() + writer_seconds
   repeat {
-    found <- look_store(dir, call)$dates
-    table <- choose_table(dir, table, found, call)
+    table <- choose_table(dir, table, look_store(dir, call)$dates, call)
     path <- parted_record_path(dir, table)
     bytes <- read_bytes(path)
     record <- record_at(bytes, dir, call)
@@ -355,7 +367,12 @@ open_parted <- function(dir, table, check, call) {
       Sys.sleep(0.05)
       next
     }
-    dates <- dates_with(dir, table, found)
+    # Listed after the record was read, and before it is read again: so a write in
+    # between is noticed, and one before has all of its dates here.
+    dates <- dates_with(dir, table, look_store(dir, call)$dates)
+    if (length(dates) == 0) {
+      abort_no_table(dir, table, call)
+    }
     x <- open_dates(dir, table, dates, record, check, call)
     if (!is_code(x, "changed") && identical(read_bytes(path), bytes)) {
       return(with_record(store_value(x, dir, cannot_open, call), record, call))
@@ -381,10 +398,14 @@ and_more <- function(x) {
   if (length(x) > 1) sprintf(" and %d more", length(x) - 1L) else ""
 }
 
+abort_no_table <- function(dir, table, call) {
+  store_abort(dir, sprintf("has no table `%s`", table), call)
+}
+
 choose_table <- function(dir, table, dates, call) {
   if (!is.null(table)) {
     if (length(dates_with(dir, table, dates)) == 0) {
-      store_abort(dir, sprintf("has no table `%s`", table), call)
+      abort_no_table(dir, table, call)
     }
     return(table)
   }
@@ -402,17 +423,17 @@ choose_table <- function(dir, table, dates, call) {
 
 # A handle to the table over these dates, or a failure.
 open_dates <- function(dir, table, dates, record, check, call) {
-  subject <- subject("the dates", NULL, "", call)
-  keys <- copy_in(column_plan(as_days(dates), subject), FALSE, subject)
+  what <- subject("the dates", NULL, "", call)
+  keys <- copy_in(column_plan(as_days(dates), what), FALSE, what)
   on.exit(handle_release(keys))
-  if (is.null(record$key)) {
-    key <- "date"
-    place <- 0L
-  } else {
-    key <- record$columns[[record$key]]$name
-    place <- record$key - 1L
-  }
+  key <- key_name(record)
+  place <- if (is.null(record$key)) 0L else record$key - 1L
   .Call(zuray_parted_open, dir, table, dates, keys, key, place, check)
+}
+
+# The column that a table is partitioned by. Rayforce calls it `date`.
+key_name <- function(record) {
+  if (is.null(record$key)) "date" else record$columns[[record$key]]$name
 }
 
 # The table with what the record knows of its columns. It says nothing of a column
@@ -455,20 +476,25 @@ with_record <- function(x, record, call) {
 #'
 #' @section When it fails:
 #' A write that fails, or that is stopped with Ctrl-C, leaves the table that was
-#' there, or none. This holds for all partitions of one call together. Once the
+#' there, or none. This holds for all partitions of one call together. The new files
+#' are opened before they take the place of the old ones. Once the
 #' partitions are being moved into their place, Ctrl-C waits until all of them are.
 #' If R is killed or the disk fails just then, [ray_open()] refuses the table until
 #' these dates are written again.
 #'
-#' Two processes cannot write to one table at a time: the second gets an error, for
-#' a partitioned table after it has waited for a second.
-#' Others can read it meanwhile.
+#' Two processes cannot write to one directory at a time: the second gets an error
+#' after it has waited for a second. Others can read the table meanwhile. A query
+#' runs before that. If another process has written a table by its end that this one
+#' does not fit, the write is refused.
 #'
 #' @section What is stored:
 #' * The names of the columns become names of files. So a name such as `a/b` or
 #'   `con`, which some system does not take, is refused.
 #' * Classes, time zones, units and levels are stored, and other attributes of a
 #'   column if they are plain vectors. Row names and names of elements are not.
+#' * A logical column that a query computed can have `NA`, which the engine's logical
+#'   type cannot. It is stored as an integer and comes back as a logical. Dates are
+#'   added to such a column only from another one like it.
 #' * The symbols of a store, its distinct strings, are in one file that only grows.
 #'   Text that no row has any more stays in it.
 #'
@@ -476,7 +502,8 @@ with_record <- function(x, record, call) {
 #' @param dir The directory to write to. It is created if it is not there.
 #' @param partition_by `NULL`, or the name of the column of dates to partition by.
 #' @param table The name of the table in a partitioned store. By default it is
-#'   `"table"`.
+#'   `"table"`, also where the store has a table of another name: this then is a
+#'   second one. Two tables of a store cannot have names that differ only in case.
 #' @param overwrite Whether to replace a table that is there, or its partitions of
 #'   the same dates. By default they are an error.
 #' @return `dir`, invisibly.
@@ -484,8 +511,8 @@ with_record <- function(x, record, call) {
 #' `ray_write_splayed()` raises
 #'
 #' * a `zuray_store_error` when there is a table already, when `dir` has other files
-#'   in it, when the columns are not those of the table to add to, or when a file
-#'   cannot be written;
+#'   in it, when the columns are not those of the table to add to, when a file
+#'   cannot be written, or when [ray_open()] would refuse what was;
 #' * a `zuray_value_error` when a date is missing or outside the years 0 to 9999;
 #' * a `zuray_argument_error` when a column's name cannot be that of a file.
 #' @seealso [ray_open()].
@@ -526,19 +553,36 @@ ray_write_splayed <- function(
     partition_by <- check_text(partition_by, "partition_by", call)
     table <- check_table_name(if (is.null(table)) "table" else table, call)
   }
+  parted <- !is.null(partition_by)
   # Before the query runs, which can take long.
-  store <- look_store(dir, call)
-  check_place(store, dir, !is.null(partition_by), overwrite, call)
-
+  check_place(look_store(dir, call), dir, parted, overwrite, call)
   source <- stored_source(rt, call)
   on.exit(handle_release(source$handle))
-  if (is.null(partition_by)) {
-    write_splayed(source, dir, overwrite, call)
+  days <- if (parted) partition_days(source, partition_by, call)
+  bytes <- checked_record(list(columns = source$columns), dir, call)
+
+  # What is there decides what may be written. So look again, now that no other process
+  # can write (#58).
+  lock <- store_lock(dir, call)
+  on.exit(store_unlock(lock), add = TRUE)
+  store <- look_store(dir, call)
+  check_place(store, dir, parted, overwrite, call)
+  if (parted) {
+    dates <- store$dates
+    write_parted(source, days, dir, table, partition_by, dates, overwrite, call)
   } else {
-    write_parted(source, dir, table, partition_by, store, overwrite, call)
+    done <- .Call(zuray_splayed_write, source$handle, dir, overwrite, bytes)
+    store_value(done, dir, cannot_write, call)
   }
   invisible(dir)
 }
+
+# Only one process at a time has the lock of a store. It creates the directory.
+store_lock <- function(dir, call) {
+  store_value(.Call(zuray_store_lock, dir), dir, cannot_write, call)
+}
+
+store_unlock <- function(lock) .Call(zuray_store_unlock, lock)
 
 check_place <- function(store, dir, parted, overwrite, call) {
   if (store$kind == "splayed") {
@@ -600,13 +644,8 @@ stored_source <- function(rt, call) {
 
 cannot_write <- "cannot be written"
 
-write_splayed <- function(source, dir, overwrite, call) {
-  bytes <- record_bytes(list(columns = source$columns))
-  done <- .Call(zuray_splayed_write, source$handle, dir, overwrite, bytes)
-  store_value(done, dir, cannot_write, call)
-}
-
-write_parted <- function(source, dir, table, by, store, overwrite, call) {
+# The days of the column to partition by.
+partition_days <- function(source, by, call) {
   at <- match(by, column_names(source$columns))
   if (is.na(at)) {
     message <- sprintf("`partition_by`: there is no column `%s`", by)
@@ -627,19 +666,39 @@ write_parted <- function(source, dir, table, by, store, overwrite, call) {
   days <- engine_value(.Call(zuray_table_days, source$handle, at), call)
   if (inherits(days, "zuray_misfit")) {
     problem <- "has no date from the year 0 to 9999 in row %.0f"
-    subject <- subject(sprintf("column `%s`", by), by, "", call)
-    refuse(subject, sprintf(problem, days$row), days$row)
+    where <- subject(sprintf("column `%s`", by), by, "", call)
+    refuse(where, sprintf(problem, days$row), days$row)
   }
+  days
+}
+
+# `there` are the dates of the store, which is locked.
+write_parted <- function(
+  source,
+  days,
+  dir,
+  table,
+  by,
+  there,
+  overwrite,
+  call
+) {
   dates <- date_dirs(days)
-  check_table_case(dir, table, store$dates, call)
 
   bytes <- read_bytes(parted_record_path(dir, table))
   old <- record_at(bytes, dir, call)
-  had <- dates_with(dir, table, store$dates)
+  check_table_case(dir, table, there, call)
+  had <- dates_with(dir, table, there)
   check_dates(dir, table, old, had, dates, overwrite, call)
   columns <- source$columns
+  at <- match(by, column_names(columns))
   kept <- setdiff(had, dates)
   if (length(kept)) {
+    if (by != key_name(old)) {
+      problem <- "has a table `%s` that is partitioned by `%s`, and not by `%s`"
+      problem <- sprintf(problem, table, key_name(old), by)
+      store_abort(dir, problem, call)
+    }
     x <- open_dates(dir, table, kept, old, FALSE, call)
     x <- with_record(store_value(x, dir, cannot_open, call), old, call)
     on.exit(handle_release(x))
@@ -652,8 +711,8 @@ write_parted <- function(source, dir, table, by, store, overwrite, call) {
   )
   records <- list(
     bytes,
-    record_bytes(c(record, list(pending = dates))),
-    record_bytes(record)
+    checked_record(c(record, list(pending = dates)), dir, call),
+    checked_record(record, dir, call)
   )
   done <- .Call(
     zuray_parted_write,
@@ -669,14 +728,13 @@ write_parted <- function(source, dir, table, by, store, overwrite, call) {
   store_value(done, dir, cannot_write, call)
 }
 
-# Two tables cannot differ in case alone, for then they are one on some systems.
+# Two tables cannot differ in case alone, for then they are one on some systems. There
+# dir.exists() takes one name for the other, so this compares with those in the directories.
 check_table_case <- function(dir, table, dates, call) {
-  if (length(dates) && length(dates_with(dir, table, dates)) == 0) {
-    tables <- store_tables(dir, dates)
-    same <- tables[tolower(tables) == tolower(table)]
-    if (length(same)) {
-      store_abort(dir, sprintf("has a table called `%s`", same[1]), call)
-    }
+  tables <- store_tables(dir, dates)
+  same <- tables[tolower(tables) == tolower(table)]
+  if (length(same) && !table %in% same) {
+    store_abort(dir, sprintf("has a table called `%s`", same[1]), call)
   }
 }
 
@@ -701,8 +759,12 @@ check_dates <- function(dir, table, record, had, dates, overwrite, call) {
 # `info` is that table's.
 added_columns <- function(info, columns, at, dir, table, call) {
   names <- column_names(columns)
-  types <- vapply(columns, `[[`, "", "type")
-  if (!identical(names, info$names) || !identical(types, info$types)) {
+  new <- described_types(
+    vapply(columns, `[[`, "", "type"),
+    lapply(columns, `[[`, "template")
+  )
+  old <- described_types(info$types, info$template$columns)
+  if (!identical(names, info$names) || !identical(new, old)) {
     listed <- function(names, types) {
       paste(sprintf("`%s` %s", names, types), collapse = ", ")
     }
@@ -710,8 +772,8 @@ added_columns <- function(info, columns, at, dir, table, call) {
     problem <- sprintf(
       problem,
       table,
-      listed(info$names, info$types),
-      listed(names, types)
+      listed(info$names, old),
+      listed(names, new)
     )
     store_abort(dir, problem, call)
   }
@@ -719,7 +781,7 @@ added_columns <- function(info, columns, at, dir, table, call) {
     old <- info$template$columns[[i]]
     new <- columns[[i]]$template
     levels <- all_levels(old$attributes, new$attributes)
-    if (is.null(levels) && "factor" %in% old$attributes$class) {
+    if (is.null(levels) && "factor" %in% old$attributes[["class"]]) {
       problem <- paste(
         "has a table `%s` whose column `%s` is an ordered factor with other",
         "levels"
@@ -735,14 +797,30 @@ added_columns <- function(info, columns, at, dir, table, call) {
   columns
 }
 
+# The engine's types of columns. One of integers can have the logicals of a query, which
+# are not the same.
+described_types <- function(types, templates) {
+  logical <- vapply(
+    templates,
+    function(x) identical(x$storage, "logical"),
+    NA
+  )
+  types[logical & types == "I32"] <- "I32 (logical)"
+  types
+}
+
 # The levels that a factor in a store has after rows of another column are added, and
-# NULL when there is no factor or the rows do not fit.
+# NULL when there is no factor or the rows do not fit. `$` would match a part of a name.
 all_levels <- function(old, new) {
-  if (!"factor" %in% old$class) {
+  if (!"factor" %in% old[["class"]]) {
     return(NULL)
   }
-  if (!"ordered" %in% old$class) {
-    return(union(old$levels, new$levels))
+  if (!"ordered" %in% old[["class"]]) {
+    return(union(old[["levels"]], new[["levels"]]))
   }
-  if (all(new$levels %in% old$levels) && "factor" %in% new$class) old$levels
+  if (
+    all(new[["levels"]] %in% old[["levels"]]) && "factor" %in% new[["class"]]
+  ) {
+    old[["levels"]]
+  }
 }

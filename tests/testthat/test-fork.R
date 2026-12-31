@@ -3,33 +3,8 @@ test_that("a forked child is refused, and the parent goes on", {
   h <- eval_handle("(til 5)")
   rt <- ray_table(data.frame(x = c("a", "b"), i = 1:2))
   q <- ray_filter(rt, x == "b")
-  dir <- local_store()
-  ray_write_splayed(rt, dir)
-  entries <- list(
-    eval = function() ray_eval("(+ 1 2)"),
-    table = function() ray_table(data.frame(x = 1)),
-    as.data.frame = function() as.data.frame(rt),
-    info = function() ray_runtime_info(),
-    threads = function() ray_set_threads(1),
-    filter = function() ray_filter(rt, x == "b"),
-    select = function() ray_select(rt, x),
-    arrange = function() ray_arrange(rt, x),
-    group = function() ray_group(rt, "x"),
-    join = function() ray_join(rt, rt, "x"),
-    asof_join = function() ray_asof_join(rt, rt, NULL, "i"),
-    window_join = function() {
-      ray_window_join(rt, rt, NULL, "i", c(0, 0), n = n())
-    },
-    pivot = function() ray_pivot(rt, "x", "x", "x", "n"),
-    explain = function() ray_explain(rt),
-    collect = function() ray_collect(q),
-    open = function() ray_open(dir),
-    write_splayed = function() ray_write_splayed(rt, dir, overwrite = TRUE),
-    format = function() format(h),
-    print = function() print(h),
-    release = function() handle_release(h)
-  )
-  # Every function that reaches the engine is above.
+  entries <- entry_points(local_store())
+  # Every function that reaches the engine is one of them.
   expect_setequal(
     setdiff(names(entries), c("print", "release")),
     c(
@@ -66,6 +41,27 @@ test_that("a forked child is refused, and the parent goes on", {
   expect_identical(as.data.frame(rt), data.frame(x = c("a", "b"), i = 1:2))
   expect_identical(ray_collect(q), data.frame(x = "b", i = 2L))
   expect_identical(ray_eval(slow_query(1)), int64(slow_answer))
+})
+
+test_that("a handle that a child collects gives no memory back there", {
+  skip_on_os("windows") # it has no fork()
+  skip_if_not_installed("callr")
+  # In a process of its own, as the fork that lets go of a store in test-store.R.
+  seen <- in_process(function() {
+    used <- function() .Call(zuray:::zuray_test_used)
+    held <- new.env()
+    held$h <- zuray:::eval_handle("(til 1000000)")
+    collected <- function(i) {
+      before <- used()
+      rm("h", envir = held)
+      gc()
+      used() - before
+    }
+    children <- parallel::mclapply(1:2, collected, mc.cores = 2)
+    c(unlist(children), collected())
+  })
+  expect_identical(seen[1:2], c(0, 0))
+  expect_lt(seen[3], -8e6)
 })
 
 test_that("a child is refused although its parent never used the engine", {

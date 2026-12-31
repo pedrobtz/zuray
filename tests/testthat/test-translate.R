@@ -240,6 +240,33 @@ test_that("arithmetic on numbers and logicals is R's", {
   expect_like_r(list(quote(x^2), quote(i^2), quote(i^2L)), df)
 })
 
+test_that("arithmetic on what is the same for all rows has R's type", {
+  df <- data.frame(b = c(TRUE, FALSE), i = c(1L, NA))
+  one <- list(quote(is.na(b)), quote(!is.na(b)), quote((i > NA)))
+  exprs <- lapply(one, function(x) {
+    list(
+      call("-", x),
+      call("+", x),
+      call("-", call("-", x)),
+      call("+", x, 1L),
+      call("*", x, quote(i)),
+      call("-", x, x),
+      call("%%", x, 2L),
+      call("%/%", x, 2L),
+      call("/", x, 2L),
+      call("^", x, 2)
+    )
+  })
+  for (expr in unlist(exprs)) {
+    for (rows in list(1:2, 0L)) {
+      rt <- ray_table(df[rows, ])
+      got <- ray_collect(do.call(ray_select, list(rt, z = expr)))$z
+      want <- eval(expr, df[rows, ])
+      expect_identical(got, want, label = deparse(expr))
+    }
+  }
+})
+
 test_that("the exact division that tests compare with is right", {
   # Written by hand, from arithmetic on fractions.
   x <- c(46341, 2147483647, -2147483647, 1e10, 1, -7, 7, -1e-20, 7.5, -7.5)
@@ -668,4 +695,64 @@ test_that("the settings of the session change nothing", {
   expect_identical(got[[1]]$y, c(0.1, 1234567.891, 1e5) + 1234567.891)
   expect_identical(got[[1]]$up, c(100001L, 200000L, 100007L))
   expect_identical(got[[2]], unname(as.list(got[[1]]))[4:5])
+})
+
+test_that("numbers are written with a point where the locale has a comma (#54)", {
+  # R warns that this category is best left alone, and people set it.
+  set <- function(to) suppressWarnings(Sys.setlocale("LC_NUMERIC", to))
+  old <- Sys.getlocale("LC_NUMERIC")
+  withr::defer(set(old))
+  comma <- function(to) nzchar(set(to)) && sprintf("%.1f", 0.5) == "0,5"
+  known <- c("de_DE.UTF-8", "fr_FR.UTF-8", "fr_FR", "German_Germany.1252")
+  rt <- ray_table(data.frame(i = 1:4, x = c(1, 1.5, 0.1 + 0.2, 0.3)))
+  value <- c(0.1 + 0.2, 1.5)
+  run <- function() {
+    list(
+      ray_collect(ray_filter(rt, x > 1.25)),
+      ray_collect(ray_select(rt, y = x * 0.5, z = x == 0.1 + 0.2)),
+      ray_collect(ray_pivot(rt, "i", "x", "i", "last")),
+      ray_explain(ray_filter(rt, x > 1.25 | x %in% value)),
+      as.data.frame(ray_eval("(select {from: t where: (> x 1.25)})", t = rt))
+    )
+  }
+  set("C")
+  want <- run()
+  expect_identical(want[[1]], data.frame(i = 2L, x = 1.5))
+  expect_named(
+    want[[3]],
+    c("i", "0.29999999999999999", "0.30000000000000004", "1", "1.5")
+  )
+  expect_match(want[[4]], "I(c(0.30000000000000004, 1.5))", fixed = TRUE)
+  if (!any(vapply(known, comma, NA))) {
+    skip("no locale with a decimal comma here")
+  }
+  here <- Sys.getlocale("LC_NUMERIC")
+  expect_no_warning(got <- run())
+  expect_identical(got, want)
+  # It is as it was.
+  expect_identical(Sys.getlocale("LC_NUMERIC"), here)
+})
+
+test_that("points where a verb differs from R are as documented (#55)", {
+  rt <- ray_table(data.frame(
+    x = 1:3,
+    d = as.difftime(c(1, 60, 120), units = "mins")
+  ))
+  limit <- 1L
+  outer <- function(rt, ...) {
+    limit <- 2L
+    ray_select(rt, x, ...)
+  }
+  expect_identical(
+    ray_collect(outer(rt, up = x > limit))$up,
+    c(FALSE, FALSE, TRUE)
+  )
+  hours <- as.difftime(1:2, units = "hours")
+  expect_identical(ray_collect(ray_filter(rt, d %in% hours))$x, 2:3)
+  one <- hours[1]
+  expect_identical(ray_collect(ray_filter(rt, d == one))$x, 2L)
+  # Half of a sum that is out of range.
+  big <- ray_table(data.frame(x = .Machine$double.xmax * c(1, 0.9)))
+  got <- ray_collect(ray_group(big, NULL, m = median(x), high = max(x)))
+  expect_identical(got, data.frame(m = NA_real_, high = .Machine$double.xmax))
 })

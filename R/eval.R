@@ -181,10 +181,10 @@ value_in <- function(x, name, call) {
   if (is.data.frame(x)) {
     return(frame_in(x, NULL, FALSE, call, sprintf(" of `%s`", name)))
   }
-  subject <- subject(sprintf("`%s`", name), name, "use NA instead", call)
-  plan <- column_plan(x, subject)
-  check_column(plan, FALSE, subject)
-  copy_in(plan, FALSE, subject)
+  what <- subject(sprintf("`%s`", name), name, "use NA instead", call)
+  plan <- column_plan(x, what)
+  check_column(plan, FALSE, what)
+  copy_in(plan, FALSE, what)
 }
 
 # A vector of length one is a single value to Rayfall, unless it is in I().
@@ -207,9 +207,9 @@ value_out <- function(handle, call, times = FALSE) {
   if (type == "TABLE") {
     return(frame_out(handle, call, times = times))
   }
-  subject <- subject("the result", NULL, "", call)
+  what <- subject("the result", NULL, "", call)
   exact <- is_exact(type, NULL, times)
-  value <- copy_out(handle, 0L, type, subject, exact = exact)
+  value <- copy_out(handle, 0L, type, what, exact = exact)
   load_methods(type, exact, call)
   value
 }

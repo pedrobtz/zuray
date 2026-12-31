@@ -20,7 +20,8 @@ ray_write_splayed(
 \item{partition_by}{\code{NULL}, or the name of the column of dates to partition by.}
 
 \item{table}{The name of the table in a partitioned store. By default it is
-\code{"table"}.}
+\code{"table"}, also where the store has a table of another name: this then is a
+second one. Two tables of a store cannot have names that differ only in case.}
 
 \item{overwrite}{Whether to replace a table that is there, or its partitions of
 the same dates. By default they are an error.}
@@ -52,14 +53,16 @@ The rows of a date keep their order.
 \section{When it fails}{
 
 A write that fails, or that is stopped with Ctrl-C, leaves the table that was
-there, or none. This holds for all partitions of one call together. Once the
+there, or none. This holds for all partitions of one call together. The new files
+are opened before they take the place of the old ones. Once the
 partitions are being moved into their place, Ctrl-C waits until all of them are.
 If R is killed or the disk fails just then, \code{\link[=ray_open]{ray_open()}} refuses the table until
 these dates are written again.
 
-Two processes cannot write to one table at a time: the second gets an error, for
-a partitioned table after it has waited for a second.
-Others can read it meanwhile.
+Two processes cannot write to one directory at a time: the second gets an error
+after it has waited for a second. Others can read the table meanwhile. A query
+runs before that. If another process has written a table by its end that this one
+does not fit, the write is refused.
 }
 
 \section{What is stored}{
@@ -69,6 +72,9 @@ Others can read it meanwhile.
 \code{con}, which some system does not take, is refused.
 \item Classes, time zones, units and levels are stored, and other attributes of a
 column if they are plain vectors. Row names and names of elements are not.
+\item A logical column that a query computed can have \code{NA}, which the engine's logical
+type cannot. It is stored as an integer and comes back as a logical. Dates are
+added to such a column only from another one like it.
 \item The symbols of a store, its distinct strings, are in one file that only grows.
 Text that no row has any more stays in it.
 }
@@ -79,8 +85,8 @@ Text that no row has any more stays in it.
 \code{ray_write_splayed()} raises
 \itemize{
 \item a \code{zuray_store_error} when there is a table already, when \code{dir} has other files
-in it, when the columns are not those of the table to add to, or when a file
-cannot be written;
+in it, when the columns are not those of the table to add to, when a file
+cannot be written, or when \code{\link[=ray_open]{ray_open()}} would refuse what was;
 \item a \code{zuray_value_error} when a date is missing or outside the years 0 to 9999;
 \item a \code{zuray_argument_error} when a column's name cannot be that of a file.
 }

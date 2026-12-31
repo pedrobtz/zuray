@@ -1,6 +1,7 @@
 test_that("a window join is data.table's non-equi join, on 1 and 2 threads", {
   skip_if_not_installed("data.table")
   skip_if_not_installed("bit64")
+  skip_if_not_installed("hms")
   withr::local_seed(13)
   old <- ray_set_threads(1)
   withr::defer(ray_set_threads(old))
@@ -22,22 +23,21 @@ test_that("a window join is data.table's non-equi join, on 1 and 2 threads", {
     b$day <- some(as.Date("2026-01-05") + c(3, 0, NA), m)
     b$then <- some(start + c(60.5, 0, 0.25, NA), m)
     b$mins <- as.difftime(some(c(1.5, -90, 60, NA), m), units = "mins")
+    b$whole_day <- .Date(some(c(20458L, 20455L, NA), m))
+    b$whole_then <- .POSIXct(some(c(1767605401L, 1767605400L, NA), m), "UTC")
+    b$whole_mins <- as.difftime(some(c(3L, -90L, 60L, NA), m), units = "mins")
+    b$tod <- hms::hms(some(c(3600.5, 0, 60, NA), m))
     list(a = a, b = b)
   }
   kinds <- c(
     c(i = "number", x = "number", l = "number", s = "text", t = "text"),
-    c(ends = "whole", f = "label", day = "day", then = "moment", mins = "span")
+    c(ends = "whole", f = "label", day = "day", then = "moment", mins = "span"),
+    c(whole_day = "day", whole_then = "moment", whole_mins = "span"),
+    c(tod = "time", b = "number")
   )
-  wide <- requireNamespace("zuint", quietly = TRUE)
-  if (wide) {
-    kinds[["b"]] <- "number"
-  }
   with_wide <- function(two) {
-    if (wide) {
-      text <- c("9007199254740993", "-5", "9007199254740992", NA)
-      rows <- nrow(two$b)
-      two$b$b <- zuint::int64(text)[sample(4, rows, replace = TRUE)]
-    }
+    text <- c("9007199254740993", "-5", "9007199254740992", NA)
+    two$b$b <- int64(text)[sample(4, nrow(two$b), replace = TRUE)]
     two
   }
   syms <- c("AAA", "BBB", NA)
@@ -81,14 +81,14 @@ test_that("a window works on every type of time", {
     list(steps, c(-3, 0), c(-3, 0)),
     list(steps, c(-2.5, 1.5), c(-2, 1))
   )
-  if (requireNamespace("hms", quietly = TRUE)) {
+  if (has_package("hms")) {
     times <- hms::hms(steps / 1000)
     cases <- c(
       cases,
       list(list(times, secs(-0.0029, 0.0019), c(-0.002, 0.001)))
     )
   }
-  if (requireNamespace("zuint", quietly = TRUE)) {
+  if (has_package("zuint")) {
     digits <- sprintf("90071992547409%02d", 90 + 0:9)
     times <- zuint::int64(c("-9223372036854775800", digits, NA))
     ends <- zuint::int64(c("-3", "1"))
@@ -491,6 +491,44 @@ test_that("a value that a window picks keeps its R type", {
   }
 })
 
+test_that("min() and max() of zutempo's times are right to the nanosecond (#63)", {
+  skip_without_zutempo()
+  # Each has its values one unit of its type apart, and the least is not the first.
+  text <- list(
+    instant = c(
+      "1969-12-31T23:59:59.999999999Z",
+      "1969-12-31T23:59:59.999999998Z",
+      "1970-01-01T00:00:00Z"
+    ),
+    duration = c("PT1H0.000000001S", "PT1H", "PT1H0.000000002S"),
+    plain_date = c("2024-02-29", "2024-02-28", "2024-03-01"),
+    plain_time = c("12:34:56.789", "12:34:56.788", "12:34:56.79")
+  )
+  for (type in names(text)) {
+    make <- getExportedValue("zutempo", type)
+    df <- data.frame(at = 1:5)
+    df$x <- make(c(text[[type]], NA, NA))
+    rt <- ray_table(df)
+    q <- ray_window_join(
+      rt,
+      rt,
+      NULL,
+      "at",
+      c(-2, 0),
+      low = min(x, na.rm = TRUE),
+      high = max(x, na.rm = TRUE),
+      any = min(x)
+    )
+    got <- lapply(ray_collect(q)[-(1:2)], identity)
+    want <- list(
+      low = make(c(text[[type]][c(1, 2, 2, 2, 3)])),
+      high = make(c(text[[type]][c(1, 1, 3, 3, 3)])),
+      any = make(c(text[[type]][c(1, 2, 2)], NA, NA))
+    )
+    expect_identical(got, want, label = type)
+  }
+})
+
 test_that("a window join that has no meaning is an error that says so", {
   start <- as.POSIXct("2026-01-05 09:30:00", tz = "UTC")
   x <- ray_table(data.frame(sym = "a", at = start, qty = 1L, n = 1L))
@@ -533,4 +571,32 @@ test_that("a window join that has no meaning is an error that says so", {
   }
   median <- quote(join(back, m = 1 + median(bid)))
   expect_error(eval(median), class = "zuray_argument_error")
+})
+
+test_that("a window join without an aggregate has the rows of the first table (#47)", {
+  a <- data.frame(k = c("p", "q", NA), t = 1:3, a = c(1L, NA, 3L))
+  b <- data.frame(k = c("p", "p", "r"), t = c(1L, 2L, 3L), v = 1:3)
+  for (rows in list(1:3, 0L)) {
+    x <- ray_table(a[rows, ])
+    for (y in list(ray_table(b), ray_table(b[0, ]), x)) {
+      for (by in list("k", NULL)) {
+        join <- function(...) {
+          ray_collect(ray_window_join(x, y, by, "t", c(-1L, 0L), ...))
+        }
+        want <- a[rows, ]
+        rownames(want) <- NULL
+        want$z <- want$a + 1L
+        expect_identical(join(z = a + 1L), want)
+        want$z <- want$t * 2
+        want$k2 <- want$k
+        expect_identical(join(z = t * 2, k2 = k), want)
+        # Beside one that has an aggregate, it is the same.
+        got <- join(z = t * 2, k2 = k, n = n())
+        expect_identical(got[names(want)], want)
+        want$z <- want$k2 <- NULL
+        want$one <- rep(1L, nrow(want))
+        expect_identical(join(one = 1L), want)
+      }
+    }
+  }
 })

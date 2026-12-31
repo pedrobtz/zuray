@@ -206,7 +206,7 @@ column_node <- function(column, expr, scope) {
   node$expr <- expr
   if (kind == "text") {
     node$string <- column$type == "STR"
-    node$levels <- column$template$attributes$levels
+    node$levels <- column$template$attributes[["levels"]]
   }
   node
 }
@@ -305,7 +305,7 @@ as_node <- function(node, scope) {
   out$number <- if (kind %in% c("integer", "double")) data
   out$template <- plan$template
   if (kind == "text") {
-    out$levels <- plan$template$attributes$levels
+    out$levels <- plan$template$attributes[["levels"]]
   }
   out$expr <- node$expr
   out
@@ -322,7 +322,7 @@ single <- function(x) {
 # Rayfall reads a number of 15 digits as R does while its power of ten is exact.
 # Any other goes in as a value.
 double_literal <- function(x) {
-  text <- sprintf("%.15g", x)
+  text <- with_point(sprintf("%.15g", x))
   size <- abs(x)
   if ((size != 0 && (size < 1e-7 || size >= 1e15)) || as.numeric(text) != x) {
     return(rayfall_value(single(x)))
@@ -476,8 +476,8 @@ compare <- function(name, x, y, scope) {
     x <- pair[[1]]
     y <- pair[[2]]
   } else if (x$kind == "text" && isTRUE(x$string) != isTRUE(y$string)) {
-    x <- as_string(x)
-    y <- as_string(y)
+    x <- as_string(x, scope)
+    y <- as_string(y, scope)
   }
   logical_node(
     guarded(name, x, y),
@@ -509,9 +509,11 @@ present <- function(node) {
 }
 
 # The engine compares no symbol with a string. Text from the expression is both.
-as_string <- function(node) {
+as_string <- function(node, scope) {
   if (identical(node$string, FALSE)) {
-    node$value <- list("as", "'STR", node$value)
+    text <- list("as", "'STR", node$value)
+    # In an aggregate it is made before the groups: see grouped().
+    node$value <- if (is.null(scope$ahead)) text else scope$ahead(text)
   }
   node
 }
@@ -777,8 +779,16 @@ checked_int64 <- function(name, x, y) {
   list(list("fn", "[x y]", body), wide(x), wide(y))
 }
 
+# What three_valued() writes for a logical that is the same for all rows, and its
+# negative. The engine's `neg` of one 32-bit integer has 64 bits.
+negative <- c("0i" = "0i", "1i" = "-1i", "-1i" = "1i", "0Ni" = "0Ni")
+
 sign_of <- function(name, x) {
-  value <- if (name == "-") list("neg", x$value) else x$value
+  value <- x$value
+  if (name == "-") {
+    single <- is.character(value) && value %in% names(negative)
+    value <- if (single) negative[[value]] else list("neg", value)
+  }
   list(kind = x$kind, value = value, nullable = x$nullable)
 }
 

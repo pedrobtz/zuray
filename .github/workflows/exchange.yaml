@@ -1,0 +1,41 @@
+# Tables on disk between systems: each writes some, and then each reads those of all
+# (tools/exchange.R). The tests read only what the same R wrote.
+on:
+  # No `push:`: a pull request already checks its merge with main, and the
+  # schedule checks main (r-actions README, "Pushes to main").
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  schedule:
+    - cron: "45 3 * * 0"
+  workflow_dispatch:
+
+name: exchange
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  exchange:
+    if: >-
+      github.event_name != 'pull_request'
+      || contains(github.event.pull_request.labels.*.name, 'full-ci')
+      || !(contains(github.event.pull_request.labels.*.name, 'ci:docs')
+        || contains(github.event.pull_request.labels.*.name, 'ci:minimal')
+        || contains(github.event.pull_request.labels.*.name, 'skip-ci:exchange'))
+    uses: pedrobtz/r-actions/.github/workflows/exchange.yml@v1
+    with:
+      profile: auto
+      # R 4.3 is the oldest that zuint has. DESCRIPTION allows R 4.1, but the step that
+      # installs the dependencies asks for the suggested packages of a package too.
+      legs: |
+        [{"os": "ubuntu-latest", "r": "release"},
+         {"os": "macos-latest", "r": "release"},
+         {"os": "windows-latest", "r": "release"},
+         {"os": "ubuntu-latest", "r": "4.3"}]
+      quick-legs: |
+        [{"os": "windows-latest", "r": "release"},
+         {"os": "ubuntu-latest", "r": "4.3"}]

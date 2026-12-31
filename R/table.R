@@ -196,12 +196,12 @@ as_tibble.zuray_table <- function(x, ..., times = NULL) {
 # take it, or inside I() takes the ten for rows. `templates` are the columns'.
 check_tibble <- function(names, templates, call) {
   for (i in seq_along(names)) {
-    class <- templates[[i]]$attributes$class
+    class <- templates[[i]]$attributes[["class"]]
     if (zutempo_class[["TIMESPAN"]] %in% class && !has_zutempo()) {
       name <- names[i]
       problem <- paste(
         "is a duration, which a tibble cannot hold without the zutempo package,",
-        "version 0.1.0 or later; install it from https://pedrobtz.r-universe.dev,",
+        paste0(from_universe, ","),
         "or use `as.data.frame()`"
       )
       refuse(subject(sprintf("column `%s`", name), name, "", call), problem)
@@ -273,14 +273,14 @@ frame_out <- function(x, call, factors = FALSE, times = FALSE, columns = NULL) {
   )
   columns <- lapply(seq_along(info$names), function(i) {
     name <- info$names[i]
-    subject <- subject(sprintf("column `%s`", name), name, "", call)
+    what <- subject(sprintf("column `%s`", name), name, "", call)
     type <- info$types[i]
     at <- i
     if (empty[i]) {
       x <- eval_handle(sprintf("(as '%s [])", type), call = call)
       at <- 0L # a vector, not a column
     }
-    copy_out(x, at, type, subject, templates[[i]], factors, exact[i])
+    copy_out(x, at, type, what, templates[[i]], factors, exact[i])
   })
   load_methods(info$types, exact, call)
   names(columns) <- info$names

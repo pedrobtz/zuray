@@ -11,7 +11,8 @@
 #' An expression is R code. It is translated to Rayfall, the engine's language,
 #' and gives the answer that R would give. These functions have a translation:
 #'
-#' * `+`, `-`, `*`, `/`, `^`, `%%` and `%/%`, for numbers and logicals;
+#' * `+`, `-`, `*`, `/`, `^`, `%%` and `%/%`, for numbers and logicals. `^` takes no
+#'   `int64`; `x / 1` is a double;
 #' * `==`, `!=`, `<`, `<=`, `>` and `>=`, for two values of the same type or two
 #'   numbers;
 #' * `&`, `|` and `!`, for logicals and numbers;
@@ -22,19 +23,24 @@
 #' no column can be computed before: `from <- as.Date("2026-01-05")`, then
 #' `ray_filter(rt, day >= from)`.
 #'
-#' A name is a column, or else a variable of the caller. That must be one value,
-#' except after `%in%`.
+#' A name is a column, or else a variable of the function that calls the verb. In a
+#' function of yours that passes its `...` on to a verb, that is this function and
+#' not its caller. The variable must be one value, except after `%in%`.
 #'
 #' As in R, a comparison with `NA` is `NA`, and an integer result out of range is
 #' `NA`, though without R's warning. These points differ:
 #'
 #' * The engine has no infinite number. A result that would be infinite, such as
-#'   `1 / 0`, is `NA`. `Inf` in an expression is a `zuray_value_error`.
+#'   `x / 0`, is `NA`. `Inf` in an expression is a `zuray_value_error`. So is
+#'   `1 / 0`: a part that has no column is computed by R. And so is `""` as a new
+#'   column, which the engine cannot tell from `NA`; `x == ""` works.
 #' * Text is compared and sorted by its bytes in UTF-8, as R does in the C locale:
 #'   `"B"` comes before `"a"`. A factor is compared as text, and only for
 #'   equality.
 #' * An `int64` mixes with a double only when that is one whole number from R.
 #'   `x / 1` turns an `int64` into a double.
+#' * `%in%` compares a `difftime` as a duration, as `==` does: 60 minutes are in
+#'   `as.difftime(1, units = "hours")`. R's `%in%` compares only the numbers.
 #' * `%in%` looks at each value in turn for a column stored as `STR`, so a long
 #'   set is slow there. See `strings` in [ray_table()].
 #' * `^` can differ from R in the last digit.
@@ -124,6 +130,12 @@ with_columns <- function(q, exprs, scope, before = list()) {
       message <- "a new column needs a name: `name = %s`"
       refuse_expr(sprintf(message, shown(exprs[[i]])), scope)
     }
+    if (isTRUE(node$empty)) {
+      refuse(
+        subject(sprintf("column `%s`", name), name, "", scope$call),
+        "is an empty string, which the engine cannot tell from NA; use NA instead"
+      )
+    }
     column <- output(node)
     column$name <- name
     # A column that is passed on keeps its name in the query. Each has its own, for
@@ -167,12 +179,13 @@ kind_types <- c(
   duration = "TIMESPAN"
 )
 
+# What says of the engine's integers that they are logicals with NA.
+logical_template <- list(attributes = NULL, storage = "logical")
+
 # A node as a column of a query's result.
 output <- function(node) {
   if (!is.null(node$column)) {
-    column <- node$column
-    column$value <- column$id
-    return(column)
+    return(passed_on(node$column))
   }
   value <- node$value
   template <- row_free(node$template)
@@ -183,7 +196,7 @@ output <- function(node) {
       # The engine's logical has no null.
       value <- three_valued(node)
       type <- "I32"
-      template <- list(attributes = NULL, storage = "logical")
+      template <- logical_template
     }
   } else if (isTRUE(node$string)) {
     type <- "STR"
@@ -229,7 +242,11 @@ ray_arrange <- function(.rt, ...) {
     }
     c(sort_key(node), order = order)
   })
-  sorted(q, keys)
+  # One that reads no column, such as `is.na(x)` where `x` has no NA, is one value to
+  # the engine, which it cannot sort by.
+  ids <- column_ids(q$columns)
+  keys <- Filter(function(key) reads_any(key$value, ids), keys)
+  if (length(keys)) sorted(q, keys) else q
 }
 
 # `q` sorted by `keys`, each a sort_key() with its `order`.
@@ -254,15 +271,12 @@ sorted <- function(q, keys) {
     sort_by(key$value, key$order)
   }
   ids <- column_ids(q$columns)
-  clauses <- list(from = q$from)
-  if (length(helpers)) {
-    clauses <- c(clauses, structure(as.list(ids), names = ids), helpers)
+  from <- list(from = q$from)
+  q$from <- if (length(helpers)) {
+    made_first(from, helpers, ids, sorts)
+  } else {
+    select_tree(c(from, sorts))
   }
-  tree <- list("select", rayfall_dict(c(clauses, sorts)))
-  if (length(helpers)) {
-    tree <- list("xcols", tree, name_vector(ids))
-  }
-  q$from <- tree
   q
 }
 

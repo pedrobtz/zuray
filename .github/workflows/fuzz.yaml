@@ -43,9 +43,10 @@ jobs:
       seed-corpus: tests/c/seeds
       max-total-time: 1800
       keep-going: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
-      # The checks, and not the engine, which has code for much more than stores.
+      # The checks, and not the engine, which has code for much more than stores, nor the
+      # writing. A store without damage reaches 87.5 % of the lines, and the seeds 94.6 %.
       reach-sources: src/zuray_store.c
-      reach-floor: 80
+      reach-floor: 92
 
   # One issue for each finding of a scheduled run, labelled fuzz.
   report:

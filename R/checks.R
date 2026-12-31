@@ -37,6 +37,10 @@ check_choice <- function(x, choices, arg, call) {
   x
 }
 
+# What a message says of zutempo where it is missing.
+from_universe <-
+  "version 0.1.0 or later; install it from https://pedrobtz.r-universe.dev"
+
 # Whether all times are to be zutempo's. Without zutempo that is refused here,
 # before anything runs. `note` ends the message.
 check_times <- function(times, call, note = "") {
@@ -50,11 +54,22 @@ check_times <- function(times, call, note = "") {
   if (!has_zutempo()) {
     message <- paste(
       "`times = \"zutempo\"` needs the zutempo package,",
-      "version 0.1.0 or later; install it from https://pedrobtz.r-universe.dev"
+      from_universe
     )
     zuray_abort(message, "argument", call)
   }
   TRUE
+}
+
+# Run code that writes or reads numbers as text, with a point in every locale. R itself
+# keeps this category at "C", and warns who sets it.
+with_point <- function(code) {
+  locale <- Sys.getlocale("LC_NUMERIC")
+  if (!locale %in% c("C", "POSIX")) {
+    on.exit(suppressWarnings(Sys.setlocale("LC_NUMERIC", locale)))
+    Sys.setlocale("LC_NUMERIC", "C")
+  }
+  code
 }
 
 # Text in UTF-8, or NA. Not with enc2utf8() alone: in a session that has no

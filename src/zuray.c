@@ -33,6 +33,7 @@
 
 #include "core/crc32.h"
 #include "core/pool.h"
+#include "core/qstats.h"
 #include "lang/env.h"
 #include "lang/eval.h"
 #include "lang/format.h"
@@ -102,11 +103,16 @@ static SEXP refusal(void)
 
 /* Print what the engine wrote. Never with an engine call below us: printing in
  * R can jump. Each piece is in R's memory by then, so a jump leaks nothing, and
- * the rest stays queued for the next call. */
+ * the rest stays queued for the next call. A piece that R has no memory for is
+ * freed by the next call. */
 static void print_engine_text(void)
 {
+    static zuray_text *held;
+    free(held);
+    held = NULL;
     zuray_text *t;
     while ((t = zuray_text_take())) {
+        held = t;
         size_t len = t->len;
         int is_stderr = t->is_stderr;
         const void *vmax = vmaxget();
@@ -115,6 +121,7 @@ static void print_engine_text(void)
             memcpy(copy, t->text, len);
             copy[len] = '\0';
         }
+        held = NULL;
         free(t);
         /* A NUL ends a C string: print what lies on each side of it. */
         for (size_t i = 0; copy && i < len; i += strlen(copy + i) + 1) {
@@ -126,10 +133,13 @@ static void print_engine_text(void)
 
 /* ---- threads and the runtime -------------------------------------------- */
 
+/* As many as there are CPUs, but no more than the engine has counters for. */
 static int thread_count(void)
 {
     if (ray_pool_live()) return (int)ray_pool_size();
-    return engine.threads ? engine.threads : (int)ray_pool_default_total();
+    if (engine.threads) return engine.threads;
+    uint32_t n = ray_pool_default_total();
+    return n < RAY_QS_MAX_WORKERS ? (int)n : (int)RAY_QS_MAX_WORKERS;
 }
 
 static void stop_engine(void)
@@ -961,6 +971,47 @@ static SEXP zuray_table_named(SEXP x, SEXP names)
     return no ? no : out;
 }
 
+/* The lock of a store. R gives it back with zuray_store_unlock(), or the collector does. */
+typedef struct { ray_fd_t fd; long pid; } store_lock;
+
+static void let_go(SEXP x)
+{
+    store_lock *lock = R_ExternalPtrAddr(x);
+    if (!lock) return;
+    /* A fork has the same open file, so to unlock it there would unlock it here. */
+    if (lock->pid == (long)getpid()) zuray_unlock_store(lock->fd); else ray_file_close(lock->fd);
+    R_ClearExternalPtr(x);
+    R_Free(lock);
+}
+
+typedef struct { const char *root; ray_fd_t *fd; } lock_job;
+
+static ray_t *lock_store(void *data)
+{
+    lock_job *job = data;
+    return zuray_lock_store(job->root, job->fd);
+}
+
+static SEXP zuray_store_lock(SEXP root)
+{
+    const char *path = path_of(root);
+    SEXP x = PROTECT(R_MakeExternalPtr(NULL, R_NilValue, R_NilValue));
+    R_RegisterCFinalizerEx(x, let_go, FALSE);
+    store_lock *lock = R_Calloc(1, store_lock);
+    *lock = (store_lock){RAY_FD_INVALID, (long)getpid()};
+    R_SetExternalPtrAddr(x, lock);
+    SEXP no = run_engine(lock_store, &(lock_job){path, &lock->fd}, NULL);
+    if (no) let_go(x); /* it can have it although Ctrl-C came */
+    UNPROTECT(1);
+    return no ? no : x;
+}
+
+static SEXP zuray_store_unlock(SEXP x)
+{
+    let_go(x);
+    return R_NilValue;
+}
+
 typedef struct { ray_t *table; const char *dir; int replace; zuray_bytes record; } splayed_write;
 
 static ray_t *write_splayed(void *data)
@@ -1254,17 +1305,12 @@ static SEXP zuray_test_fatal(void)
     return R_NilValue;
 }
 
-/* Take the lock of a file, as a write to a store does, and keep it. NULL: let it go. */
-static SEXP zuray_test_lock(SEXP path)
+/* The engine's memory in use. In a forked child too, where nothing may change it. */
+static SEXP zuray_test_used(void)
 {
-    static ray_fd_t fd = RAY_FD_INVALID;
-    if (Rf_isNull(path)) {
-        ray_file_close(fd);
-        fd = RAY_FD_INVALID;
-        return R_NilValue;
-    }
-    fd = ray_file_open(path_of(path), RAY_OPEN_READ | RAY_OPEN_WRITE | RAY_OPEN_CREATE);
-    return Rf_ScalarLogical(fd != RAY_FD_INVALID && ray_file_trylock_ex(fd) == RAY_OK);
+    ray_mem_stats_t mem = {0};
+    if (engine.rt) ray_mem_stats(&mem);
+    return Rf_ScalarReal((double)(mem.bytes_allocated + mem.direct_bytes));
 }
 
 /* Whether this process hears Ctrl-C, which it inherits from its parent. The
@@ -1299,6 +1345,8 @@ static const R_CallMethodDef call_methods[] = {
     {"zuray_set_threads", (DL_FUNC)&zuray_set_threads, 1},
     {"zuray_splayed_dir", (DL_FUNC)&zuray_splayed_dir, 1},
     {"zuray_splayed_open", (DL_FUNC)&zuray_splayed_open, 3},
+    {"zuray_store_lock", (DL_FUNC)&zuray_store_lock, 1},
+    {"zuray_store_unlock", (DL_FUNC)&zuray_store_unlock, 1},
     {"zuray_splayed_write", (DL_FUNC)&zuray_splayed_write, 4},
     {"zuray_stop", (DL_FUNC)&zuray_stop, 0},
     {"zuray_table_days", (DL_FUNC)&zuray_table_days, 2},
@@ -1311,7 +1359,7 @@ static const R_CallMethodDef call_methods[] = {
     {"zuray_test_stop", (DL_FUNC)&zuray_test_stop, 0},
     {"zuray_test_stop_held", (DL_FUNC)&zuray_test_stop_held, 0},
     {"zuray_test_fatal", (DL_FUNC)&zuray_test_fatal, 0},
-    {"zuray_test_lock", (DL_FUNC)&zuray_test_lock, 1},
+    {"zuray_test_used", (DL_FUNC)&zuray_test_used, 0},
     {"zuray_test_hear_ctrl_c", (DL_FUNC)&zuray_test_hear_ctrl_c, 1},
     {NULL, NULL, 0}
 };

@@ -377,8 +377,11 @@ Decided in Stage 4, for the row verbs (2026-12-29):
 - **`ray_select()`** keeps a plain column under its name, and any other
   expression needs one. All see the columns of `.rt`, not each other. The engine
   does otherwise: in its `select` an expression reads a column made before it, if
-  one has the name. So a new column's name in the query is always a new one. No
-  column at all, or two of one name, is an error.
+  one has the name. So a new column's name in the query is always a new one. And an
+  expression that reads a column passed on is made before that one, or, where there
+  are no rows, what is made of it may have no type for the next verb (2026-12-31, #53).
+  `xcols` puts the columns back in order. For the same reason `ray_group()` makes text
+  of symbols before the groups. No column at all, or two of one name, is an error.
 - **`ray_arrange()`** takes `desc()` for high to low, dplyr's word. It is not a
   function of zuray's. `NA` is last either way, as in dplyr and data.table.
 - **`ray_filter()`** takes one condition, which must be a logical. `NA` drops the
@@ -406,7 +409,10 @@ Decided in Stage 5, for groups, joins and pivots (2026-12-29):
   times of day can be a part of a day or millisecond, which the engine's type
   cannot hold. zutempo defines no `mean()` or `median()`, so its types have none.
 - **`min()` and `max()` refuse a factor that is not ordered**, as R does. They
-  compare an ordered one by its levels, and text by its bytes, as a sort does.
+  compare an ordered one by its levels, and text by its bytes, as a sort does. Text
+  that is none of the levels, which only a partition that Rayforce wrote can have, is
+  as `NA` there, and sorts last, for R would have made it `NA` (2026-12-31, #66). Until
+  then they passed over it. `first()` and `last()` give the text.
 - **`median()` of numbers is always a double.** R's is an integer for some data and
   a double for other.
 - **`.by`, `on`, `rows`, `cols` and `value` refuse a named vector.** dplyr reads
@@ -417,7 +423,8 @@ Decided in Stage 5, for groups, joins and pivots (2026-12-29):
   logical, a double and an `int64` are made the wider of the two, but an `int64` and
   a double are refused, for a double is not exact above 2^53. A factor is its text.
 - **A logical column of `y` can become `NA` in a left join**, so it is passed as an
-  integer and made a logical again.
+  integer and made a logical again. Since 2026-12-31 (#46) also one that a query
+  computed, or that Rayforce wrote.
 - **`ray_pivot()` reads the distinct values of `cols` when it is called**, as
   dbplyr's `pivot_wider()` does: a query must know its columns. All else is lazy.
 - **`fun` is the name of an aggregate**, bare or a string. An R function could not
@@ -551,6 +558,15 @@ rules differ:
 - **`first` and `last` (2026-12-29).** The engine's skip nulls too. The first of
   `(nil? x)`, which has none, says whether the first value was one. So the route by
   row numbers, which was planned here, is not needed.
+- **`first` and `last` beside each other (2026-12-31, #49).** One of a `TIMESPAN` sends
+  its query to an older way of the engine through groups, where all `first`s of a group
+  shared one row number, and all `last`s another. So one could be null, or 0, that is
+  right alone, and with several threads at random. The engine is patched (0020), and
+  not the verb: it is a fault that upstream's own comment names, any query as text has
+  it, and the verb could not tell which way a query goes.
+- **Groups by a duration (2026-12-31, #52).** `min()` and `max()` of an ordered factor
+  look for places in the levels, which the engine does group by group, and there it
+  left `TIMESPAN` out of its list of keys. Patch 0021 adds it.
 - **An aggregate in the argument of another (2026-12-29, #27).** The verbs refuse it.
   That is a choice for a clear API, not a guard. As vendored the engine could crash on
   text beside one: where it takes the groups one by one, `min`, `max` and `mode` of a
@@ -646,7 +662,9 @@ rules differ:
   by their class before their storage is looked at (2026-12-29).
 - **`character` to `RAY_SYM`.** Null is `NA_character_`. The engine cannot
   tell it from `""`, so `""` is an error by default. Merging the two
-  silently would create false join matches. `SYM` is the default because
+  silently would create false join matches. So `""` as a new column of a verb is an
+  error too (2026-12-31, #50): it came back as `NA`. In a comparison it is a value as
+  any other, for no column has it. `SYM` is the default because
   as-of joins, window joins and pivots do not accept `STR` keys, and a
   `STR` key does not join to a `SYM` one. `strings` names
   the columns to store as `STR` instead (D16).
@@ -692,6 +710,9 @@ What the list leaves open, decided in Stage 3 (2026-12-29):
   storage, `tzone`, levels, units and row names. A level that is `NA` comes back
   as text `NA`. Attributes of the data frame, such as a tibble's groups, are
   dropped.
+- **A time that R had as an integer is one again only if all values are whole and an
+  integer can hold them** (2026-12-31, #45), and else a double. An aggregate, or a
+  partition from another day, can have a fraction, which was cut off in silence.
 - **Types that only the engine makes.** `U8` and `I16` are integers in R, `F32`
   is a double and `GUID` is text. A `TIMESTAMP` from a query is in UTC and a
   `TIMESPAN` in seconds. Text that is not UTF-8 is marked as bytes. Text with a
@@ -773,9 +794,9 @@ from a newer version.
 
 The files are the engine's, so that Rayforce reads what zuray writes and the
 other way round. What zuray adds is in three places: a check of every file
-before the engine maps it, and the writing and opening of partitions
-(`src/zuray_store.c`), and a record of what R knows of the columns
-(`R/record.R`).
+before the engine maps it, and the opening of partitions (`src/zuray_store.c`), the
+writing of partitions (`src/zuray_store_write.c`), and a record of what R knows of the
+columns (`R/record.R`).
 
 Decided in Stage 7 (2026-12-29). The interface:
 
@@ -800,15 +821,23 @@ Decided in Stage 7 (2026-12-29). The interface:
   classes and time zones hold for all rows. A factor gets the new levels after
   its own. An ordered factor is refused if there are other levels, for where they
   belong is not known.
+- **Dates are added by the column that the table is partitioned by** (2026-12-31, #59).
+  Another one is an error, unless every date that is there is replaced. It was written,
+  and then nothing could open the table.
 - **An error is a `zuray_store_error`**, with the engine's `code` if it has one.
   It is about files, and the caller would try again or look at the disk, which is
   not so for a wrong argument or a failed query.
 - **Column and table names are names of files**, so they have to be good ones on
   Linux, macOS and Windows alike: no `/ \ : * ? " < > |`, no device name, no dot
   first or last, and no two that differ only in case. A store can be copied to
-  another system, and an error then would come too late.
+  another system, and an error then would come too late. So a table's name is compared
+  with those that the directories have, and not by asking the system whether it is there
+  (2026-12-31, #60). A name that the session's encoding does not have is refused, for R
+  would write another one (2026-12-31, #61).
 - **A directory with anything else in it is refused**, and so is a splayed table
   where there are partitions and the other way round.
+- **In the directory of a date only a directory is a table** (2026-12-31, #44). A file
+  there, which a desktop can put anywhere, is ignored.
 
 The record:
 
@@ -825,6 +854,16 @@ The record:
   any other file is looked at. The engine's own format numbers its files too:
   the generation in a column's header has to be 0. 2 is the compressed form,
   which v3.6.0 reads and zuray does not, and a higher one is refused as unknown.
+- **A record is read back before anything is written** (2026-12-31, #43). One that
+  `ray_open()` would refuse is an error, and the table that is there stays. The review
+  found two that were written and refused: of a logical that can be `NA`, which a query
+  holds as `I32`, and of a factor whose levels have names. The first is a type of
+  column now, and the names of levels, units, classes and time zones are dropped.
+  Attributes that hold for the rows, such as `tsp`, are dropped like the names of
+  elements, and by every query too.
+- **A logical that is `I32` and an integer are two types of column** (2026-12-31, #43).
+  Dates of one are not added to a table with the other, for the record would say the
+  wrong thing of some rows.
 - **A store without the record is one that Rayforce wrote.** Its columns come
   back as results of `ray_eval()` do: base R's types, UTC, and text as character.
   If Rayforce has written over one of zuray's, the record holds for the columns
@@ -837,8 +876,11 @@ Damaged and hostile files:
   columns. v3.6.0 trusts much of this: a short file was a bus error. The checks
   are in zuray and not in patches, so that an engine update cannot drop them.
 - **`check = TRUE` also reads the values that point somewhere**: places in the
-  symbol file, the place and length of each text, and logicals. For 10 million
-  rows in five columns that took 0.03 s. `check = FALSE` is for files that one
+  symbol file, the place and length of each text, and logicals. And it looks for a null
+  in each column whose header says that it has none (2026-12-31, #62): the engine
+  believes the header, and one changed bit gave wrong answers in silence, for doubles
+  too. No file that the engine writes is like that. For 10 million rows in five columns
+  this takes 0.2 s, and took 0.03 s before that. `check = FALSE` is for files that one
   trusts. A changed number is noticed by neither: there is no checksum of values.
 - **Files with lists, links to other tables or compression are refused.** zuray
   writes none. Lists nest, so that their check would be a second reader.
@@ -868,11 +910,20 @@ Writing:
   new table is there. When R is killed in the first write of a splayed table, its files
   stay, and writing there is refused until they are deleted. A disk that says a file is
   flushed when it is not can lose a table, and so can a network drive: neither is tested.
+- **New files are opened before they take the place of the old ones** (2026-12-31, #43),
+  with the checks of `ray_open(check = TRUE)`. So a table that cannot be opened never
+  replaces one that can, whatever the reason.
 - **Ctrl-C is heard until the moving begins**, and then waits for its end.
-- **One process writes at a time**, by a lock of the file `.zuray.lock` or of the
-  engine's `.write.lock`. The second gets an error. It asks for the first lock for a
-  second, because a reader also has it for an instant, to see whether a writer lives.
-  Rayforce's own functions do not know that lock.
+- **One process writes at a time**, by a lock of the file `.zuray.lock`, for tables of
+  both kinds (2026-12-31, #58). The second gets an error after a second. It asks for so
+  long because a reader also has the lock for an instant, to see whether a writer lives.
+  For a splayed table there was the engine's `.write.lock` alone, which is waited for
+  without end, and which does not keep a partitioned table out. Rayforce's own functions
+  do not know our lock.
+- **What is there is looked at under that lock** (2026-12-31, #58): the kind of table,
+  its record, dates, columns and key. The query runs before, without it, for it can take
+  long, and other processes can write meanwhile. What they leave decides whether this
+  table fits.
 - **The files of an open table are never changed.** A new table has new files, so
   a table that is open has its old rows until it is opened again. Its files can
   also be deleted, on GitHub's Windows runners too. An older Windows refuses that.
@@ -885,9 +936,14 @@ Writing:
   it lets no one write to a file that is mapped in the mode the engine used, so the
   symbol file could not grow just then (patch 0015). And a table that was open
   already was refused, on Linux, in the moment in which another process added texts to
-  its symbol file, which then has a new time but its old size (patch 0016). A table
+  its symbol file, which then has a new time but its old size (patch 0016). And our own
+  check called that file cut short when it had read the size from before and the number
+  of texts from after (2026-12-31, #66). It looks again while the size changes. A table
   that is replaced while it is opened is opened again, twenty times in all. More would
   not help: a reader that is always slower than a whole write never gets one.
+- **The dates of a table are listed after its record is read, and before it is read
+  again** (2026-12-31, #44, #57). They were listed first. So a write that ended just then
+  was opened without its new dates.
 - **The symbol file only grows**, for places in it are in the files of all
   partitions.
 

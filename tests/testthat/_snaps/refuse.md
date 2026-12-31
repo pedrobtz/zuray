@@ -85,4 +85,14 @@
     Condition
       Error in `ray_eval()`:
       ! `x` is also a column of `d`; give the value another name
+    Code
+      ray_select(ray_table(data.frame(x = 1)), note = "")
+    Condition
+      Error in `ray_select()`:
+      ! column `note` is an empty string, which the engine cannot tell from NA; use NA instead
+    Code
+      ray_filter(ray_table(data.frame(x = 1)), x < 1 / 0)
+    Condition
+      Error in `ray_filter()`:
+      ! `1/0` is infinite in row 1
 

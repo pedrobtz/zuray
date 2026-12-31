@@ -122,14 +122,15 @@ join_sides <- function(x, y, on, gaps, call, type_of = common_type) {
       if (added[[i]]$type %in% c("B8", "U8")) {
         id <- added[[i]]$id
         y_values[[id]] <- list("as", "'I32", id)
+        if (added[[i]]$type == "B8" && is.null(added[[i]]$template)) {
+          # From a query or from Rayforce, so only its type said what it is.
+          added[[i]]$template <- logical_template
+        }
         added[[i]]$type <- "I32"
       }
     }
   }
-  columns <- lapply(c(x$columns, added), function(column) {
-    column$value <- column$id
-    column
-  })
+  columns <- lapply(c(x$columns, added), passed_on)
   list(
     x = with_values(x$from, x$columns, x_values),
     y = with_values(y$from, y$columns, y_values),
@@ -140,17 +141,14 @@ join_sides <- function(x, y, on, gaps, call, type_of = common_type) {
 }
 
 # For each column its own name, as a `select` has it.
-own_values <- function(columns) {
-  ids <- column_ids(columns)
-  structure(as.list(ids), names = ids)
-}
+own_values <- function(columns) by_id(column_ids(columns))
 
 # The table `from` with `values`, unless those are what it has.
 with_values <- function(from, columns, values) {
   if (identical(values, own_values(columns))) {
     return(from)
   }
-  list("select", rayfall_dict(c(list(from = from), values)))
+  select_tree(c(list(from = from), values))
 }
 
 # The type to match the keys `x` and `y` by, two columns. `args` are the names of
@@ -159,7 +157,7 @@ common_type <- function(x, y, call, args = c(on = "on", x = "x", y = "y")) {
   given <- list(column_kind(x), column_kind(y))
   known <- !vapply(given, is.null, NA)
   numeric <- all(known) && all(unlist(given) %in% numbers)
-  if (!all(known) || !numeric && given[[1]] != given[[2]]) {
+  if (!all(known) || (!numeric && given[[1]] != given[[2]])) {
     type <- function(column, kind) {
       if (is.null(kind)) {
         paste("of the engine type", column$type)

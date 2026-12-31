@@ -312,37 +312,46 @@ test_that("text is right where the engine takes the groups one by one", {
 
 test_that("a fatal error refuses every later call, in one process", {
   skip_if_not_installed("callr")
-  seen <- in_process(function() {
-    class_of <- function(x) tryCatch(x, error = function(e) class(e)[1])
-    h <- ray_table(data.frame(x = 1:10))
-    fatal <- function() .Call(zuray:::zuray_test_fatal)
-    list(
-      during = class_of(
-        zuray:::eval_handle("(+ 1 2)", after = fatal)
-      ),
-      after = c(
-        class_of(ray_eval("1")),
-        class_of(ray_runtime_info()),
-        class_of(ray_set_threads(1)),
-        class_of(format(h)),
-        class_of(as.data.frame(h)),
-        class_of(ray_table(data.frame(x = 1))),
-        class_of(zuray:::handle_release(h))
-      ),
-      # The engine is left alone from here on.
-      gc = {
-        rm(h)
-        gc()
-        "alive"
-      },
-      unload = {
-        unloadNamespace("zuray")
-        "alive"
+  dir <- local_store()
+  seen <- in_process(
+    function(entry_points, dir) {
+      class_of <- function(x) tryCatch(x, error = function(e) class(e)[1])
+      environment(entry_points) <- globalenv()
+      entries <- entry_points(dir)
+      files <- function() {
+        tools::md5sum(list.files(
+          dir,
+          all.files = TRUE,
+          full.names = TRUE,
+          no.. = TRUE
+        ))
       }
-    )
-  })
+      before <- files()
+      fatal <- function() .Call(zuray:::zuray_test_fatal)
+      list(
+        during = class_of(
+          zuray:::eval_handle("(+ 1 2)", after = fatal)
+        ),
+        after = lapply(entries, function(f) class_of(f())),
+        files = identical(files(), before),
+        # The engine is left alone from here on.
+        gc = {
+          rm(entries)
+          gc()
+          "alive"
+        },
+        unload = {
+          unloadNamespace("zuray")
+          "alive"
+        }
+      )
+    },
+    list(entry_points, dir)
+  )
   expect_identical(seen$during, "zuray_fatal_error")
-  expect_identical(seen$after, rep("zuray_fatal_error", 7))
+  expect_identical(unique(unlist(seen$after)), "zuray_fatal_error")
+  expect_length(unlist(seen$after), length(entry_points(local_store())))
+  expect_true(seen$files)
   expect_identical(seen$gc, "alive")
   expect_identical(seen$unload, "alive")
 })

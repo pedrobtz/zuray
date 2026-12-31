@@ -14,6 +14,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "store/fileio.h"
+
 /* What R keeps beside the columns, in the file ".zuray" of a table. */
 #define ZURAY_RECORD ".zuray"
 
@@ -58,9 +60,16 @@ typedef struct { const void *data; size_t len; } zuray_bytes; /* no data: no fil
 /* `table` with other names: owned. */
 ray_t *zuray_renamed(ray_t *table, const char *const *names);
 
-/* Write `table`, which has no column in parts, to `dir`. A table that is there is
- * an error "exists" without `replace`, and with it stays until the new one is
- * whole. NULL, or an error, and then the directory has what it had. */
+/* The right to write to the store in `root`, which only one process has at a time. It is
+ * created if it is not there. What is there decides what may be written, so a caller
+ * takes this first, then looks, and then writes. An error is "locked" when another
+ * process has had it for a second. */
+ray_t *zuray_lock_store(const char *root, ray_fd_t *fd);
+void zuray_unlock_store(ray_fd_t fd);
+
+/* Write `table`, which has no column in parts, to `dir`, which the caller has locked. A
+ * table that is there is an error "exists" without `replace`, and with it stays until the
+ * new one is whole. NULL, or an error, and then the directory has what it had. */
 ray_t *zuray_write_splayed(ray_t *table, const char *dir, int replace, zuray_bytes record);
 
 /* The different dates in a column, in order, and -1; or a row without one.
@@ -84,8 +93,8 @@ typedef struct {
     void (*hold)(int on);    /* while on, an interrupt has to wait */
 } zuray_partition_job;
 
-/* Write the rows of each date to a partition. All of it is written beside the store
- * first, and then moved in. */
+/* Write the rows of each date to a partition of a store that the caller has locked. All of
+ * it is written beside the store first, and then moved in. */
 ray_t *zuray_write_parted(const zuray_partition_job *in);
 
 /* Whether a process is writing to the partitions of a store now. A writer that begins

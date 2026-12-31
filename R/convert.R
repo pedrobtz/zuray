@@ -198,14 +198,15 @@ check_column <- function(plan, lossy, subject) {
     return(invisible())
   }
   where <- sprintf("in row %.0f", bad$row)
+  fix <- if (nzchar(subject$fix)) paste0("; ", subject$fix) else ""
   problem <- switch(
     bad$reason,
     na = missing_logical(plan$data, where),
-    infinite = sprintf("is infinite %s; %s", where, subject$fix),
+    infinite = sprintf("is infinite %s%s", where, fix),
     empty = sprintf(
-      "has an empty string %s, which the engine cannot tell from NA; %s",
+      "has an empty string %s, which the engine cannot tell from NA%s",
       where,
-      subject$fix
+      fix
     ),
     fraction = sprintf(
       "has a %s %s",
@@ -223,7 +224,7 @@ check_column <- function(plan, lossy, subject) {
     ),
     invalid = sprintf(
       "is not a valid %s %s",
-      intersect(plan$template$attributes$class, zutempo_class)[1],
+      intersect(plan$template$attributes[["class"]], zutempo_class)[1],
       where
     ),
     encoding = sprintf("has text %s that is not valid UTF-8", where)
@@ -257,11 +258,11 @@ vector_types <- c(
 )
 
 # Whether a vector comes back as zutempo's class: when it went in as one, or
-# when the user asked for `all` times so.
-is_exact <- function(type, template, all) {
+# when the user asked for all times so, with `times`.
+is_exact <- function(type, template, times) {
   type %in%
     names(zutempo_class) &&
-    (all || zutempo_class[[type]] %in% template$attributes$class)
+    (times || zutempo_class[[type]] %in% template$attributes[["class"]])
 }
 
 # The value a handle holds, or column number `column` of a table. `template` is
@@ -299,11 +300,11 @@ copy_out <- function(
     refuse(subject, sprintf(problem, row), row)
   }
   if (exact) {
-    if (zutempo_class[[type]] %in% template$attributes$class) {
+    if (zutempo_class[[type]] %in% template$attributes[["class"]]) {
       attributes(x) <- template$attributes
     } else {
       if (type != "TIMESPAN") {
-        names(x) <- template$attributes$names
+        names(x) <- template$attributes[["names"]]
       }
       class(x) <- zutempo_class[[type]]
     }
@@ -314,33 +315,45 @@ copy_out <- function(
   }
 
   attributes <- template$attributes
-  if ("factor" %in% attributes$class) {
+  if ("factor" %in% attributes[["class"]]) {
     if (!factors) {
-      names(x) <- attributes$names
+      names(x) <- attributes[["names"]]
       return(x)
     }
     attributes$levels <- levels_with(x, attributes, subject)
-    x <- match(x, attributes$levels)
-  } else if (type %in% c("TIME", "TIMESPAN") && attributes$units != "secs") {
-    x <- x / seconds_per[[attributes$units]]
+    x <- match(x, attributes[["levels"]])
+  } else if (
+    type %in% c("TIME", "TIMESPAN") && attributes[["units"]] != "secs"
+  ) {
+    x <- x / seconds_per[[attributes[["units"]]]]
   } else if (type == "I64") {
     # bit64's comes back as zuint's.
-    attributes$class <- c(intersect(attributes$class, "AsIs"), int64_class)
+    attributes$class <- c(intersect(attributes[["class"]], "AsIs"), int64_class)
   }
-  storage.mode(x) <- template$storage
+  # A time that R had as an integer can have a fraction now, or more than an integer
+  # holds: in an aggregate, or in a partition from another day.
+  if (template$storage != "integer" || is_whole(x)) {
+    storage.mode(x) <- template$storage
+  }
   attributes(x) <- attributes
   if (factors && is.character(x) && !is.object(x)) factor(x) else x
+}
+
+# Whether R's integers can hold these numbers.
+is_whole <- function(x) {
+  is.integer(x) ||
+    all(x == trunc(x) & abs(x) <= .Machine$integer.max, na.rm = TRUE)
 }
 
 # The levels of a factor with those that its text needs besides. A partition of a
 # stored table can have text from after the levels were written, and that is not NA.
 levels_with <- function(text, attributes, subject) {
-  row <- which(!is.na(text) & !text %in% attributes$levels)
-  if (length(row) && "ordered" %in% attributes$class) {
+  row <- which(!is.na(text) & !text %in% attributes[["levels"]])
+  if (length(row) && "ordered" %in% attributes[["class"]]) {
     problem <- "has the text \"%s\" in row %.0f, which is not one of its levels"
     refuse(subject, sprintf(problem, text[row[1]], row[1]), row[1])
   }
-  c(attributes$levels, unique(text[row]))
+  c(attributes[["levels"]], unique(text[row]))
 }
 
 # The class of a column that did not come from R.

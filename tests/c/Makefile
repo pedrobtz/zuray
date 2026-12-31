@@ -17,6 +17,7 @@ PKG_CPPFLAGS += -DZURAY_SHELL
 endif
 
 HERE := ../tests/c
+STORE_H := zuray_store.h zuray_store_files.h
 BUILD := $(HERE)/build/$(FLAVOUR)
 CSTD ?= -std=gnu17
 WARN ?= -Wall -pedantic -Wstrict-prototypes
@@ -55,10 +56,10 @@ DISK_LIBS := -ldl
 endif
 
 ENGINE := $(addprefix $(BUILD)/,$(filter-out zuray.o,$(OBJECTS)))
-# These engine files are compiled through a shim that can make them fail or stop.
+# These files are compiled through a shim that can make them fail or stop.
 SHIMMED := $(addprefix $(BUILD)/vendor/rayforce/src/, \
-  table/domain.o lang/eval.o ops/join.o ops/query.o)
-SHIMS := $(addprefix $(BUILD)/,domain_shim.o eval_shim.o join_shim.o query_shim.o)
+  table/domain.o lang/eval.o ops/join.o ops/query.o) $(BUILD)/zuray_store.o
+SHIMS := $(addprefix $(BUILD)/,domain_shim.o eval_shim.o join_shim.o query_shim.o store_shim.o)
 
 COMPILE = @mkdir -p $(@D) && $(CC) $(CSTD) $(CFLAGS) $(PKG_CPPFLAGS) -I. $(PKG_CFLAGS)
 LINK = $(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(PKG_LIBS) -lm
@@ -88,7 +89,7 @@ $(BUILD)/fuzz_store: $(HERE)/fuzz_store.c $(BUILD)/libzuray.a
 # The harness without libFuzzer.
 $(BUILD)/replay_store$(EXE): $(BUILD)/replay_store.o $(ENGINE) $(WIN_SH)
 	$(LINK)
-$(BUILD)/replay_store.o: $(HERE)/fuzz_store.c zuray_host.h zuray_convert.h zuray_store.h
+$(BUILD)/replay_store.o: $(HERE)/fuzz_store.c zuray_host.h zuray_convert.h $(STORE_H)
 	$(COMPILE) $(WARN) -DZT_REPLAY -c $< -o $@
 
 $(BUILD)/vendor/%.o: vendor/%.c zuray_host.h
@@ -96,10 +97,10 @@ $(BUILD)/vendor/%.o: vendor/%.c zuray_host.h
 ifeq ($(FLAVOUR),mutants)
 # With the mutants that .github/workflows/mutation.yaml switches on one by one.
 MUTATED := $(BUILD)/zuray.o $(filter $(BUILD)/zuray_%,$(ENGINE))
-$(MUTATED): $(BUILD)/%.o: %.c zuray_host.h zuray_convert.h zuray_store.h
+$(MUTATED): $(BUILD)/%.o: %.c zuray_host.h zuray_convert.h $(STORE_H)
 	@mkdir -p $(@D) && $(MULL_CC) $(CSTD) -DNDEBUG -fPIC $(PKG_CPPFLAGS) -I. $(R_CPPFLAGS) -c $< -o $@
 else
-$(BUILD)/zuray_%.o: zuray_%.c zuray_host.h zuray_convert.h zuray_store.h
+$(BUILD)/zuray_%.o: zuray_%.c zuray_host.h zuray_convert.h $(STORE_H)
 	$(COMPILE) $(WARN) -c $< -o $@
 endif
 $(BUILD)/%_shim.o: $(HERE)/%_shim.c $(HERE)/shim.h zuray_host.h
@@ -116,6 +117,8 @@ $(BUILD)/domain_shim.o: vendor/rayforce/src/table/domain.c
 $(BUILD)/eval_shim.o: vendor/rayforce/src/lang/eval.c
 $(BUILD)/join_shim.o: vendor/rayforce/src/ops/join.c $(HERE)/cancel_shim.h
 $(BUILD)/query_shim.o: vendor/rayforce/src/ops/query.c $(HERE)/cancel_shim.h
+$(BUILD)/store_shim.o: zuray_store.c $(STORE_H)
+$(BUILD)/test_host.o: $(STORE_H)
 $(BUILD)/test_%.o: $(HERE)/test_%.c $(HERE)/cases.h $(HERE)/shim.h zuray_host.h zuray_convert.h
 	$(COMPILE) $(WARN) -c $< -o $@
 # rfl.c sees the engine's public header only, and the real stdio.

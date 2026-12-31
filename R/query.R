@@ -63,6 +63,9 @@ write_tree <- function(x, at, seen) {
   parts <- character(length(x))
   at <- at + 1
   if (inherits(x, "rayfall_dict")) {
+    if (length(x) == 0) {
+      return("{}")
+    }
     keys <- paste0(names(x), ": ")
     for (i in seq_along(x)) {
       parts[i] <- write_tree(x[[i]], at + nchar(keys[i]), seen)
@@ -167,11 +170,18 @@ as_query <- function(x, call, arg = ".rt") {
 
 name_vector <- function(ids) paste0("[", paste(ids, collapse = " "), "]")
 
-# A template without the names of the elements, which belong to rows. Those of a
-# duration are the names of its fields.
+# The attributes that hold for the rows of a column, not for the column. The names of a
+# duration, which is a list, are those of its fields.
+row_attributes <- function(storage) {
+  c(if (storage != "list") "names", "dim", "dimnames", "row.names", "tsp")
+}
+
+# A template without them.
 row_free <- function(template) {
-  if (!identical(template$storage, "list")) {
-    template$attributes$names <- NULL
+  if (!is.null(template)) {
+    for (name in row_attributes(template$storage)) {
+      template$attributes[[name]] <- NULL
+    }
   }
   template
 }
@@ -188,12 +198,55 @@ is_projected <- function(q) {
 query_tree <- function(q) {
   clauses <- list(from = q$from)
   clauses$where <- q$where
-  if (is_projected(q)) {
-    values <- lapply(q$columns, `[[`, "value")
-    names(values) <- column_ids(q$columns)
-    clauses <- c(clauses, values)
+  if (!is_projected(q)) {
+    return(if (length(clauses) == 1) q$from else select_tree(clauses))
   }
-  if (length(clauses) == 1) q$from else list("select", rayfall_dict(clauses))
+  values <- lapply(q$columns, `[[`, "value")
+  ids <- column_ids(q$columns)
+  names(values) <- ids
+  passed <- vapply(
+    seq_along(ids),
+    function(i) identical(values[[i]], ids[i]),
+    NA
+  )
+  after <- cumsum(passed) > 0 & !passed
+  if (any(vapply(values[after], reads_any, NA, ids = ids[passed]))) {
+    made_first(clauses, values[!passed], ids)
+  } else {
+    select_tree(c(clauses, values))
+  }
+}
+
+select_tree <- function(clauses) list("select", rayfall_dict(clauses))
+
+# A column as a verb passes it on: its value is the one it has.
+passed_on <- function(column) {
+  column$value <- column$id
+  column
+}
+
+# Columns that are passed on, as a `select` has them.
+by_id <- function(ids) structure(as.list(ids), names = ids)
+
+# A `select` that makes the columns `made`, passes the others of `ids` on, and gives those
+# of `ids` in their order. An expression reads the columns that are made before it. Where
+# there are no rows, the engine then does not always know the type of what comes of it, and
+# gives a list (#53). So the expressions are first.
+made_first <- function(clauses, made, ids, sorts = list()) {
+  passed <- by_id(setdiff(ids, names(made)))
+  tree <- select_tree(c(clauses, made, passed, sorts))
+  list("xcols", tree, name_vector(ids))
+}
+
+# Whether a tree has one of these names.
+reads_any <- function(tree, ids) {
+  if (is_rayfall_value(tree)) {
+    return(FALSE)
+  }
+  if (is.character(tree)) {
+    return(any(tree %in% ids))
+  }
+  any(vapply(tree, reads_any, NA, ids = ids))
 }
 
 # A query that reads what `q` gives.
@@ -375,7 +428,7 @@ explain_names <- function(q, built) {
 
 # A value as R code that makes it again to the last bit, if there is a short one.
 value_code <- function(x) {
-  code <- exact_code(x$value)
+  code <- with_point(exact_code(x$value))
   if (is.null(code)) {
     return(sprintf("(not shown: length %.0f)", count_values(x$value)))
   }

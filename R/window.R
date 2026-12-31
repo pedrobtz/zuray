@@ -126,10 +126,7 @@ ray_window_join <- function(.x, .y, .on, .by_time, .window, ...) {
   }
 
   scope <- window_scope(x$columns, y$columns, env, call)
-  kept <- lapply(x$columns, function(column) {
-    column$value <- column$id
-    column
-  })
+  kept <- lapply(x$columns, passed_on)
   out <- with_columns(x, exprs, scope, kept)
 
   ids <- sprintf("k%d", seq_along(pairs))
@@ -152,7 +149,7 @@ ray_window_join <- function(.x, .y, .on, .by_time, .window, ...) {
     lapply(pairs, `[[`, "y"),
     scope$groups$inputs
   )
-  right <- with_later(list("select", rayfall_dict(right)), ids, scope)
+  right <- with_later(select_tree(right), ids, scope)
   joined <- list(
     "window-join1",
     name_vector(ids),
@@ -163,10 +160,10 @@ ray_window_join <- function(.x, .y, .on, .by_time, .window, ...) {
   )
   values <- lapply(out$columns, `[[`, "value")
   names(values) <- column_ids(out$columns)
-  body <- list("select", rayfall_dict(c(list(from = joined), values)))
+  body <- select_tree(c(list(from = joined), values))
   tree <- list(
     list("fn", "[x y]", body),
-    list("select", rayfall_dict(left)),
+    select_tree(left),
     right
   )
   columns <- lapply(out$columns, function(column) {
@@ -346,19 +343,19 @@ window_later <- function(tree, scope) named_once(tree, "later", "d", scope)
 # An aggregate of `x`, a node on the rows of `y`, as a node on those of `x`: that of
 # aggregate_node() but where the engine is wrong in a window, or has no such one.
 window_node <- function(name, x, na_rm, scope) {
-  add <- function(...) aggregated(list(...), scope)
-  ends <- name %in% c("first", "last")
+  add <- adder(scope)
+  picks <- name %in% c("first", "last")
   if (name == "median") {
     refuse_expr("`median()` is not available in a window join", scope)
   }
-  if (x$kind == "text" && (ends || is.null(x$levels))) {
+  if (x$kind == "text" && (picks || is.null(x$levels))) {
     return(picked_text(name, x, na_rm, scope))
   }
-  if (x$kind == "duration" && (ends || name %in% c("min", "max"))) {
+  if (x$kind == "duration" && (picks || name %in% c("min", "max"))) {
     # Of a duration the engine keeps one byte of eight.
     whole <- list(kind = "int64", nullable = x$nullable)
     whole$value <- list("as", "'I64", x$value)
-    node <- if (ends) {
+    node <- if (picks) {
       window_end(name, whole, na_rm, add)
     } else {
       aggregate_node(name, whole, na_rm, scope)
@@ -367,14 +364,14 @@ window_node <- function(name, x, na_rm, scope) {
     node$value <- list("as", "'TIMESPAN", node$value)
     return(like_column(node, x))
   }
-  if (ends && x$kind == "logical") {
+  if (picks && x$kind == "logical") {
     # In a window without rows a logical is whatever was in the memory.
     number <- list(kind = "integer", nullable = x$nullable)
     number$value <- three_valued(x)
     value <- window_end(name, number, na_rm, add)$value
     return(logical_node(list("==", value, "1i"), list("==", value, "0i")))
   }
-  if (ends) {
+  if (picks) {
     return(window_end(name, x, na_rm, add))
   }
   if (name %in% c("sd", "var")) {
@@ -406,7 +403,7 @@ window_end <- function(name, x, na_rm, add) {
 # A value of a text column, which the engine takes in no window but to count it. So
 # this finds its row in `y`.
 picked_text <- function(name, x, na_rm, scope) {
-  add <- function(...) aggregated(list(...), scope)
+  add <- adder(scope)
   of_y <- function(id, row) list("at", list("at", "y", paste0("'", id)), row)
   column <- function(tree) window_input(tree, scope)
   node <- like_column(list(kind = "text", nullable = TRUE), x)
@@ -471,7 +468,7 @@ wide_mean <- function(x, na_rm, add) {
 # left. So the variance of equal values is made 0, and one with too few digits right is
 # NA.
 deviation <- function(name, x, na_rm, scope) {
-  add <- function(...) aggregated(list(...), scope)
+  add <- adder(scope)
   x <- as_number(x)
   number <- if (x$kind == "double") x$value else list("as", "'F64", x$value)
   column <- window_input(number, scope)
@@ -525,6 +522,6 @@ with_later <- function(y, keys, scope) {
     return(y)
   }
   ids <- c(keys, names(scope$groups$inputs))
-  kept <- structure(as.list(ids), names = ids)
-  list("select", rayfall_dict(c(list(from = y), kept, scope$groups$later)))
+  kept <- by_id(ids)
+  select_tree(c(list(from = y), kept, scope$groups$later))
 }

@@ -259,6 +259,18 @@ static int open_files(void)
     return n;
 }
 
+/* As R does it: the lock, which makes the directory, and then the write. */
+static ray_t *write_locked(ray_t *t, const job *in, const zuray_partition_job *parts)
+{
+    ray_fd_t lock;
+    ray_t *no = zuray_lock_store(in->root, &lock);
+    if (no) return no;
+    no = parts ? zuray_write_parted(parts)
+               : zuray_write_splayed(t, in->root, 1, (zuray_bytes){in->record, strlen(in->record)});
+    zuray_unlock_store(lock);
+    return no;
+}
+
 static void write_store(const job *in, disk_fault fault, char *error)
 {
     int before = open_files();
@@ -274,12 +286,12 @@ static void write_store(const job *in, disk_fault fault, char *error)
         snprintf(path, sizeof path, "%s/.zuray-t", in->root);
         size_t len = contents(path, old, sizeof old);
         disk_watch(home, in->side, fault, in->at, in->lose);
-        no = zuray_write_parted(&(zuray_partition_job){.table = t, .root = in->root, .name = "t", .n = n,
+        no = write_locked(t, in, &(zuray_partition_job){.table = t, .root = in->root, .name = "t", .n = n,
             .dirs = days, .days = found, .replace = 1, .old = {len ? old : NULL, len},
             .pending = {"pending", 7}, .record = {in->record, strlen(in->record)}});
     } else {
         disk_watch(home, in->side, fault, in->at, in->lose);
-        no = zuray_write_splayed(t, in->root, 1, (zuray_bytes){in->record, strlen(in->record)});
+        no = write_locked(t, in, NULL);
     }
     drop(t);
     told->left_open += open_files() - before;
@@ -622,6 +634,8 @@ static void write_a_date_without_a_partition(void)
     char root[PATH + 8], table[200];
     snprintf(root, sizeof root, "%s/store", home);
     mkdir(home, 0755);
+    ray_fd_t lock;
+    CHECK(!zuray_lock_store(root, &lock));
     static const int others[] = {DAY_1 - 1, DAY_1 + 1, -730485, -730486, ZURAY_DAYS - 730486, ZURAY_DAYS - 730485};
     for (size_t i = 0; i < sizeof others / sizeof *others; i++) {
         snprintf(table, sizeof table, "(table [d x] (list (as 'DATE [%d %d]) [1 2]))", DAY_1, others[i]);
@@ -637,6 +651,7 @@ static void write_a_date_without_a_partition(void)
         if (no) ray_error_free(no);
         ray_release(t);
     }
+    zuray_unlock_store(lock);
     ray_splay_remove_tree(home);
 }
 

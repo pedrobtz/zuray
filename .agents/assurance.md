@@ -40,10 +40,11 @@ others R crashed, always in base R's regular expressions, which the workflow lea
 their names.
 
 `fuzz` runs `tests/c/fuzz_store.c`. An input is a list of changes to a valid store,
-and the oracle is more than no crash: an accepted table has columns of equal length,
-a column whose files are as before has the values that were written, and queries
-neither lose nor gain rows. `fuzz-reach` counts `src/zuray_store.c`, which has all
-checks. `make check` goes through the seeds and 1,000 more inputs on every system.
+and the oracle is more than no crash: an accepted table has columns of equal length, with
+symbols that are in the symbol file and logicals that are 0 or 1, a column whose files are
+as before has the values that were written, and queries neither lose nor gain rows.
+`fuzz-reach` counts `src/zuray_store.c`, which has all checks and does not write. `make
+check` goes through the seeds and 1,000 more inputs on every system.
 
 ## Boundaries
 
@@ -60,21 +61,24 @@ not an oracle.
 | zutempo's storage, read and made by zuray | zutempo's own constructors, accessors and `temporal_round()`; the engine's printed form of known times; 100,000 random nanoseconds against `epoch_nanoseconds()` | `test-zutempo.R`; without R `zt_known`, `zt_out` and `zt_there_and_back` in `tests/c/test_convert.c` |
 | R expressions translated to Rayfall by the verbs | base R, zuint for 64 bits, and an exact division for `%%` and `%/%` of doubles, on the same data: every pair of values that a rule turns on, 200 random nested expressions, 300,000 rows | `test-translate.R`, `helper-oracle.R` |
 | Sorting by `ray_arrange()` | `data.table::setorderv()`, with ties and up to four keys of any type | `test-arrange.R` |
-| Aggregates of groups by `ray_group()` | data.table's on the same groups, with bit64 for the sums of integers: groups that are all `NA`, in part `NA` and of one row, `NA` as a key, no rows, 150,000 rows; base R for expressions of aggregates | `test-group.R`, `helper-oracle.R` |
+| Aggregates of groups by `ray_group()` | data.table's on the same groups, with bit64 for the sums of integers: groups that are all `NA`, in part `NA` and of one row, `NA` as a key, no rows, 150,000 rows; base R for expressions of aggregates; for pairs of aggregates of any types, with any type of key, what each gives alone with a number as the key | `test-group.R`, `helper-oracle.R` |
 | Joins by `ray_join()` | data.table's `merge()`: duplicate, missing and `NA` keys of every type and of two types, no rows, 100,000 rows | `test-join.R` |
 | As-of joins by `ray_asof_join()` | data.table's rolling join, on 1 and 2 threads: every type of time, equal and duplicate times, a time before the first, `NA` keys and times, no rows, 70,000 rows of `y` in five orders; known instants one nanosecond apart | `test-asof.R`, `helper-oracle.R` |
-| Window joins by `ray_window_join()` | data.table's non-equi join with `by = .EACHI`, with bit64 for the sums of integers, on 1 and 2 threads: every aggregate but the median of every type, every type of time, empty windows, `NA`, no rows; at both ends and one nanosecond either side the rows that a sum of powers of 2 names | `test-window.R`, `helper-oracle.R` |
+| Window joins by `ray_window_join()` | data.table's non-equi join with `by = .EACHI`, with bit64 for the sums of integers, on 1 and 2 threads: every aggregate but the median, of every type and of times stored as integers, every type of time, empty windows, `NA`, no rows; at both ends and one nanosecond either side the rows that a sum of powers of 2 names; known text for the least and greatest of zutempo's types | `test-window.R`, `helper-oracle.R` |
 | Rayforce's own joins by time, as text for `ray_eval()` | data.table's rolling and non-equi joins on the ranks of the times, on 1 and 2 threads: every pair of types of time, below 0, -0, infinite and missing ones, 3,000 rows and few, tables in memory, on disk and in days; base R for the values a window picks of every type; exact numbers near 2^62 and 2^63 for averages and variances; the engine's groups for sums | `test-join-text.R`, `helper-oracle.R`; without R `join_times` and `window_values` in `tests/c/test_host.c` |
-| Pivots by `ray_pivot()` | data.table's `dcast()`, with missing cells; for the names known text, also in a session with another locale, time zone and options | `test-pivot.R` |
+| Pivots by `ray_pivot()` | data.table's `dcast()`, with missing cells; base R's `tapply()` for rows, columns and values of every type; for the names known text, also in a session with another locale, time zone and options | `test-pivot.R` |
 | Column names in a query | the same query on plain names | `test-names.R` |
 | The Rayfall that `ray_explain()` shows | `ray_collect()`'s rows, from the text run by `ray_eval()` with the values in its comments | `test-explain.R` |
 | 64-bit integers handed to zuint | known digits, printed by zuint | `test-eval.R`, `test-types.R` |
-| Splayed and partitioned store, written | unpatched upstream Rayforce reads it, against values written out in the test; round trip through a new R process by `identical()`, for every type | `tests/c/exchange/` in upstream-suite.yaml; `test-store.R` |
-| Splayed and partitioned store, opened | the same table in memory, for every verb, with an empty and a missing date; files of unpatched upstream against known values; for symbols of two stores, and of a store moved to the place of an open one, known text | `test-store.R`; `tests/c/exchange/` in upstream-suite.yaml |
+| Splayed and partitioned store, written | unpatched upstream Rayforce reads it, against values written out in the test; round trip through a new R process by `identical()`, for every type; the result of every verb, with a column of every type, against what the query gives | `tests/c/exchange/` in upstream-suite.yaml; `test-store.R` |
+| A store that another system or R version wrote | values written out in the script, bit for bit, for every type; then this system replaces the table, or adds a date to it, and reads it again | `tools/exchange.R` in exchange.yaml: Linux, macOS, Windows and R 4.3 |
+| Splayed and partitioned store, opened | the same table in memory, for every verb and type, with an empty and a missing date; files of unpatched upstream against known values; for symbols of two stores, and of a store moved to the place of an open one, known text | `test-store.R`; `tests/c/exchange/` in upstream-suite.yaml |
 | A write to the disk that fails | the old table, the new one, or one refused as cut off, with nothing in between, and after it the same write mends it: for each call in turn that fails, finds the disk full, or is the last before a kill or a power cut, which loses what was not flushed | `tests/c/test_store.c`, on Linux and macOS |
-| A store that another process replaces while it is opened, or a Ctrl-C then | the old table, the new one, or the code that makes `ray_open()` try again, for a write before each call in turn that opens a file; after a Ctrl-C the old one or none, and the next try has it | `tests/c/test_store.c`, on Linux and macOS; `test-store.R` with two processes at full speed |
+| A store that another process replaces while it is opened, or a Ctrl-C then | the old table, the new one, or the code that makes `ray_open()` try again, for a write before each call in turn that opens a file; after a Ctrl-C the old one or none, and the next try has it | `tests/c/test_store.c`, on Linux and macOS; `test-store.R` with two processes at full speed; `tests/c/test_host.c` (`symbols_added`), for texts added between the look at the size of the symbol file and at their number |
+| A write whose result could not be opened | the table that was there, or none: for a record that is refused, and for files that are | `test-store.R` |
+| Two processes that write to one store | what one of the two leaves when it is alone, and an error for the other; for a reader the old table or the new one, whole | `test-store.R`: the other write before each step of a write and of `ray_open()`, for tables that differ in types, key, kind and the case of the name, and for two that fit; two processes that add dates at full speed |
 | Damaged store files, opened | a classed error whose words say which check refused it, for a valid store damaged at known places; for random damage the oracle of the fuzz harness | `test-store-damage.R`; `tests/c/fuzz_store.c` in fuzz.yaml, and in platforms.yaml without libFuzzer |
-| The record of what R knows of a column (`.zuray`) | the record that was written; for hostile ones, that every template is one `column_plan()` takes for the type | `test-store-damage.R`: each byte changed, 40 records with a right checksum and wrong contents, versions 1 and 2 |
+| The record of what R knows of a column (`.zuray`) | the record that was written; for hostile ones, that every template is one `column_plan()` takes for the type | `test-store-damage.R`: one bit of each byte changed, records with a right checksum that have a wrong form or contents, versions 1 and 2 |
 <!-- markdownlint-enable MD013 -->
 
 ## Objects
@@ -87,11 +91,12 @@ cannot apply.
 <!-- markdownlint-disable MD013 -->
 | Object | Sequences | Fork | Unwind | Owner |
 | --- | --- | --- | --- | --- |
-| Engine runtime | `test-runtime.R`: threads set before the start, unload and start again; `test-handles.R`: entered during a query; `test-eval.R`: every call after a fatal error; `test-memory.R`: a start that fails, then succeeds | `test-fork.R`: every entry point in a child, with and without an engine in the parent | `test-eval.R`: printing jumps out; `test-interrupt.R`: the interrupt handler is R's again after a result, an error and an interrupt | one per process, in static memory; the process that loaded the package owns it (`test-fork.R`) |
+| Engine runtime | `test-runtime.R`: threads set before the start, unload and start again; every function that reaches the engine (`entry_points()`, which `test-fork.R` checks against the exports) during a query in `test-handles.R` and after a fatal error in `test-eval.R`; `test-memory.R`: a start that fails, then succeeds | `test-fork.R`: every entry point in a child, with and without an engine in the parent | `test-eval.R`: printing jumps out; `test-interrupt.R`: the interrupt handler is R's again after a result, an error and an interrupt | one per process, in static memory; the process that loaded the package owns it (`test-fork.R`) |
 | Engine handle | `test-handles.R`: released twice, used after release, collected during a query, used after unload and with a second engine, read from a file | `test-fork.R`: used, released and collected in a child, then right in the parent | `test-eval.R`: a value is freed when printing jumps; `test-interrupt.R`: a discarded result is freed at once | R's external pointer; the count of the runtime it came from refuses it in a later one (`test-handles.R`) |
 | Engine table | an engine handle, so `test-handles.R`; `test-values.R`: used in a query, then copied out | `test-fork.R`: made and copied out in a child, then right in the parent | `test-refuse.R`: refused; `test-interrupt.R`: Ctrl-C during a copy in and out; `test-memory.R`: no memory on either side | R's external pointer, which also holds what the engine does not keep; the columns' own handles are released when the table has them |
 | Lazy query | `test-query.R`: run twice, added to after it has run, run after its table is gone from R, read from a file, used after unload | `test-fork.R`: built and run in a child, then right in the parent | `test-query.R`: stopped while it sorts, then run again; twenty runs leave nothing in the engine | an R list; the engine handle in it owns the table, and its rules are that row's |
 | Opened store | `test-store.R`: replaced, added to and deleted while open, by this process and another; opened while another writes; written over itself; twenty openings leave nothing in the engine | `test-fork.R`: opened and written in a child, then right in the parent | `test-store.R`: a write stopped by Ctrl-C, by a kill and by a lack of permission leaves a whole table, or one that is refused; a Ctrl-C while partitions are moved in waits for the last | an engine handle, whose rules are those above; the files belong to the directory, and a table keeps those it opened (`test-store.R`) |
+| Lock of a store | `test-store.R`: taken twice, let go twice, held at every step of a write from the look at the store on, and free after it; another process waits for it | `test-store.R`: let go in a child, and still held in the parent | `test-store.R`: a write that is refused when it has the lock; one that nobody lets go is freed by the collector | R's external pointer; the system lets it go when the process ends |
 <!-- markdownlint-enable MD013 -->
 
 ## Limits
@@ -125,7 +130,7 @@ cannot apply.
 | Places in the symbol file, below its number of texts | symbols | `test-store-damage.R`: the last one and one more |
 | Text in the pool of a column file | bytes | `test-store-damage.R`: up to the last byte, and one byte past it by place and by length |
 | Tries to open a table that others replace, 20 | tries | `test-store.R`: replaced at 19 of them and at 20 |
-| Version of the record, 1; of a column file, 0 | number | `test-store-damage.R`: 1 and 2; 0, 2 and 3 |
+| Version of the record, 1; of a column file, 0 | number | `test-store-damage.R`: 1 and 2; 0, 1, 2, 3 and 255 |
 | Rows of a data frame, 2^31 - 1 | rows | `test-refuse.R`: 2^31, with the number faked; no test makes 2^31 - 1 |
 <!-- markdownlint-enable MD013 -->
 
@@ -163,8 +168,9 @@ These are left:
 | One element is read past an end, and not used. Under the sanitizers those in `src/zuray_convert.c` end the C tests | loops in `convert()` and `guid_text()`; `check_text()`, `zuray_store_days()`, `file_is()`, `zuray_parted_write()` |
 | A buffer is a little too short, and `R_alloc()` or the engine's heap had rounded it up | `print_engine_text()`, `native_to_utf8()`, `zuray_handle_format()`, `add_symbols()`, `zuray_write_parted()` |
 | A flush that the next write to the same directory repeats | `move_in()`, for the name of a new date |
+| Its test is in `test_host`, which has that file without mutants | the second look in `read_symbols()` |
 | Only after another failure that the tests do not make: no memory in the middle of a table of partitions, a list that R has refused before | `new_parts()`, `write_failed()` |
-| The test is skipped there, because it depends on how fast the machine is | the tries for the lock in `zuray_write_parted()` |
+| The test is skipped there, because it depends on how fast the machine is | the tries for the lock in `zuray_lock_store()` |
 | Only the words of an error that is a mistake in this package | `zuray_flat_column()` |
 <!-- markdownlint-enable MD013 -->
 

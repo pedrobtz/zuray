@@ -210,6 +210,37 @@ test_that("what a query returns and R has nothing for is refused", {
   expect_error(ray_eval("(table [a] (list [1]))"), class = "zuray_value_error")
 })
 
+test_that("an empty string is no value of a new column (#50)", {
+  df <- data.frame(g = 1:2, x = c("a", NA), t = c("b", NA))
+  rt <- ray_table(df, strings = "t")
+  none <- ""
+  exprs <- list("", quote(none), quote(("")), factor(""), I(""))
+  start <- list(
+    select = list(ray_select, rt, quote(g)),
+    group = list(ray_group, rt, "g"),
+    window = list(ray_window_join, rt, rt, NULL, "g", 0:1)
+  )
+  for (expr in exprs) {
+    for (verb in names(start)) {
+      args <- c(start[[verb]][-1], list(note = expr))
+      e <- expect_error(
+        do.call(start[[verb]][[1]], args),
+        class = "zuray_value_error"
+      )
+      expect_identical(e$column, "note", label = verb)
+    }
+  }
+  # NA is one, and other text.
+  got <- ray_collect(ray_select(rt, note = NA_character_, one = " "))
+  expect_identical(got, data.frame(note = NA_character_, one = c(" ", " ")))
+  # And in a comparison an empty string is a value as any other.
+  got <- ray_collect(ray_select(rt, a = x == "", b = t != none, c = x > ""))
+  expect_identical(
+    got,
+    data.frame(a = c(FALSE, NA), b = c(TRUE, NA), c = c(TRUE, NA))
+  )
+})
+
 test_that("a refusal says what to do", {
   expect_snapshot(error = TRUE, {
     ray_table(data.frame(up = c(TRUE, NA, NA)))
@@ -229,5 +260,7 @@ test_that("a refusal says what to do", {
     ray_eval("x", sum = 1)
     ray_eval("x", a.b = 1)
     ray_eval("d", d = data.frame(x = 1), x = 2)
+    ray_select(ray_table(data.frame(x = 1)), note = "")
+    ray_filter(ray_table(data.frame(x = 1)), x < 1 / 0)
   })
 })

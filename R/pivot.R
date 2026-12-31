@@ -112,13 +112,13 @@ pivot_names <- function(q, cols, call) {
   kinds <- vapply(q$columns, column_kind, "")
   q$columns <- lapply(q$columns, function(column) {
     kind <- column_kind(column)
-    column$value <- column$id
+    column <- passed_on(column)
     if (kind %in% c("integer", "int64", "datetime", "time")) {
       # The engine writes these exactly, and in one way.
       column$value <- list("as", "'STR", column$id)
       column$type <- "STR"
       column$template <- NULL
-    } else if (any(zutempo_class %in% column$template$attributes$class)) {
+    } else if (any(zutempo_class %in% column$template$attributes[["class"]])) {
       column$template <- NULL
     }
     column
@@ -169,9 +169,9 @@ value_names <- function(x, kind) {
 number_names <- function(x) {
   x <- x + 0 # not -0
   values <- unique(x)
-  text <- sprintf("%.15g", values)
+  text <- with_point(sprintf("%.15g", values))
   alike <- text %in% text[duplicated(text)]
-  text[alike] <- sprintf("%.17g", values[alike])
+  text[alike] <- with_point(sprintf("%.17g", values[alike]))
   text[match(x, values)]
 }
 
@@ -187,8 +187,9 @@ spread <- function(cells, rows, names, fun, call) {
   cols <- columns[-c(seq_len(rows), length(columns))]
   new <- sprintf("c%d", cells$ids + seq_len(length(names) - rows))
 
-  # The table of the cells is `x`. Each gets the name `p` of its new column, for
-  # distinct_rows() has the values in the order of the names.
+  # `x` is the table of the cells. The distinct values of `cols` are in the order of
+  # `names`, so beside them, as the column `p`, goes the id of the new column that each
+  # makes. A join with this table gives every cell the column it belongs in.
   x <- nested(cells)
   x$from <- "x"
   header <- c(
@@ -216,13 +217,13 @@ spread <- function(cells, rows, names, fun, call) {
       list("if", empty, zero, id)
     }
   }
-  header <- list("select", rayfall_dict(header))
+  header <- select_tree(header)
   long <- list("inner-join", "x", header, name_vector(column_ids(cols)))
   if (fun == "sum") {
     part <- function(name, value) {
       entries <- c(list(from = "y"), own_values(kept), p = name)
       entries$v <- value
-      list("select", rayfall_dict(entries))
+      select_tree(entries)
     }
     zeros <- part("z", list("if", "true", zero, zero))
     both <- list("union-all", part("p", value), zeros)

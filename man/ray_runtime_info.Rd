@@ -38,8 +38,8 @@ The engine takes its memory from the system itself, so R's \code{\link[=gc]{gc()
 counts nor frees it. Its table of symbols, the distinct strings it has met,
 only grows. A long session with many distinct strings keeps their memory.
 
-By default the engine uses as many threads as the process has CPUs, and two
-under \verb{R CMD check}.
+By default the engine uses as many threads as the process has CPUs, but no more
+than 256, and two under \verb{R CMD check}.
 }
 \examples{
 ray_runtime_info()$rayforce
