@@ -734,6 +734,19 @@ static void group_ends(void)
     ray_runtime_destroy(rt);
 }
 
+/* The groups of a TIMESPAN, where an output is no plain aggregate (patch 0021). */
+static void group_by_timespan(void)
+{
+    ray_runtime_t *rt = start();
+    drop(ray_eval_str("(set t (table [g d s] (list [1 1 2 3 3] (as 'TIMESPAN [5 5 -1 0Nl 0Nl]) ['b 'c 'a 'c 'c])))"
+                      "(set l ['c 'b 'a])"));
+    CHECK(gives("(at (select {from: t by: {d: d} a: (max (find l s))}) 'a)", "[1 2 0]"));
+    CHECK(gives("(at (select {from: t by: {g: g} a: (max (find l s))}) 'a)", "[1 2 0]"));
+    CHECK(gives("(at (select {from: t by: {d: d g: g} a: (max (find l s))}) 'a)", "[1 2 0]"));
+    CHECK(gives("(at (select {from: t by: {d: d} a: (min (find l s)) b: (reverse s)}) 'a)", "[0 2 0]"));
+    ray_runtime_destroy(rt);
+}
+
 /* ---- a cancelled join ---------------------------------------------------- */
 
 static int64_t bytes_used(void)
@@ -1041,7 +1054,7 @@ static const test_case cases[] = {
     CASE(fatal_register_bind_flat), CASE(fatal_register_ilike), CASE(fatal_register_fn),
     CASE(fatal_start_no_memory), CASE(fatal_heap_merge),
     CASE(fatal_sym_audit), CASE(retire_append), CASE(retire_batch), CASE(retire_extend),
-    CASE(text_aggregates), CASE(group_ends), CASE(cancel_asof), CASE(cancel_window),
+    CASE(text_aggregates), CASE(group_ends), CASE(group_by_timespan), CASE(cancel_asof), CASE(cancel_window),
     CASE(join_times), CASE(joins_refused), CASE(window_values),
     CASE(exit_refused), CASE(networking_refused), CASE(version)};
 

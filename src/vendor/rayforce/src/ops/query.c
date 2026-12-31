@@ -64300,6 +64300,7 @@ by_dict_done:
                      okt == RAY_I16  || okt == RAY_I32  || okt == RAY_I64 ||
                      okt == RAY_F32  || okt == RAY_F64  ||
                      okt == RAY_DATE || okt == RAY_TIME || okt == RAY_TIMESTAMP ||
+                     okt == RAY_TIMESPAN ||
                      okt == RAY_SYM  || okt == RAY_STR);
                 if (!key_supported) {
                     RELEASE_SCAN_KEY();

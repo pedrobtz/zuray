@@ -119,6 +119,54 @@ test_that("first() and last() on several threads are each their own (#49)", {
   expect_identical(wrong_queries(rt, "g", plan, sets, want), character())
 })
 
+test_that("every type of key takes every aggregate (#52)", {
+  skip_if_not_installed("data.table")
+  skip_if_not_installed("bit64")
+  kinds <- c(
+    c(i = "number", x = "number", span = "span", at = "moment"),
+    c(day = "day", s = "text", t = "text", o = "text")
+  )
+  n <- 24L
+  df <- with_gaps(n)[names(kinds)[-8]]
+  levels <- c("lo", "mid", "hi")
+  df$o <- factor(
+    rep_len(c("hi", "lo", NA, "mid", "lo"), n),
+    levels,
+    ordered = TRUE
+  )
+  df$two <- rep_len(1:2, n)
+  plan <- aggregate_plan(kinds)
+  # `na.rm = FALSE` adds only what the other test pairs.
+  plan <- plan[plan$na_rm | plan$name == "o", ]
+  each <- as.list(seq_len(nrow(plan)))
+  text <- function(x) {
+    if (is.list(x) || is.complex(x)) format(x) else plain_values(x)
+  }
+  types <- column_types()
+  for (name in unless_torture(names(types), c("character", "secs"))) {
+    values <- types[[name]]
+    values <- values_at(values, which(!duplicated(text(values))))
+    g <- rep_len(seq_len(count_values(values)), n)
+    df$key <- values_at(values, g)
+    rt <- ray_table(df, strings = "t")
+    # data.table has the place of each value for a key, and that of each level.
+    held <- function(x) {
+      x$key <- match(text(x$key), text(values))
+      x
+    }
+    places <- held(df)
+    places$o <- as.integer(places$o)
+    for (by in list("key", c("key", "two"), c("two", "key"))) {
+      sets <- if (length(by) == 1) each else each[plan$name == "o"]
+      want <- dt_groups(places, by, plan)
+      of_o <- plan$name == "o"
+      want$values[of_o] <- lapply(want$values[of_o], function(i) levels[i])
+      wrong <- wrong_queries(rt, by, plan, sets, want, held)
+      expect_identical(wrong, character(), label = paste(name, length(by)))
+    }
+  }
+})
+
 test_that("many groups of many rows, on more than one thread, are data.table's", {
   skip_if_not_installed("data.table")
   skip_if_not_installed("bit64")

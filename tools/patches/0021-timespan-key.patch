@@ -1,0 +1,19 @@
+Subject: Take the groups of a TIMESPAN key where an output is no plain aggregate
+Files: src/ops/query.c
+
+A `select` with `by:` looks for the rows of each group itself when an output is
+more than an aggregate of a column, such as `(max (find v x))`. Its reader of
+keys, KEY_READ, reads a TIMESPAN, but the list of the types that it reads left
+it out, so the query was an error: "non-agg scatter: unsupported group key type".
+
+diff --git a/src/ops/query.c b/src/ops/query.c
+--- a/src/ops/query.c
++++ b/src/ops/query.c
+@@ -64300,6 +64300,7 @@
+                      okt == RAY_I16  || okt == RAY_I32  || okt == RAY_I64 ||
+                      okt == RAY_F32  || okt == RAY_F64  ||
+                      okt == RAY_DATE || okt == RAY_TIME || okt == RAY_TIMESTAMP ||
++                     okt == RAY_TIMESPAN ||
+                      okt == RAY_SYM  || okt == RAY_STR);
+                 if (!key_supported) {
+                     RELEASE_SCAN_KEY();

@@ -348,6 +348,7 @@ with its reason at the top, are in `tools/patches/`:
 | 0018 | as-of and window joins read each time by its own type, or refuse it (#28) |
 | 0019 | a window join's aggregates are right for every type, or an error (#28) |
 | 0020 | each `first` and `last` of a group goes by its own row (#49) |
+| 0021 | groups of a `TIMESPAN` key where an output is no plain aggregate (#52) |
 
 The C test build keeps the shell (`-DZURAY_SHELL`), which upstream's tests use. On
 Windows `tests/c/win_sh.c` sends their commands to Rtools' `sh`.
