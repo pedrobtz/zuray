@@ -352,6 +352,31 @@ in_groups <- function(values) {
   data.frame(key = key, twos = rep_len(c(2L, NA, 1L), length(key)), columns)
 }
 
+# A column of each kind, a key `g` of integers and one row in three missing. The first
+# and the last rows of each group are missing in some columns and not in others.
+with_gaps <- function(n) {
+  pick <- function(x, gap) {
+    x <- rep_len(x, n)
+    group <- (seq_len(n) - 1L) %% 4L
+    turn <- (seq_len(n) - 1L) %/% 4L
+    x[(turn + group) %% 3L == gap | turn == gap | n - turn * 4 < 4 * gap] <- NA
+    x
+  }
+  at <- as.POSIXct("2026-01-05 09:30:00.123456", tz = "UTC")
+  data.frame(
+    g = (seq_len(n) - 1L) %% 4L,
+    i = pick(c(3L, -1L, 100L, 0L, 7L), 0L),
+    x = pick(c(0.5, -2.25, 1e10, 3), 1L),
+    span = pick(as.difftime(c(1.5, -90, 60, 0, 7), units = "mins"), 2L),
+    span2 = pick(as.difftime(c(4, 9, -1), units = "secs"), 0L),
+    at = pick(at + c(60.5, 0, 7), 1L),
+    day = pick(as.Date("2026-01-05") + c(3, 0, 1, 9, 4), 2L),
+    l = pick(c(TRUE, FALSE, FALSE, TRUE, TRUE), 1L),
+    s = pick(c("b", "B", "longer than twelve bytes"), 0L),
+    t = pick(c("b", "longer than twelve bytes", "B"), 2L)
+  )
+}
+
 # An aggregate of the column `name`, whose values are `held`, as data.table is to
 # compute it: from 64-bit integers where the engine's is, and NA where bit64 has
 # none.
