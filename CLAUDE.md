@@ -317,7 +317,7 @@ Fixed by the design. Add others when a stage establishes them.
   and `tools/ci-run-tests.R` as `native-run`. It fails below 93 %.
 - `native-checks.yaml` calls the shared sanitizers, valgrind, lto, rchk,
   analyzers, threadcheck and cran-special, and `gctorture.yaml` the shared
-  gctorture (step 100 daily, 8000 on a pull request). Step 100 runs in eight jobs, each
+  gctorture (step 100 weekly, 8000 on a pull request). Step 100 runs in eight jobs, each
   with its share of the tests, so a test must not need another of its file to have run.
   The analyzers skip the engine, which they do not finish.
 - `platforms.yaml` calls the shared one, which runs `tools/ci/platform.sh` on
