@@ -28,6 +28,7 @@ Authors:
 Other contributors:
 \itemize{
   \item Anton Kundenko (Copyright holder of the 'Rayforce' engine) [copyright holder]
+  \item Wang Yi (Author of wyhash, on which src/vendor/rayforce/src/ops/hash.h is based) [contributor]
 }
 
 }

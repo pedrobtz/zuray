@@ -16,8 +16,8 @@ is now a pointer here.
   returned `not_found` for `zuray`, `zurayforce` and `rayforce`, and
   there was no `pedrobtz/zuray` repository. `Imports:` none beyond base R.
   `Suggests: testthat (>= 3.2.0), withr, zucsv, qio, data.table`.
-  Vendors Rayforce v3.6.0 (MIT, Anton Kundenko), which has no
-  third-party code. MIT for the package's own code.
+  Vendors Rayforce v3.6.0 (MIT, Anton Kundenko), whose only
+  third-party code is `src/ops/hash.h`, based on wyhash (Wang Yi, The Unlicense). MIT for the package's own code.
 - **Source:** a clone of
   [RayforceDB/rayforce](https://github.com/RayforceDB/rayforce) at `dev`,
   commit `535df0d` (2026-11-28), was read but not built: `README.md`,

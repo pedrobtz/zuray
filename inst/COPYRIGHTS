@@ -10,8 +10,8 @@ Rayforce
 src/vendor/rayforce/ holds the sources of the Rayforce columnar analytics
 engine, version 3.6.0 (https://github.com/RayforceDB/rayforce), with the small
 changes listed in src/vendor/PROVENANCE. It is copyright (c) 2025-2026 Anton
-Kundenko and contains no third-party code. Its licence
-(src/vendor/rayforce/LICENSE) is:
+Kundenko. One of its files, src/ops/hash.h, is based on wyhash (see below). Its
+licence (src/vendor/rayforce/LICENSE) is:
 
     MIT License
 
@@ -34,3 +34,10 @@ Kundenko and contains no third-party code. Its licence
     LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
+
+wyhash
+------
+
+src/vendor/rayforce/src/ops/hash.h is based on wyhash final version 4.2 by
+Wang Yi (https://github.com/wangyi-fudan/wyhash), which its author released into
+the public domain under The Unlicense (https://unlicense.org).

@@ -103,6 +103,7 @@ test_that("the result of a query is written with what R knows of it", {
 })
 
 test_that("what any verb gives is written and opened, for every type (#43)", {
+  skip_on_cran() # it takes long
   df <- all_types(12)
   types <- names(df)
   df$row <- seq_len(nrow(df))

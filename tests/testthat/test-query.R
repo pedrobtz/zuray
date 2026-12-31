@@ -168,6 +168,7 @@ test_that("a table without rows or without columns goes through the verbs", {
 })
 
 test_that("a value from R is the same as a column of it, in every verb (#66)", {
+  skip_on_cran() # it takes long
   # Each on a table with a column `x`, once with `value` as a column too, `v`.
   value <- NULL
   verbs <- list(

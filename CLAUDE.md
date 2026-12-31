@@ -347,8 +347,9 @@ Fixed by the design. Add others when a stage establishes them.
 
 ## Vendored native code
 
-Rayforce v3.6.0 (commit `518d7d1`), MIT, Anton Kundenko, with no third-party
-code, in `src/vendor/rayforce/`. `src/vendor/PROVENANCE` records it, and
+Rayforce v3.6.0 (commit `518d7d1`), MIT, Anton Kundenko, in
+`src/vendor/rayforce/`. `src/vendor/PROVENANCE` records it. Its `src/ops/hash.h` is
+based on wyhash (Wang Yi, The Unlicense), which `inst/COPYRIGHTS` credits.
 `tools/rayforce-exclude.txt` lists the files left out (§4.1). The patches, each
 with its reason at the top, are in `tools/patches/`:
 
