@@ -38,6 +38,8 @@ jobs:
       # half of what 1500 does. With the tests of the review it took 9 min 44 s at 4000.
       # Step 100 still runs all of it, daily.
       quick-step: 8000
+      # Step 100 took 1 h 55 in one job.
+      shards: 8
       timeout-minutes: 240
       env: |
         MAKEFLAGS=-j4
