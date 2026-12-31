@@ -256,7 +256,7 @@
 <li>
 <code>cran-release.yaml</code> calls the shared one, pinned to a commit, when <code>CRAN-SUBMISSION</code> is pushed.</li>
 <li>
-<code>pkgdown.yaml</code> is the package’s own: it builds the site on pull requests and deploys it to <code>gh-pages</code> from <code>main</code>.</li>
+<code>pkgdown.yaml</code> is the package’s own: it builds the site from <code>main</code> and deploys it to <code>gh-pages</code>; no pull request runs it.</li>
 </ul></div>
 <div class="section level2">
 <h2 id="vendored-native-code">Vendored native code<a class="anchor" aria-label="anchor" href="#vendored-native-code"></a></h2>
