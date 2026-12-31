@@ -143,6 +143,7 @@ test_that("every type of key takes every aggregate (#52)", {
 })
 
 test_that("two aggregates of any types are right together, for any key (#66)", {
+  skip_on_cran() # it takes long
   withr::local_seed(66)
   n <- 24L
   types <- column_types()

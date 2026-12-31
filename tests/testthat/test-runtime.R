@@ -107,6 +107,7 @@ test_that("the runtime reports its version and its memory", {
 })
 
 test_that("the engine starts on first use, with the threads asked for", {
+  skip_on_cran() # it allows two cores
   skip_if_not_installed("callr")
   start <- function() {
     before <- ray_runtime_info()
@@ -136,6 +137,7 @@ test_that("the engine starts on first use, with the threads asked for", {
 })
 
 test_that("R's signal handlers do not run on the engine's threads", {
+  skip_on_cran() # it allows two cores
   skip_if_not(dir.exists("/proc/self/task"), "Linux's /proc")
   old <- ray_set_threads(4)
   withr::defer(ray_set_threads(old))

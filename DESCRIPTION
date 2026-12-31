@@ -5,7 +5,9 @@ Authors@R: c(
     person("Pedro", "Baltazar", email = "pedrobtz@gmail.com",
            role = c("aut", "cre", "cph")),
     person("Anton", "Kundenko", role = "cph",
-           comment = "Copyright holder of the 'Rayforce' engine")
+           comment = "Copyright holder of the 'Rayforce' engine"),
+    person("Wang", "Yi", role = "ctb",
+           comment = "Author of wyhash, on which src/vendor/rayforce/src/ops/hash.h is based")
     )
 Description: 'Rayforce' <https://rayforcedb.com/> is a high-performance
     columnar database designed for analytics and data operations. Its core is

@@ -24,7 +24,7 @@ Its branches are throwaway; Stage 1 rebuilds the work properly.
 | 8 | [Assurance](#stage-8--assurance) | quick | [#10](https://github.com/pedrobtz/zuray/issues/10) | [#35](https://github.com/pedrobtz/zuray/pull/35) | 2026-12-30 |
 | 9 | [Full CI](#stage-9--full-ci) | full | [#11](https://github.com/pedrobtz/zuray/issues/11) | [#36](https://github.com/pedrobtz/zuray/pull/36), [#37](https://github.com/pedrobtz/zuray/pull/37), [#38](https://github.com/pedrobtz/zuray/pull/38) | 2026-12-30 |
 | 10 | [v0.1.0 readiness](#stage-10--v010-readiness) | full | [#12](https://github.com/pedrobtz/zuray/issues/12) | [#39](https://github.com/pedrobtz/zuray/pull/39) | 2026-12-30 |
-| 11 | [Review](#stage-11--review) | full | [#13](https://github.com/pedrobtz/zuray/issues/13) | [#69](https://github.com/pedrobtz/zuray/pull/69) | |
+| 11 | [Review](#stage-11--review) | full | [#13](https://github.com/pedrobtz/zuray/issues/13) | [#69](https://github.com/pedrobtz/zuray/pull/69), [#70](https://github.com/pedrobtz/zuray/pull/70) | 2026-12-31 |
 
 ## Stage 0 — Package identity
 
@@ -840,6 +840,13 @@ read.
 - Every blocking and required review issue is closed.
 - The CRAN review has no FAIL or WARN.
 - A full-profile run is green on the default branch.
+
+**Deviation (2026-12-31).** The full set ran on `210702c`, the merge of #69, and passed
+but for valgrind, which the maintainer had stopped after an hour, with no failure, to
+spend less on CI. Its last whole run was green on `0f0bb21`, and its shorter form for a
+pull request on `6b41198`; after that only tests and `CLAUDE.md` changed before `210702c`.
+The weekly run covers it. The fixes of the CRAN review change tests, credits and prose
+only, and were checked with `R CMD check --as-cran` locally and one check in CI.
 
 **Design.** [§11](design.md#11-acceptance-criteria-for-v010).
 
