@@ -155,3 +155,60 @@ quote_values <- function(n) {
 }
 
 secs <- function(...) as.difftime(c(...), units = "secs")
+
+# Times and spans that R holds as integers, in pairs of rows, and which of the
+# aggregates R defines for each. The mean of a pair has a part of a unit, or its sum is
+# too large for an integer.
+integer_times <- function() {
+  span <- function(x, units) structure(x, class = "difftime", units = units)
+  any <- c("min", "max", "first", "last")
+  most <- .Machine$integer.max
+  list(
+    at = list(
+      x = .POSIXct(c(1L, 2L, 1709210096L, most, -8L, NA), tz = "UTC"),
+      funs = c(any, "mean", "median")
+    ),
+    day = list(x = .Date(c(1L, 2L, 19782L, -9L, -8L, NA)), funs = any),
+    secs = list(
+      x = span(c(1L, 2L, 2000000000L, 2000000000L, -8L, NA), "secs"),
+      funs = c(any, "mean", "median", "sum")
+    ),
+    mins = list(
+      x = span(c(1L, 2L, 30L, 7L, -90L, NA), "mins"),
+      funs = c(any, "mean", "median", "sum")
+    ),
+    weeks = list(
+      x = span(c(1L, 2L, -7L, 4L, 5L, NA), "weeks"),
+      funs = c(any, "mean", "median", "sum")
+    ),
+    tod = list(
+      x = structure(
+        c(1L, 2L, 86399L, 0L, 7L, NA),
+        units = "secs",
+        class = c("hms", "difftime")
+      ),
+      funs = any
+    )
+  )
+}
+
+# The same times as doubles.
+as_doubles <- function(x) {
+  storage.mode(x) <- "double"
+  x
+}
+
+# What base R gives for an aggregate of these values, computed in doubles.
+time_aggregate <- function(fun, x, na_rm) {
+  y <- as.double(unclass(x))
+  if (na_rm) {
+    y <- y[!is.na(y)]
+  }
+  y <- if (length(y) == 0) {
+    if (fun == "sum") 0 else NA_real_
+  } else {
+    switch(fun, first = y[1], last = y[length(y)], get(fun)(y))
+  }
+  attributes(y) <- attributes(x)
+  y
+}

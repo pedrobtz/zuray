@@ -813,6 +813,32 @@ test_that("dates are added to a partitioned table", {
   expect_identical(again$size, c(early$size, first$size, 1000:1001))
 })
 
+test_that("a day of whole times does not cut the fractions of another (#45)", {
+  for (time in integer_times()) {
+    whole <- one_column(time$x)
+    part <- as_doubles(time$x)
+    # A date has no part of a day.
+    if (!inherits(part, "Date")) {
+      part[] <- unclass(part) + 0.5
+    }
+    part <- one_column(part)
+    for (days in list(list(whole, part), list(part, whole))) {
+      dir <- local_store()
+      for (i in 1:2) {
+        days[[i]]$on <- as.Date("2024-01-01") + i
+        ray_write_splayed(ray_table(days[[i]]), dir, "on")
+      }
+      got <- as.data.frame(ray_open(dir))$x
+      want <- c(as.double(days[[1]]$x), as.double(days[[2]]$x))
+      expect_identical(attributes(got), attributes(time$x))
+      expect_identical(as.double(got), want)
+      # Those of one day are what they were.
+      q <- ray_filter(ray_open(dir), !is.na(on) & on == on)
+      expect_identical(as.double(ray_collect(q)$x), want)
+    }
+  }
+})
+
 test_that("only a table with the same columns can be added to another", {
   dir <- local_store()
   df <- stored_trades(2)

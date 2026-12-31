@@ -327,9 +327,19 @@ copy_out <- function(
     # bit64's comes back as zuint's.
     attributes$class <- c(intersect(attributes$class, "AsIs"), int64_class)
   }
-  storage.mode(x) <- template$storage
+  # A time that R had as an integer can have a fraction now, or more than an integer
+  # holds: in an aggregate, or in a partition from another day.
+  if (template$storage != "integer" || is_whole(x)) {
+    storage.mode(x) <- template$storage
+  }
   attributes(x) <- attributes
   if (factors && is.character(x) && !is.object(x)) factor(x) else x
+}
+
+# Whether R's integers can hold these numbers.
+is_whole <- function(x) {
+  is.integer(x) ||
+    all(x == trunc(x) & abs(x) <= .Machine$integer.max, na.rm = TRUE)
 }
 
 # The levels of a factor with those that its text needs besides. A partition of a

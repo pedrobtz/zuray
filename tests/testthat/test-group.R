@@ -226,6 +226,70 @@ test_that("a key, and the values that an aggregate picks, keep their R type", {
   }
 })
 
+test_that("an aggregate of a time that R has as an integer keeps its fraction (#45)", {
+  for (time in integer_times()) {
+    for (x in list(time$x, as_doubles(time$x))) {
+      df <- one_column(x)
+      df$i <- seq_along(x)
+      df$g <- rep(1:3, each = 2)
+      rt <- ray_table(df)
+      plan <- expand.grid(
+        fun = time$funs,
+        na_rm = c(FALSE, TRUE),
+        stringsAsFactors = FALSE
+      )
+      exprs <- Map(
+        function(fun, na_rm) call(fun, quote(x), na.rm = na_rm),
+        plan$fun,
+        plan$na_rm
+      )
+      names(exprs) <- sprintf("e%d", seq_along(exprs))
+      # The rows of each group, and those of each window: a row and the one before.
+      groups <- split(df$i, df$g)
+      windows <- lapply(df$i, function(i) max(1L, i - 1L):i)
+      got <- list(
+        group = do.call(ray_group, c(list(rt, "g"), exprs)) |> ray_arrange(g),
+        one = do.call(ray_group, c(list(rt, NULL), exprs)),
+        window = do.call(
+          ray_window_join,
+          c(list(rt, rt, NULL, "i", c(-1L, 0L)), exprs[plan$fun != "median"])
+        )
+      )
+      rows <- list(group = groups, one = list(df$i), window = windows)
+      for (how in names(got)) {
+        answer <- ray_collect(got[[how]])
+        for (j in intersect(
+          seq_along(exprs),
+          match(names(answer), names(exprs))
+        )) {
+          want <- lapply(rows[[how]], function(i) {
+            y <- x[i]
+            attributes(y) <- attributes(x)
+            time_aggregate(plan$fun[j], y, plan$na_rm[j])
+          })
+          value <- answer[[names(exprs)[j]]]
+          label <- paste(class(x)[1], typeof(x), deparse(exprs[[j]]), how)
+          expect_identical(attributes(value), attributes(x), label = label)
+          expect_equal(
+            as.double(unclass(value)),
+            unlist(
+              lapply(want, function(x) as.double(unclass(x))),
+              FALSE,
+              FALSE
+            ),
+            tolerance = 1e-15,
+            label = label
+          )
+          # One of the values that went in is as it went in.
+          if (plan$fun[j] %in% c("min", "max", "first", "last")) {
+            expect_type(value, typeof(x))
+          }
+        }
+      }
+    }
+  }
+})
+
 test_that("text that is not in symbols is right beside any other aggregate", {
   # The engine answers some of these group by group, and text was then wrong.
   words <- c("b", "longer than twelve bytes", "B", "longer than twelve bytez")

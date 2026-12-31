@@ -693,6 +693,9 @@ What the list leaves open, decided in Stage 3 (2026-12-29):
   storage, `tzone`, levels, units and row names. A level that is `NA` comes back
   as text `NA`. Attributes of the data frame, such as a tibble's groups, are
   dropped.
+- **A time that R had as an integer is one again only if all values are whole and an
+  integer can hold them** (2026-12-31, #45), and else a double. An aggregate, or a
+  partition from another day, can have a fraction, which was cut off in silence.
 - **Types that only the engine makes.** `U8` and `I16` are integers in R, `F32`
   is a double and `GUID` is text. A `TIMESTAMP` from a query is in UTC and a
   `TIMESPAN` in seconds. Text that is not UTF-8 is marked as bytes. Text with a
