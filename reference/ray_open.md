@@ -56,10 +56,11 @@ has written the table.
 
 A file can be damaged, or made to do harm, and the engine reads files
 without looking twice. So `ray_open()` first checks that every file has
-the length it claims. With `check = TRUE` it also reads those columns
-whose values point somewhere: text, factors and logicals. For large
-tables that takes some time. Use `check = FALSE` only for files that you
-trust.
+the length it claims. With `check = TRUE` it also reads the values.
+Those of text, factors and logicals point somewhere, and a column that
+says it has no `NA` must have none. That reads most of the files once,
+which takes some time for a large table. Use `check = FALSE` only for
+files that you trust.
 
 A changed number, or a changed letter in a text, is not noticed.
 
@@ -92,7 +93,8 @@ program. That can crash R.
 or Rayforce has written it in a form that this one does not know, and
 when a write to a partitioned table was cut off while it moved
 partitions in. It also raises one when other processes write to the
-table faster than it can be opened, after twenty tries.
+table faster than it can be opened, after twenty tries, or when one is
+still moving partitions in after 60 seconds.
 
 ## See also
 

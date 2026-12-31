@@ -121,9 +121,9 @@ ray_explain(q)
 #> ; result: c1 sym, c2 price
 #> (xcols (select {from: (select {from: (xcol t [c1 c2])
 #>                                where: (> c2 1.0)})
+#>                 k1: (+ c2 0.0)
 #>                 c1: c1
 #>                 c2: c2
-#>                 k1: (+ c2 0.0)
 #>                 desc: k1}) [c1 c2])
 ray_collect(q)
 #>   sym price

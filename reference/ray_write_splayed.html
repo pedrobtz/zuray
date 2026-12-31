@@ -80,7 +80,8 @@ directory of their own, and a query for some dates reads only the files of those
 
 <dt id="arg-table">table<a class="anchor" aria-label="anchor" href="#arg-table"></a></dt>
 <dd><p>The name of the table in a partitioned store. By default it is
-<code>"table"</code>.</p></dd>
+<code>"table"</code>, also where the store has a table of another name: this then is a
+second one. Two tables of a store cannot have names that differ only in case.</p></dd>
 
 
 <dt id="arg-overwrite">overwrite<a class="anchor" aria-label="anchor" href="#arg-overwrite"></a></dt>
@@ -111,13 +112,15 @@ rows of a date that is there are replaced, and all other dates stay.</p>
 
 
 <p>A write that fails, or that is stopped with Ctrl-C, leaves the table that was
-there, or none. This holds for all partitions of one call together. Once the
+there, or none. This holds for all partitions of one call together. The new files
+are opened before they take the place of the old ones. Once the
 partitions are being moved into their place, Ctrl-C waits until all of them are.
 If R is killed or the disk fails just then, <code><a href="ray_open.html">ray_open()</a></code> refuses the table until
 these dates are written again.</p>
-<p>Two processes cannot write to one table at a time: the second gets an error, for
-a partitioned table after it has waited for a second.
-Others can read it meanwhile.</p>
+<p>Two processes cannot write to one directory at a time: the second gets an error
+after it has waited for a second. Others can read the table meanwhile. A query
+runs before that. If another process has written a table by its end that this one
+does not fit, the write is refused.</p>
     </div>
     <div class="section level2">
     <h2 id="what-is-stored">What is stored<a class="anchor" aria-label="anchor" href="#what-is-stored"></a></h2>
@@ -127,6 +130,9 @@ Others can read it meanwhile.</p>
 <code>con</code>, which some system does not take, is refused.</p></li>
 <li><p>Classes, time zones, units and levels are stored, and other attributes of a
 column if they are plain vectors. Row names and names of elements are not.</p></li>
+<li><p>A logical column that a query computed can have <code>NA</code>, which the engine's logical
+type cannot. It is stored as an integer and comes back as a logical. Dates are
+added to such a column only from another one like it.</p></li>
 <li><p>The symbols of a store, its distinct strings, are in one file that only grows.
 Text that no row has any more stays in it.</p></li>
 </ul></div>
@@ -135,8 +141,8 @@ Text that no row has any more stays in it.</p></li>
 
 
 <p><code>ray_write_splayed()</code> raises</p><ul><li><p>a <code>zuray_store_error</code> when there is a table already, when <code>dir</code> has other files
-in it, when the columns are not those of the table to add to, or when a file
-cannot be written;</p></li>
+in it, when the columns are not those of the table to add to, when a file
+cannot be written, or when <code><a href="ray_open.html">ray_open()</a></code> would refuse what was;</p></li>
 <li><p>a <code>zuray_value_error</code> when a date is missing or outside the years 0 to 9999;</p></li>
 <li><p>a <code>zuray_argument_error</code> when a column's name cannot be that of a file.</p></li>
 </ul></div>

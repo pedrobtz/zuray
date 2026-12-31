@@ -56,7 +56,8 @@ An expression is R code. It is translated to Rayfall, the engine's
 language, and gives the answer that R would give. These functions have a
 translation:
 
-- `+`, `-`, `*`, `/`, `^`, `%%` and `%/%`, for numbers and logicals;
+- `+`, `-`, `*`, `/`, `^`, `%%` and `%/%`, for numbers and logicals. `^`
+  takes no `int64`; `x / 1` is a double;
 
 - `==`, `!=`, `<`, `<=`, `>` and `>=`, for two values of the same type
   or two numbers;
@@ -72,15 +73,19 @@ Any other function is a `zuray_argument_error` that names it. A part
 that needs no column can be computed before:
 `from <- as.Date("2026-01-05")`, then `ray_filter(rt, day >= from)`.
 
-A name is a column, or else a variable of the caller. That must be one
-value, except after `%in%`.
+A name is a column, or else a variable of the function that calls the
+verb. In a function of yours that passes its `...` on to a verb, that is
+this function and not its caller. The variable must be one value, except
+after `%in%`.
 
 As in R, a comparison with `NA` is `NA`, and an integer result out of
 range is `NA`, though without R's warning. These points differ:
 
 - The engine has no infinite number. A result that would be infinite,
-  such as `1 / 0`, is `NA`. `Inf` in an expression is a
-  `zuray_value_error`.
+  such as `x / 0`, is `NA`. `Inf` in an expression is a
+  `zuray_value_error`. So is `1 / 0`: a part that has no column is
+  computed by R. And so is `""` as a new column, which the engine cannot
+  tell from `NA`; `x == ""` works.
 
 - Text is compared and sorted by its bytes in UTF-8, as R does in the C
   locale: `"B"` comes before `"a"`. A factor is compared as text, and
@@ -88,6 +93,10 @@ range is `NA`, though without R's warning. These points differ:
 
 - An `int64` mixes with a double only when that is one whole number
   from R. `x / 1` turns an `int64` into a double.
+
+- `%in%` compares a `difftime` as a duration, as `==` does: 60 minutes
+  are in `as.difftime(1, units = "hours")`. R's `%in%` compares only the
+  numbers.
 
 - `%in%` looks at each value in turn for a column stored as `STR`, so a
   long set is slow there. See `strings` in

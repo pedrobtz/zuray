@@ -67,7 +67,17 @@ These points differ from R:
   without R's warning. So is
   [`mean()`](https://rdrr.io/r/base/mean.html) of none, which is `NaN`
   in R. And so is a sum of doubles that is too large for one, or a mean
-  that needs it.
+  or a median that needs it.
+
+- A sum of doubles, and what needs one, can differ from R's in the last
+  digits, and for the same rows between a partitioned table and one that
+  is not.
+
+- [`sd()`](https://rdrr.io/r/stats/sd.html) and
+  [`var()`](https://rdrr.io/r/stats/cor.html) lose digits where the
+  values are far from 0 beside their spread. At 1e12 times the spread
+  about eight digits are right, at 1e14 times about four. Subtract a
+  number near the values first.
 
 - [`sum()`](https://rdrr.io/r/base/sum.html) of an integer is a 64-bit
   integer, the `int64` of the zuint package. One too large for that is
@@ -78,7 +88,9 @@ These points differ from R:
 
 - Text is compared by its bytes, as
   [`ray_arrange()`](https://pedrobtz.github.io/zuray/reference/ray_filter.md)
-  sorts it.
+  sorts it. An ordered factor is compared by its levels. Text that is
+  none of them, which a partition that Rayforce wrote can have, is as
+  `NA` there.
 
 - The sum, mean and median of a date or a time of day are refused: a
   mean can be a part of a day or of a millisecond, which the engine's

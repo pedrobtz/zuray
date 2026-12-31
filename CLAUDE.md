@@ -119,10 +119,11 @@ CI.
 - `src/zuray_convert.c`: the conversion loops, R’s storage to the
   engine’s and back. No R, so that `tests/c` can build it. It says which
   value does not fit and why; `R/convert.R` makes the error.
-- `src/zuray_store.c`: tables on disk. It checks every file before the
-  engine maps it, opens the partitions of a table as one, and writes
-  partitions so that a reader sees all or none. No R, so that `tests/c`
-  can build it.
+- `src/zuray_store.c`: tables on disk, opened. It checks every file
+  before the engine maps it, and opens the partitions of a table as one.
+  `src/zuray_store_write.c` writes them, partitions so that a reader
+  sees all or none. `src/zuray_store_files.h` is what the two share. No
+  R, so that `tests/c` can build them.
 - `R/store.R`:
   [`ray_write_splayed()`](https://pedrobtz.github.io/zuray/reference/ray_write_splayed.md)
   and
@@ -203,6 +204,8 @@ Fixed by the design. Add others when a stage establishes them.
   nanosecond (§6). A new type or class needs a rule there; an unknown
   class is refused, never read by its storage (zuint’s `uint64` is a
   double to [`typeof()`](https://rdrr.io/r/base/typeof.html)).
+- **A vector’s attributes are read with `[["levels"]]`, never
+  `$levels`**, which takes `levels_note` for it (#48).
 - **Check every column before copying the first.** Symbols stay in the
   engine for good (§6).
 - **R strings and the engine take turns.** Making or translating one can
@@ -229,7 +232,8 @@ Fixed by the design. Add others when a stage establishes them.
   0 and -0.
 - **In a `select` an expression reads the columns made before it.** So
   never use a column’s id again for another one, and put helper columns
-  first (§5).
+  first (§5). The type of what comes of such a column is lost where
+  there are no rows: `made_first()` (#53).
 - **The engine’s aggregates skip nulls**, `first` and `last` too, but
   not `false`. A sum of 64-bit integers wraps round in silence (§5.2).
 - **No verb puts one of the engine’s aggregates in the argument of
@@ -266,6 +270,12 @@ Fixed by the design. Add others when a stage establishes them.
 - **Files that are in place never change.** A new table has new files,
   for an open one maps the old ones. The list of columns, `.d`, is
   written last (§7).
+- **A store’s dates are listed between two readings of the record**,
+  when a table is opened and when it is written. Listed before, those of
+  a write in between are missed.
+- **What is in a store is looked at under its lock** (`store_lock()`),
+  for it decides what may be written. The query runs before, and what
+  was read then is not used again (§7).
 - **A new name is on the disk only when its own directory is flushed.**
   The engine’s `ray_file_sync_dir(path)` flushes the one above `path`:
   use `flush_dir()`. And the symbol file is complete and flushed before
@@ -288,9 +298,10 @@ Fixed by the design. Add others when a stage establishes them.
   `with_little_memory()` limits the memory of one (Linux).
 - Some CI builds are sixty times as slow. So a query that has to take a
   while is measured first, as in `slow_query()`, and never repeated a
-  fixed number of times. `unless_torture(n, few)` is a smaller size
-  under gctorture, only for where more rows or values take the same way
-  through the C.
+  fixed number of times, unless the test stops it. What is measured
+  beside other processes can be a seventh of that on a quiet machine.
+  `unless_torture(n, few)` is a smaller size under gctorture, only for
+  where more rows or values take the same way through the C.
 - `helper-table.R`: `column_types()` has a column of every type, for
   loops over them all; add a new type there. A test that needs zutempo
   begins with `skip_without_zutempo()`. `engine_text()` is what the
@@ -307,18 +318,28 @@ Fixed by the design. Add others when a stage establishes them.
   R’s own differ between x86_64 and arm64, so a green local run says
   nothing about CI there. `expect_groups_like_dt()` and
   `expect_joins_like_dt()` compare with data.table, which works only
-  when called from outside a package’s namespace (`by_groups()`).
-  `expect_asof_like_dt()` and `expect_window_like_dt()` do so for the
-  joins by time, and need bit64 too. The engine’s own joins, as text,
-  have `rolled()` and `in_windows()`, in `test-join-text.R`: the verbs
-  avoid what patches 0018 and 0019 change.
+  when called from outside a package’s namespace (`by_groups()`). What
+  is in a query decides which of its ways through groups the engine
+  takes, so `wrong_queries()` runs each pair of aggregates, and each
+  with every type of key, alone. `expect_asof_like_dt()` and
+  `expect_window_like_dt()` do so for the joins by time, and need bit64
+  too. The engine’s own joins, as text, have `rolled()` and
+  `in_windows()`, in `test-join-text.R`: the verbs avoid what patches
+  0018 and 0019 change.
 - `helper-store.R`: `local_store()`, `stored_trades()` and
-  `write_trades()`. `read_store()` gives a table as it was written.
+  `write_trades()`. `with_other_write()` makes a write as of another
+  process before step `k` of a call: a new look at the disk in
+  `R/store.R` goes in its list of steps. A process that writes while the
+  test reads rests for `reader_pause()`, for gctorture slows only the
+  reader. `read_store()` gives a table as it was written.
   `rayforce_write()` writes one without a record, as Rayforce does.
   `change_file()` damages a file, as a new one. `expect_store_error()`
   also checks that no file of the store has changed.
 - `test-store-damage.R`: `expect_damaged()` wants the words of our own
   check, because the engine refuses many of these files too.
+- `entry_points()` in `helper-engine.R` calls every function that
+  reaches the engine. A new export goes there: the tests of a fork, a
+  running query and a fatal error use it.
 - `tests/c/fuzz_store.c`: the fuzz harness for opening a store. Its
   oracle is at its top. `make check` builds it as `replay_store` and
   goes through `tests/c/seeds/`.
@@ -332,6 +353,8 @@ Fixed by the design. Add others when a stage establishes them.
   engine file and make chosen calls in it fail. `join_shim.c` and
   `query_shim.c` raise a cancel at a chosen look for one: a new loop
   over rows in a patch goes in `cancel_asof` or `cancel_window`.
+  `store_shim.c` has another process add to a file once
+  `src/zuray_store.c` knows its size.
 - `tests/c/test_store.c`: a store written while the disk fails, at each
   call in turn, or before a kill or a power cut, and one opened while
   another process replaces it. The oracle: the old table, the new one,
@@ -355,22 +378,33 @@ Fixed by the design. Add others when a stage establishes them.
   `nosuggests`: the examples without a suggested package.
   `tools/ci/pre-install.sh`, here and for the sanitizers, gets binaries
   of the dependencies on R-devel (`tools/ci-binaries.R`) and ccache, for
-  a check compiles the engine twice.
+  a check compiles the engine twice. `nold`, an R without long double,
+  is in the full profile too. `fail-on-skips` fails a job that skips a
+  test for a reason not in `allowed-skips`: give a new skip its own
+  words, and add them there. Never add “On CRAN” or a missing package.
+  `has_package()` in the helpers is an error for a missing one, where
+  `NOT_CRAN` is set.
 - R packages come from Posit’s mirror. cloud.r-project.org is only for a
   download that failed, and r-universe for the siblings and for
   R-devel’s binaries, which Posit has not. `tools/ci/install-packages.R`
   does so where no shared step does.
 - `coverage.yaml` calls the shared one, pinned to a commit, with
-  `native: true` and `tools/ci-run-tests.R` as `native-run`.
+  `native: true` and `tools/ci-run-tests.R` as `native-run`. It fails
+  below 93 %.
 - `native-checks.yaml` calls the shared sanitizers, valgrind, lto, rchk,
   analyzers, threadcheck and cran-special, and `gctorture.yaml` the
-  shared gctorture (step 100 daily, 4000 on a pull request). The
-  analyzers skip the engine, which they do not finish.
+  shared gctorture (step 100 daily, 8000 on a pull request). Step 100
+  runs in eight jobs, each with its share of the tests, so a test must
+  not need another of its file to have run. The analyzers skip the
+  engine, which they do not finish.
 - `platforms.yaml` calls the shared one, which runs
   `tools/ci/platform.sh` on each system: the C tests and the symbol
   check, and under the full profile sanitizers, valgrind and, on macOS
   and Windows, upstream’s tests.
 - `vendor.yaml` and `vendor-upstream.yaml` call the shared ones.
+- `exchange.yaml` calls the shared one: each system, and R 4.3, writes
+  the stores of `tools/exchange.R`, and reads those of all others. A new
+  type of column goes there too.
 - `fuzz.yaml` calls the shared one on `tests/c/fuzz_store.c`: half a
   minute on a pull request, half an hour under the full profile.
   `reach-floor` counts `src/zuray_store.c` alone.
@@ -378,13 +412,18 @@ Fixed by the design. Add others when a stage establishes them.
   and by dispatch. The first fails for a crash, a wrong result or an
   error that does not say why, the second only when the tests fail
   without a mutant. Neither touches the engine’s own C.
+- `mutation-pr.yaml` calls the shared `mutation.yml` and
+  `r-mutation.yml` for the lines that a pull request changes, with
+  `full-ci` only, for they take longer than five minutes.
+  `mutation-review.yml`, pinned to a commit, makes each survivor a
+  comment.
 - `upstream-suite.yaml` is the package’s own: upstream’s tests on the
   patched and the unpatched build, on Linux, and the exchange of stores,
   under the full profile only.
 - `assurance.yaml` calls the shared one with `ungated-jobs: fail`; it
   checks `.agents/assurance.md`.
-- `cran-release.yaml` calls the shared one when `CRAN-SUBMISSION` is
-  pushed.
+- `cran-release.yaml` calls the shared one, pinned to a commit, when
+  `CRAN-SUBMISSION` is pushed.
 - `pkgdown.yaml` is the package’s own: it builds the site on pull
   requests and deploys it to `gh-pages` from `main`.
 
@@ -417,6 +456,9 @@ records it, and `tools/rayforce-exclude.txt` lists the files left out
 | 0017 | a symbol file that a full disk cut is cut back to what it was |
 | 0018 | as-of and window joins read each time by its own type, or refuse it (#28) |
 | 0019 | a window join’s aggregates are right for every type, or an error (#28) |
+| 0020 | each `first` and `last` of a group goes by its own row (#49) |
+| 0021 | groups of a `TIMESPAN` key where an output is no plain aggregate (#52) |
+| 0022 | a table with symbols in a directory whose name is not ASCII (Windows) |
 
 The C test build keeps the shell (`-DZURAY_SHELL`), which upstream’s
 tests use. On Windows `tests/c/win_sh.c` sends their commands to Rtools’

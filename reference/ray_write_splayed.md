@@ -41,7 +41,9 @@ ray_write_splayed(
 - table:
 
   The name of the table in a partitioned store. By default it is
-  `"table"`.
+  `"table"`, also where the store has a table of another name: this then
+  is a second one. Two tables of a store cannot have names that differ
+  only in case.
 
 - overwrite:
 
@@ -71,14 +73,16 @@ The rows of a date keep their order.
 
 A write that fails, or that is stopped with Ctrl-C, leaves the table
 that was there, or none. This holds for all partitions of one call
-together. Once the partitions are being moved into their place, Ctrl-C
-waits until all of them are. If R is killed or the disk fails just then,
+together. The new files are opened before they take the place of the old
+ones. Once the partitions are being moved into their place, Ctrl-C waits
+until all of them are. If R is killed or the disk fails just then,
 [`ray_open()`](https://pedrobtz.github.io/zuray/reference/ray_open.md)
 refuses the table until these dates are written again.
 
-Two processes cannot write to one table at a time: the second gets an
-error, for a partitioned table after it has waited for a second. Others
-can read it meanwhile.
+Two processes cannot write to one directory at a time: the second gets
+an error after it has waited for a second. Others can read the table
+meanwhile. A query runs before that. If another process has written a
+table by its end that this one does not fit, the write is refused.
 
 ## What is stored
 
@@ -89,6 +93,11 @@ can read it meanwhile.
   of a column if they are plain vectors. Row names and names of elements
   are not.
 
+- A logical column that a query computed can have `NA`, which the
+  engine's logical type cannot. It is stored as an integer and comes
+  back as a logical. Dates are added to such a column only from another
+  one like it.
+
 - The symbols of a store, its distinct strings, are in one file that
   only grows. Text that no row has any more stays in it.
 
@@ -98,7 +107,9 @@ can read it meanwhile.
 
 - a `zuray_store_error` when there is a table already, when `dir` has
   other files in it, when the columns are not those of the table to add
-  to, or when a file cannot be written;
+  to, when a file cannot be written, or when
+  [`ray_open()`](https://pedrobtz.github.io/zuray/reference/ray_open.md)
+  would refuse what was;
 
 - a `zuray_value_error` when a date is missing or outside the years 0 to
   9999;

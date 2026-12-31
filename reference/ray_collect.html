@@ -150,9 +150,9 @@ for a table.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span> ; result: c1 sym, c2 price</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> (xcols (select {from: (select {from: (xcol t [c1 c2])</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>                                where: (&gt; c2 1.0)})</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>                 k1: (+ c2 0.0)</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>                 c1: c1</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>                 c2: c2</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>                 k1: (+ c2 0.0)</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>                 desc: k1}) [c1 c2])</span>
 <span class="r-in"><span><span class="fu">ray_collect</span><span class="op">(</span><span class="va">q</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   sym price</span>

@@ -86,11 +86,19 @@ one value for a group. A duration is a <code>difftime</code> or zutempo's <code>
 with <code>na.rm = TRUE</code> they give the first or last value that is not.</p>
 <p>These points differ from R:</p><ul><li><p>The engine has no infinite number, so <code><a href="https://rdrr.io/r/base/Extremes.html" class="external-link">min()</a></code> and <code><a href="https://rdrr.io/r/base/Extremes.html" class="external-link">max()</a></code> of no values are
 <code>NA</code>, without R's warning. So is <code><a href="https://rdrr.io/r/base/mean.html" class="external-link">mean()</a></code> of none, which is <code>NaN</code> in R. And so
-is a sum of doubles that is too large for one, or a mean that needs it.</p></li>
+is a sum of doubles that is too large for one, or a mean or a median that needs
+it.</p></li>
+<li><p>A sum of doubles, and what needs one, can differ from R's in the last digits, and
+for the same rows between a partitioned table and one that is not.</p></li>
+<li><p><code><a href="https://rdrr.io/r/stats/sd.html" class="external-link">sd()</a></code> and <code><a href="https://rdrr.io/r/stats/cor.html" class="external-link">var()</a></code> lose digits where the values are far from 0 beside their
+spread. At 1e12 times the spread about eight digits are right, at 1e14 times
+about four. Subtract a number near the values first.</p></li>
 <li><p><code><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum()</a></code> of an integer is a 64-bit integer, the <code>int64</code> of the zuint package.
 One too large for that is <code>NA</code>.</p></li>
 <li><p><code><a href="https://rdrr.io/r/stats/median.html" class="external-link">median()</a></code> of numbers is always a double.</p></li>
-<li><p>Text is compared by its bytes, as <code><a href="ray_filter.html">ray_arrange()</a></code> sorts it.</p></li>
+<li><p>Text is compared by its bytes, as <code><a href="ray_filter.html">ray_arrange()</a></code> sorts it. An ordered factor is
+compared by its levels. Text that is none of them, which a partition that
+Rayforce wrote can have, is as <code>NA</code> there.</p></li>
 <li><p>The sum, mean and median of a date or a time of day are refused: a mean can be
 a part of a day or of a millisecond, which the engine's types cannot hold. So
 are the mean and median of zutempo's types, which zutempo does not define.</p></li>

@@ -94,7 +94,8 @@ one it is when the query runs.</p>
 
 
 <p>An expression is R code. It is translated to Rayfall, the engine's language,
-and gives the answer that R would give. These functions have a translation:</p><ul><li><p><code>+</code>, <code>-</code>, <code>*</code>, <code>/</code>, <code>^</code>, <code>%%</code> and <code>%/%</code>, for numbers and logicals;</p></li>
+and gives the answer that R would give. These functions have a translation:</p><ul><li><p><code>+</code>, <code>-</code>, <code>*</code>, <code>/</code>, <code>^</code>, <code>%%</code> and <code>%/%</code>, for numbers and logicals. <code>^</code> takes no
+<code>int64</code>; <code>x / 1</code> is a double;</p></li>
 <li><p><code>==</code>, <code>!=</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code> and <code>&gt;=</code>, for two values of the same type or two
 numbers;</p></li>
 <li><p><code>&amp;</code>, <code>|</code> and <code>!</code>, for logicals and numbers;</p></li>
@@ -103,16 +104,21 @@ numbers;</p></li>
 </ul><p>Any other function is a <code>zuray_argument_error</code> that names it. A part that needs
 no column can be computed before: <code>from &lt;- as.Date("2026-01-05")</code>, then
 <code>ray_filter(rt, day &gt;= from)</code>.</p>
-<p>A name is a column, or else a variable of the caller. That must be one value,
-except after <code>%in%</code>.</p>
+<p>A name is a column, or else a variable of the function that calls the verb. In a
+function of yours that passes its <code>...</code> on to a verb, that is this function and
+not its caller. The variable must be one value, except after <code>%in%</code>.</p>
 <p>As in R, a comparison with <code>NA</code> is <code>NA</code>, and an integer result out of range is
 <code>NA</code>, though without R's warning. These points differ:</p><ul><li><p>The engine has no infinite number. A result that would be infinite, such as
-<code>1 / 0</code>, is <code>NA</code>. <code>Inf</code> in an expression is a <code>zuray_value_error</code>.</p></li>
+<code>x / 0</code>, is <code>NA</code>. <code>Inf</code> in an expression is a <code>zuray_value_error</code>. So is
+<code>1 / 0</code>: a part that has no column is computed by R. And so is <code>""</code> as a new
+column, which the engine cannot tell from <code>NA</code>; <code>x == ""</code> works.</p></li>
 <li><p>Text is compared and sorted by its bytes in UTF-8, as R does in the C locale:
 <code>"B"</code> comes before <code>"a"</code>. A factor is compared as text, and only for
 equality.</p></li>
 <li><p>An <code>int64</code> mixes with a double only when that is one whole number from R.
 <code>x / 1</code> turns an <code>int64</code> into a double.</p></li>
+<li><p><code>%in%</code> compares a <code>difftime</code> as a duration, as <code>==</code> does: 60 minutes are in
+<code>as.difftime(1, units = "hours")</code>. R's <code>%in%</code> compares only the numbers.</p></li>
 <li><p><code>%in%</code> looks at each value in turn for a column stored as <code>STR</code>, so a long
 set is slow there. See <code>strings</code> in <code><a href="ray_table.html">ray_table()</a></code>.</p></li>
 <li><p><code>^</code> can differ from R in the last digit.</p></li>

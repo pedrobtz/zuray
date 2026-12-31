@@ -79,8 +79,8 @@ text.</p></li>
     <p>The engine takes its memory from the system itself, so R's <code><a href="https://rdrr.io/r/base/gc.html" class="external-link">gc()</a></code> neither
 counts nor frees it. Its table of symbols, the distinct strings it has met,
 only grows. A long session with many distinct strings keeps their memory.</p>
-<p>By default the engine uses as many threads as the process has CPUs, and two
-under <code>R CMD check</code>.</p>
+<p>By default the engine uses as many threads as the process has CPUs, but no more
+than 256, and two under <code>R CMD check</code>.</p>
     </div>
 
     <div class="section level2">
