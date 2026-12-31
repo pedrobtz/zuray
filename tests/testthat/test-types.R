@@ -327,7 +327,7 @@ test_that("text comes back as factors when asked", {
 })
 
 test_that("a table prints as the engine shows it", {
-  skip_if_not(l10n_info()$`UTF-8`, "a session in UTF-8")
+  skip_if_not(l10n_info()[["UTF-8"]], "this session is not in UTF-8")
   expect_snapshot(
     ray_table(data.frame(
       sym = c("AAPL", NA),

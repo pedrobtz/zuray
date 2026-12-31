@@ -17,3 +17,9 @@ local({
     )
   }
 })
+
+# A CI job that cannot be given MAKEFLAGS (exchange.yaml) would compile the engine's 122
+# files one by one.
+if (nzchar(Sys.getenv("CI")) && !nzchar(Sys.getenv("MAKEFLAGS"))) {
+  Sys.setenv(MAKEFLAGS = "-j4")
+}

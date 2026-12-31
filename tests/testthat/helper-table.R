@@ -62,11 +62,11 @@ column_types <- function() {
     as_is = I(c("a", "b", NA)),
     named = c(a = 1, b = 2, c = NA)
   )
-  if (requireNamespace("zuint", quietly = TRUE)) {
+  if (has_package("zuint")) {
     text <- c("9223372036854775807", "-9223372036854775807", "0", NA)
     types$int64 <- zuint::int64(text)
   }
-  if (requireNamespace("hms", quietly = TRUE)) {
+  if (has_package("hms")) {
     types$hms <- hms::hms(c(0, 0.001, 45296.789, 86399.999, 90000, -1.5, NA))
     types$hms_integer <- structure(
       c(0L, 86399L, NA),
@@ -74,7 +74,7 @@ column_types <- function() {
       class = c("hms", "difftime")
     )
   }
-  if (has_zutempo()) {
+  if (has_package("zutempo")) {
     at <- c("1969-12-31T23:59:59.999999999Z", "2024-02-29T12:34:56.123456789Z")
     types$instant <- zutempo::instant(c(at, "2000-01-01T00:00Z", NA))
     days <- c("1582-10-15", "1999-12-31", "2024-02-29", NA)

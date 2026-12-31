@@ -174,10 +174,10 @@ edge_values <- function() {
     POSIXct = .POSIXct(c(-1.5, 0, 951782400.25, 1767605401, NA), tz = "UTC"),
     difftime = as.difftime(c(-90, 0, 0.5, 60, NA), units = "mins")
   )
-  if (requireNamespace("hms", quietly = TRUE)) {
+  if (has_package("hms")) {
     values$hms <- hms::hms(c(-1.5, 0, 45296.789, NA))
   }
-  if (requireNamespace("zuint", quietly = TRUE)) {
+  if (has_package("zuint")) {
     text <- c(NA, "0", "1", "-1", "2", "7", "-7", "3037000500", "4294967296")
     text <- c(text, "9223372036854775807", "-9223372036854775807")
     values$int64 <- zuint::int64(text)

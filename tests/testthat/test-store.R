@@ -1159,7 +1159,7 @@ test_that("a name that this session cannot write is refused, not changed", {
   ray_write_splayed(rt, dir, "date", "plain")
   ray_write_splayed(rt, dir, "date", "pre\u00e7os")
   withr::local_locale(LC_CTYPE = "C")
-  skip_if(l10n_info()[["UTF-8"]])
+  skip_if(l10n_info()[["UTF-8"]], "a C locale is UTF-8 here")
   for (call in list(
     quote(ray_write_splayed(rt, dir, "date", "caf\u00e9")),
     quote(ray_open(dir, "pre\u00e7os")),
@@ -1460,7 +1460,7 @@ test_that("a column's name has to be good for a file on every system", {
 })
 
 test_that("a directory can have a name that is not ASCII (#66)", {
-  skip_if_not(l10n_info()[["UTF-8"]])
+  skip_if_not(l10n_info()[["UTF-8"]], "this session is not in UTF-8")
   df <- stored_trades()
   for (by in list(NULL, "date")) {
     dir <- file.path(local_store(), "h\u00e9 \u4e2d", "\u00fc")
@@ -1538,7 +1538,7 @@ test_that("a directory with something else in it is left alone", {
 
 test_that("a write that fails leaves the table that was there, or none", {
   skip_on_os("windows") # it has no such permissions
-  skip_if(Sys.info()[["user"]] == "root")
+  skip_if(Sys.info()[["user"]] == "root", "root can write anywhere")
   dir <- local_store()
   dir.create(dir)
   rt <- ray_table(stored_trades())

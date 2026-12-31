@@ -98,9 +98,10 @@ and run `kill` and `rm`. `tests/c/rfl-suite.sh` refuses outside CI.
 - `src/zuray_convert.c`: the conversion loops, R's storage to the engine's and
   back. No R, so that `tests/c` can build it. It says which value does not fit
   and why; `R/convert.R` makes the error.
-- `src/zuray_store.c`: tables on disk. It checks every file before the engine maps it,
-  opens the partitions of a table as one, and writes partitions so that a reader sees
-  all or none. No R, so that `tests/c` can build it.
+- `src/zuray_store.c`: tables on disk, opened. It checks every file before the engine
+  maps it, and opens the partitions of a table as one. `src/zuray_store_write.c` writes
+  them, partitions so that a reader sees all or none. `src/zuray_store_files.h` is what
+  the two share. No R, so that `tests/c` can build them.
 - `R/store.R`: `ray_write_splayed()` and `ray_open()`: what is in a directory, names,
   and what is refused before anything is written. `R/record.R` writes and reads the
   record beside the columns, which has what R knows of them.
@@ -299,12 +300,16 @@ Fixed by the design. Add others when a stage establishes them.
   Windows R-devel, which the full profile runs, as it does `nosuggests`: the examples
   without a suggested package. `tools/ci/pre-install.sh`, here and for the sanitizers,
   gets binaries of the dependencies on R-devel (`tools/ci-binaries.R`) and ccache, for
-  a check compiles the engine twice.
+  a check compiles the engine twice. `nold`, an R without long double, is in the full
+  profile too. `fail-on-skips` fails a job that skips a test for a reason not in
+  `allowed-skips`: give a new skip its own words, and add them there. Never add "On CRAN"
+  or a missing package. `has_package()` in the helpers is an error for a missing one,
+  where `NOT_CRAN` is set.
 - R packages come from Posit's mirror. cloud.r-project.org is only for a download that
   failed, and r-universe for the siblings and for R-devel's binaries, which Posit has
   not. `tools/ci/install-packages.R` does so where no shared step does.
 - `coverage.yaml` calls the shared one, pinned to a commit, with `native: true`
-  and `tools/ci-run-tests.R` as `native-run`.
+  and `tools/ci-run-tests.R` as `native-run`. It fails below 93 %.
 - `native-checks.yaml` calls the shared sanitizers, valgrind, lto, rchk,
   analyzers, threadcheck and cran-special, and `gctorture.yaml` the shared
   gctorture (step 100 daily, 4000 on a pull request). The analyzers skip the
@@ -313,18 +318,24 @@ Fixed by the design. Add others when a stage establishes them.
   each system: the C tests and the symbol check, and under the full profile
   sanitizers, valgrind and, on macOS and Windows, upstream's tests.
 - `vendor.yaml` and `vendor-upstream.yaml` call the shared ones.
+- `exchange.yaml` calls the shared one: each system, and R 4.1, writes the stores of
+  `tools/exchange.R`, and reads those of all others. A new type of column goes there too.
 - `fuzz.yaml` calls the shared one on `tests/c/fuzz_store.c`: half a minute on a pull
   request, half an hour under the full profile. `reach-floor` counts
   `src/zuray_store.c` alone.
 - `alloc-failure.yaml` and `mutation.yaml` call the shared ones, weekly and by dispatch.
   The first fails for a crash, a wrong result or an error that does not say why, the
   second only when the tests fail without a mutant. Neither touches the engine's own C.
+- `mutation-pr.yaml` calls the shared `mutation.yml` and `r-mutation.yml` for the lines
+  that a pull request changes, with `full-ci` only, for they take longer than five
+  minutes. `mutation-review.yml`, pinned to a commit, makes each survivor a comment.
 - `upstream-suite.yaml` is the package's own: upstream's tests on the patched
   and the unpatched build, on Linux, and the exchange of stores, under the full
   profile only.
 - `assurance.yaml` calls the shared one with `ungated-jobs: fail`; it checks
   `.agents/assurance.md`.
-- `cran-release.yaml` calls the shared one when `CRAN-SUBMISSION` is pushed.
+- `cran-release.yaml` calls the shared one, pinned to a commit, when `CRAN-SUBMISSION` is
+  pushed.
 - `pkgdown.yaml` is the package's own: it builds the site on pull requests and
   deploys it to `gh-pages` from `main`.
 

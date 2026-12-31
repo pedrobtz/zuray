@@ -14,4 +14,5 @@ permissions:
 
 jobs:
   cran-release:
-    uses: pedrobtz/r-actions/.github/workflows/cran-release.yml@v1
+    # Pinned to a commit because this job holds a write token (ci.md).
+    uses: pedrobtz/r-actions/.github/workflows/cran-release.yml@4362d005d12fd6b07289ad5bb1455a884508442b # v1.61.0

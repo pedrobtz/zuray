@@ -42,8 +42,25 @@ jobs:
       # The examples without the suggested packages, on CRAN's Fedora compiler. testthat
       # is one of them, so no test runs there. Full profile only.
       nosuggests: true
-      # The vendored engine is 122 C files.
+      # An R without long double, as one of CRAN's machines has. Full profile only.
+      nold: true
+      # A test that is skipped for another reason than these fails the job, so that no
+      # part of the suite is off on one system without anyone noticing. A package that
+      # is not there is no reason, and neither is CRAN: see NOT_CRAN below.
+      fail-on-skips: true
+      allowed-skips: |
+        On (Mac|Windows)
+        Linux's /proc
+        the limit is that of Windows
+        no locale with latin1 here
+        no locale with a decimal comma here
+        a C locale is UTF-8 here
+        # The containers' user.
+        root can write anywhere
+      # The vendored engine is 122 C files. NOT_CRAN: the containers do not set it, and
+      # then skip the tests with Ctrl-C, a kill or two processes.
       env: |
         MAKEFLAGS=-j4
+        NOT_CRAN=true
       # Binaries of the Suggests for R-devel, and ccache for the second compile.
       pre-install: tools/ci/pre-install.sh

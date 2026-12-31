@@ -25,6 +25,14 @@ test_that("in_process() runs this build of the package in another process", {
   expect_false(seen[[5]])
 })
 
+test_that("a missing package is an error where all tests should run (#67)", {
+  withr::local_envvar(NOT_CRAN = "true")
+  expect_true(has_package("stats"))
+  expect_error(has_package("zuray.none"), "zuray.none")
+  withr::local_envvar(NOT_CRAN = NA)
+  expect_false(has_package("zuray.none"))
+})
+
 test_that("with_little_memory() leaves no more than it says", {
   skip_unless_limits_work()
   seen <- with_little_memory(

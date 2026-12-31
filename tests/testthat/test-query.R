@@ -2,7 +2,7 @@ test_that("a column that verbs pass on comes back as from its table", {
   types <- column_types()
   # Row names, and names of elements, go.
   types$named <- unname(types$named)
-  exact <- if (has_zutempo()) list(NULL, "zutempo") else list(NULL)
+  exact <- if (has_package("zutempo")) list(NULL, "zutempo") else list(NULL)
   for (times in exact) {
     if (!is.null(times)) {
       # The others are no time of day.

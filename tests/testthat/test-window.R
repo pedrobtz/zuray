@@ -81,14 +81,14 @@ test_that("a window works on every type of time", {
     list(steps, c(-3, 0), c(-3, 0)),
     list(steps, c(-2.5, 1.5), c(-2, 1))
   )
-  if (requireNamespace("hms", quietly = TRUE)) {
+  if (has_package("hms")) {
     times <- hms::hms(steps / 1000)
     cases <- c(
       cases,
       list(list(times, secs(-0.0029, 0.0019), c(-0.002, 0.001)))
     )
   }
-  if (requireNamespace("zuint", quietly = TRUE)) {
+  if (has_package("zuint")) {
     digits <- sprintf("90071992547409%02d", 90 + 0:9)
     times <- zuint::int64(c("-9223372036854775800", digits, NA))
     ends <- zuint::int64(c("-3", "1"))

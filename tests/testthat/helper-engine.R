@@ -7,6 +7,17 @@ eval_with <- function(text, during = NULL, after = NULL) {
 
 used_bytes <- function() ray_runtime_info()$used_bytes
 
+# Whether a suggested package is there, for a test that then has more to try. Where all
+# tests should run a missing one is an error: the test would pass with less, and nobody
+# would see it.
+has_package <- function(package) {
+  there <- requireNamespace(package, quietly = TRUE)
+  if (!there && identical(Sys.getenv("NOT_CRAN"), "true")) {
+    stop("a test needs the package ", package, call. = FALSE)
+  }
+  there
+}
+
 int64 <- function(x) {
   skip_if_not_installed("zuint")
   zuint::int64(x)

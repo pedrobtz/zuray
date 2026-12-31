@@ -12,10 +12,10 @@ test_that("joins are data.table's, over duplicate, missing and NA keys", {
     duration = as.difftime(ids / 2, units = "mins"),
     logical = c(TRUE, FALSE, NA)
   )
-  if (requireNamespace("hms", quietly = TRUE)) {
+  if (has_package("hms")) {
     keys$time <- hms::hms(ids / 2)
   }
-  if (requireNamespace("zuint", quietly = TRUE)) {
+  if (has_package("zuint")) {
     keys$int64 <- zuint::int64(c(
       "9007199254740993",
       "9007199254740992",
@@ -77,7 +77,7 @@ test_that("keys of two types match as R compares them, or are refused", {
   up <- factor(c("a", "b", NA, "c"), levels = c("a", "b", "c", "d"))
   down <- factor(c("a", "c", NA), levels = c("c", "b", "a"))
   text <- c("a", "c", NA, "longer than twelve bytes")
-  wide <- if (requireNamespace("zuint", quietly = TRUE)) {
+  wide <- if (has_package("zuint")) {
     zuint::int64(c("1", "0", NA, "4294967297"))
   }
   pairs <- list(

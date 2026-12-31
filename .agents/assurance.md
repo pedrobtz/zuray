@@ -40,10 +40,11 @@ others R crashed, always in base R's regular expressions, which the workflow lea
 their names.
 
 `fuzz` runs `tests/c/fuzz_store.c`. An input is a list of changes to a valid store,
-and the oracle is more than no crash: an accepted table has columns of equal length,
-a column whose files are as before has the values that were written, and queries
-neither lose nor gain rows. `fuzz-reach` counts `src/zuray_store.c`, which has all
-checks. `make check` goes through the seeds and 1,000 more inputs on every system.
+and the oracle is more than no crash: an accepted table has columns of equal length, with
+symbols that are in the symbol file and logicals that are 0 or 1, a column whose files are
+as before has the values that were written, and queries neither lose nor gain rows.
+`fuzz-reach` counts `src/zuray_store.c`, which has all checks and does not write. `make
+check` goes through the seeds and 1,000 more inputs on every system.
 
 ## Boundaries
 
@@ -70,6 +71,7 @@ not an oracle.
 | The Rayfall that `ray_explain()` shows | `ray_collect()`'s rows, from the text run by `ray_eval()` with the values in its comments | `test-explain.R` |
 | 64-bit integers handed to zuint | known digits, printed by zuint | `test-eval.R`, `test-types.R` |
 | Splayed and partitioned store, written | unpatched upstream Rayforce reads it, against values written out in the test; round trip through a new R process by `identical()`, for every type; the result of every verb, with a column of every type, against what the query gives | `tests/c/exchange/` in upstream-suite.yaml; `test-store.R` |
+| A store that another system or R version wrote | values written out in the script, bit for bit, for every type; then this system replaces the table, or adds a date to it, and reads it again | `tools/exchange.R` in exchange.yaml: Linux, macOS, Windows and R 4.1 |
 | Splayed and partitioned store, opened | the same table in memory, for every verb and type, with an empty and a missing date; files of unpatched upstream against known values; for symbols of two stores, and of a store moved to the place of an open one, known text | `test-store.R`; `tests/c/exchange/` in upstream-suite.yaml |
 | A write to the disk that fails | the old table, the new one, or one refused as cut off, with nothing in between, and after it the same write mends it: for each call in turn that fails, finds the disk full, or is the last before a kill or a power cut, which loses what was not flushed | `tests/c/test_store.c`, on Linux and macOS |
 | A store that another process replaces while it is opened, or a Ctrl-C then | the old table, the new one, or the code that makes `ray_open()` try again, for a write before each call in turn that opens a file; after a Ctrl-C the old one or none, and the next try has it | `tests/c/test_store.c`, on Linux and macOS; `test-store.R` with two processes at full speed |

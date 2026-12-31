@@ -35,8 +35,11 @@ jobs:
     with:
       asan: true
       profile: auto
+      # NOT_CRAN: without it the containers skip the tests with Ctrl-C, a kill or two
+      # processes.
       env: |
         MAKEFLAGS=-j4
+        NOT_CRAN=true
       # Above the default of 15 for a pull request with `full-ci`: gcc-asan takes 21.
       pr-timeout-minutes: 35
       # Binaries of the Suggests for R-devel, and ccache for the later compiles.

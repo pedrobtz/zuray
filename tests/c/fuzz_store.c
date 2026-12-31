@@ -13,7 +13,8 @@
  *
  * What is wrong is more than a crash:
  *   - a store without a change is refused;
- *   - an accepted table has a column that is not as long as the others;
+ *   - an accepted table has a column that is not as long as the others, a symbol that
+ *     is not in the symbol file, or a logical that is not 0 or 1;
  *   - a column whose own file was not changed has other values than were written;
  *   - a query over the table loses or gains rows.
  * Every value is read, for AddressSanitizer to see where it points. */
@@ -31,6 +32,8 @@
 #include "core/pool.h"
 #include "lang/env.h"
 #include "store/splay.h"
+#include "table/domain.h"
+#include "table/sym.h"
 #include "table/table.h"
 #include "zuray_convert.h"
 #include "zuray_store.h"
@@ -380,12 +383,28 @@ static void counts(const char *text, int64_t want)
     drop(v);
 }
 
+/* What the engine takes on trust: that a symbol's number is one of the symbol file's,
+ * and a logical 0 or 1. */
+static void check_values(ray_t *v)
+{
+    const uint8_t *at = ray_data(v);
+    int64_t symbols = v->type == RAY_SYM ? ray_sym_domain_count(ray_sym_vec_domain(v)) : 0;
+    for (int64_t i = 0; i < v->len; i++) {
+        if (v->type == RAY_BOOL) NEED(at[i] < 2);
+        if (v->type == RAY_SYM) {
+            int64_t place = ray_read_sym(at, i, v->type, v->attrs);
+            NEED(place >= 0 && place < symbols);
+        }
+    }
+}
+
 static void check_table(const store *s, ray_t *t)
 {
     int64_t rows = ray_table_nrows(t);
     for (int64_t c = 0; c < ray_table_ncols(t); c++) {
         ray_t *v = zuray_flat_column(t, c);
         NEED(v && !RAY_IS_ERR(v) && v->len == rows);
+        check_values(v);
         uint64_t h = digest(v);
         /* Without a change to the list of columns, they are where they were. */
         if (c < s->columns && !is_changed(s, s->names[c])) NEED(rows == s->rows && h == s->digest[c]);

@@ -44,7 +44,7 @@ test_that("the query that is shown gives the rows that ray_collect() gives", {
       last = last(s)
     )
   )
-  if (requireNamespace("zuint", quietly = TRUE)) {
+  if (has_package("zuint")) {
     wide <- zuint::int64(c("-1", "-2", "9223372036854775807"))
     big <- one_column(wide)
     second <- wide[2]
@@ -120,7 +120,7 @@ test_that("a value is shown as code that makes it again, or not at all", {
     as.difftime(1 / 3, units = "hours"),
     factor("b", levels = c("a", "b"))
   )
-  if (has_zutempo()) {
+  if (has_package("zutempo")) {
     values <- c(
       values,
       list(zutempo::instant("2024-02-29T12:34:56.123456789Z"))
@@ -130,7 +130,7 @@ test_that("a value is shown as code that makes it again, or not at all", {
   for (x in values) {
     expect_true(identical(again(x), x, num.eq = FALSE, single.NA = FALSE))
   }
-  if (requireNamespace("bit64", quietly = TRUE)) {
+  if (has_package("bit64")) {
     x <- bit64::as.integer64(c("-1", "9223372036854775807", NA))
     expect_identical(as.character(again(x)), as.character(x))
   }

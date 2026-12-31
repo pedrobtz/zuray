@@ -117,12 +117,12 @@ test_that("times of day, int64 and zutempo's types name columns", {
     q <- ray_pivot(ray_table(df), "row", "x", "n", first)
     names(ray_collect(q))[-1]
   }
-  if (requireNamespace("hms", quietly = TRUE)) {
+  if (has_package("hms")) {
     x <- hms::hms(c(34200, 0.5, -1.5, 90000, NA))
     want <- c("-00:00:01.5", "00:00:00.5", "09:30:00", "25:00:00", "NA")
     expect_identical(names_of(x), want)
   }
-  if (requireNamespace("zuint", quietly = TRUE)) {
+  if (has_package("zuint")) {
     x <- zuint::int64(c("9007199254740993", "-5", NA))
     expect_identical(names_of(x), c("-5", "9007199254740993", "NA"))
   }
