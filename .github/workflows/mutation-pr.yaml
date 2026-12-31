@@ -38,9 +38,11 @@ jobs:
       exclude: |
         .*/vendor/.*
       mutant-timeout: 1200000
-      # From the start of the job, of which the build takes about four. The job's own
-      # limit is 15.
-      pr-mutation-minutes: 13
+      # For the pull request of a whole stage: on the first one 32 mutants were not done in
+      # 13 minutes.
+      pr-mutation-minutes: 40
+      pr-timeout-minutes: 45
+      timeout-minutes: 45
 
   r:
     if: contains(github.event.pull_request.labels.*.name, 'full-ci')
@@ -48,7 +50,9 @@ jobs:
     with:
       env: |
         MAKEFLAGS=-j4
-      pr-mutation-minutes: 12
+      pr-mutation-minutes: 40
+      pr-timeout-minutes: 45
+      timeout-minutes: 45
 
   # The one job with a write token. It runs none of the package's code, and is pinned to
   # a commit because of the token (ci.md).
