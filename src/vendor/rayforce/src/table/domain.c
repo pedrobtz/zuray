@@ -528,7 +528,14 @@ static char* dom_resolve_path(const char* path) {
     size_t plen = strlen(path);
     if (plen == 0 || plen >= sizeof(tmp)) return NULL;
     memcpy(tmp, path, plen + 1);
+#if defined(RAY_OS_WINDOWS)
+    /* Not basename(): in a UTF-8 locale that of mingw-w64 gives "" for a path
+     * with a letter outside ASCII. */
+    char* base = tmp + plen;
+    while (base > tmp && base[-1] != '/' && base[-1] != '\\') base--;
+#else
     char* base = basename(tmp);
+#endif
     char bbuf[1024];
     size_t blen = strlen(base);
     if (blen >= sizeof(bbuf)) return NULL;

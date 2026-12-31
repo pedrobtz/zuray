@@ -1164,10 +1164,13 @@ test_that("a name that this session cannot write is refused, not changed", {
   skip_if(l10n_info()[["UTF-8"]], "a C locale is UTF-8 here")
   for (call in list(
     quote(ray_write_splayed(rt, dir, "date", "caf\u00e9")),
-    quote(ray_open(dir, "pre\u00e7os")),
-    quote(ray_open(dir))
+    quote(ray_open(dir, "pre\u00e7os"))
   )) {
     expect_error(eval(call), class = "zuray_argument_error")
+  }
+  # Windows does not find a directory whose name the locale does not have.
+  if (.Platform$OS.type != "windows") {
+    expect_error(ray_open(dir), class = "zuray_argument_error")
   }
   expect_length(list.files(file.path(dir, "2024.01.02")), 2)
   expect_identical(nrow(as.data.frame(ray_open(dir, "plain"))), 1L)
@@ -1177,10 +1180,11 @@ test_that("a file whose name is no text is not looked at", {
   dir <- local_store()
   df <- data.frame(date = as.Date("2024-01-02"), x = 1)
   ray_write_splayed(ray_table(df), dir, "date")
-  # Not every system has such names.
+  # Not every system has such names. On Windows they are an error.
   strange <- "a\xff"
-  suppressWarnings(dir.create(file.path(dir, strange)))
-  suppressWarnings(dir.create(file.path(dir, "2024.01.02", strange)))
+  for (path in file.path(c(dir, file.path(dir, "2024.01.02")), strange)) {
+    try(suppressWarnings(dir.create(path)), silent = TRUE)
+  }
   expect_no_warning(got <- as.data.frame(ray_open(dir)))
   expect_identical(got, df)
 })
