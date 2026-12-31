@@ -40,8 +40,8 @@ jobs:
       env: |
         MAKEFLAGS=-j4
         NOT_CRAN=true
-      # Above the default of 15 for a pull request with `full-ci`: gcc-asan takes 21.
-      pr-timeout-minutes: 35
+      # Above the default of 15 for a pull request with `full-ci`: gcc-asan takes 19 to 31.
+      pr-timeout-minutes: 45
       # Binaries of the Suggests for R-devel, and ccache for the later compiles.
       pre-install: tools/ci/pre-install.sh
 
