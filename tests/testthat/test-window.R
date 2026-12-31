@@ -534,3 +534,31 @@ test_that("a window join that has no meaning is an error that says so", {
   median <- quote(join(back, m = 1 + median(bid)))
   expect_error(eval(median), class = "zuray_argument_error")
 })
+
+test_that("a window join without an aggregate has the rows of the first table (#47)", {
+  a <- data.frame(k = c("p", "q", NA), t = 1:3, a = c(1L, NA, 3L))
+  b <- data.frame(k = c("p", "p", "r"), t = c(1L, 2L, 3L), v = 1:3)
+  for (rows in list(1:3, 0L)) {
+    x <- ray_table(a[rows, ])
+    for (y in list(ray_table(b), ray_table(b[0, ]), x)) {
+      for (by in list("k", NULL)) {
+        join <- function(...) {
+          ray_collect(ray_window_join(x, y, by, "t", c(-1L, 0L), ...))
+        }
+        want <- a[rows, ]
+        rownames(want) <- NULL
+        want$z <- want$a + 1L
+        expect_identical(join(z = a + 1L), want)
+        want$z <- want$t * 2
+        want$k2 <- want$k
+        expect_identical(join(z = t * 2, k2 = k), want)
+        # Beside one that has an aggregate, it is the same.
+        got <- join(z = t * 2, k2 = k, n = n())
+        expect_identical(got[names(want)], want)
+        want$z <- want$k2 <- NULL
+        want$one <- rep(1L, nrow(want))
+        expect_identical(join(one = 1L), want)
+      }
+    }
+  }
+})

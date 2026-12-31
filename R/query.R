@@ -63,6 +63,9 @@ write_tree <- function(x, at, seen) {
   parts <- character(length(x))
   at <- at + 1
   if (inherits(x, "rayfall_dict")) {
+    if (length(x) == 0) {
+      return("{}")
+    }
     keys <- paste0(names(x), ": ")
     for (i in seq_along(x)) {
       parts[i] <- write_tree(x[[i]], at + nchar(keys[i]), seen)
