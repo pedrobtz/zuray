@@ -869,6 +869,41 @@ test_that("only a table with the same columns can be added to another", {
   expect_identical(as.data.frame(ray_open(dir)), all)
 })
 
+test_that("dates are added by the column that the table is partitioned by (#59)", {
+  dir <- local_store()
+  day <- as.Date("2024-01-02")
+  df <- data.frame(d1 = day + 0:1, d2 = day + 100:101, x = 1:2)
+  ray_write_splayed(ray_table(df), dir, "d1")
+  more <- transform(df, d1 = d1 + 5)
+  write <- function(by) {
+    ray_write_splayed(ray_table(more), dir, by, overwrite = TRUE)
+  }
+  # New dates, or one of them is there.
+  for (dates in list(day + 105:106, day + c(0, 5))) {
+    more$d2 <- dates
+    e <- expect_store_error(write("d2"), dir)
+    expect_match(conditionMessage(e), "by `d1`, and not by `d2`", fixed = TRUE)
+    expect_identical(as.data.frame(ray_open(dir)), df)
+  }
+  # When every date is replaced, nothing is left of the other ones.
+  more$d2 <- day + 0:1
+  write("d2")
+  expect_identical(as.data.frame(ray_open(dir)), more)
+  # Rayforce's own tables are partitioned by `date`.
+  rows <- data.frame(day = day + 1, x = 3L)
+  dir <- local_store()
+  rayforce_write(
+    rows["x"],
+    file.path(dir, "2024.01.02", "table"),
+    file.path(dir, ".sym")
+  )
+  e <- expect_store_error(ray_write_splayed(ray_table(rows), dir, "day"), dir)
+  expect_match(conditionMessage(e), "by `date`, and not by `day`", fixed = TRUE)
+  names(rows)[1] <- "date"
+  ray_write_splayed(ray_table(rows), dir, "date")
+  expect_identical(as.data.frame(ray_open(dir))$x, c(3L, 3L))
+})
+
 test_that("a logical that can be NA and an integer are two types of column (#43)", {
   day <- as.Date("2024-01-01")
   rt <- ray_table(data.frame(day = rep(day, 3), x = c(1L, NA, 3L)))
@@ -998,6 +1033,7 @@ test_that("of two writes that do not fit, one is refused, whenever it comes (#58
   day <- as.Date("2024-01-02")
   whole <- data.frame(date = day + 1, price = 1:2)
   other <- data.frame(date = day, price = c(1.5, 2.5))
+  keys <- data.frame(date = day + 2, day = day + 7:8, price = 3:4)
   write <- function(df, by = NULL, ...) {
     force(df)
     function(dir) ray_write_splayed(ray_table(df), dir, by, ...)
@@ -1005,6 +1041,7 @@ test_that("of two writes that do not fit, one is refused, whenever it comes (#58
   # Each is list(what is there before, two writes); the rows they write are `data`.
   pairs <- list(
     types = list(NULL, write(whole, "date"), write(other, "date")),
+    keys = list(NULL, write(keys, "date"), write(keys, "day")),
     splayed = list(NULL, write(whole), write(other, "date")),
     parted = list(NULL, write(whole, "date"), write(other)),
     names = list(NULL, write(whole, "date"), write(other, "date", "Table")),

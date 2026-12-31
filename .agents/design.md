@@ -815,6 +815,9 @@ Decided in Stage 7 (2026-12-29). The interface:
   classes and time zones hold for all rows. A factor gets the new levels after
   its own. An ordered factor is refused if there are other levels, for where they
   belong is not known.
+- **Dates are added by the column that the table is partitioned by** (2026-12-31, #59).
+  Another one is an error, unless every date that is there is replaced. It was written,
+  and then nothing could open the table.
 - **An error is a `zuray_store_error`**, with the engine's `code` if it has one.
   It is about files, and the caller would try again or look at the disk, which is
   not so for a wrong argument or a failed query.

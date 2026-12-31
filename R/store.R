@@ -680,6 +680,11 @@ write_parted <- function(
   at <- match(by, column_names(columns))
   kept <- setdiff(had, dates)
   if (length(kept)) {
+    if (by != key_name(old)) {
+      problem <- "has a table `%s` that is partitioned by `%s`, and not by `%s`"
+      problem <- sprintf(problem, table, key_name(old), by)
+      store_abort(dir, problem, call)
+    }
     x <- open_dates(dir, table, kept, old, FALSE, call)
     x <- with_record(store_value(x, dir, cannot_open, call), old, call)
     on.exit(handle_release(x))
