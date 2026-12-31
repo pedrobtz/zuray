@@ -1,12 +1,12 @@
 # A collection at every allocation, or nearly. Pull requests run the wide
-# quick-step under a 10-minute budget. The daily schedule and a manual dispatch
+# quick-step under a 10-minute budget. The weekly schedule and a manual dispatch
 # run step 100: `gh workflow run gctorture.yaml --ref <branch>`, before merging a
 # change to PROTECTs or finalizers.
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
   schedule:
-    - cron: "35 21 * * *"
+    - cron: "35 21 * * 6"
   workflow_dispatch:
 
 name: gctorture
@@ -36,7 +36,7 @@ jobs:
       # queries was in the suite, and 1500 did on a slow runner once groups, joins
       # and pivots were. Nearly all of the time is collections, so 4000 takes about
       # half of what 1500 does. With the tests of the review it took 9 min 44 s at 4000.
-      # Step 100 still runs all of it, daily.
+      # Step 100 still runs all of it, weekly.
       quick-step: 8000
       # Step 100 took 1 h 55 in one job.
       shards: 8
