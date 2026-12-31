@@ -342,8 +342,8 @@ Fixed by the design. Add others when a stage establishes them.
   `.agents/assurance.md`.
 - `cran-release.yaml` calls the shared one, pinned to a commit, when `CRAN-SUBMISSION` is
   pushed.
-- `pkgdown.yaml` is the package's own: it builds the site on pull requests and
-  deploys it to `gh-pages` from `main`.
+- `pkgdown.yaml` is the package's own: it builds the site from `main` and
+  deploys it to `gh-pages`; no pull request runs it.
 
 ## Vendored native code
 
