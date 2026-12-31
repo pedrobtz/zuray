@@ -75390,9 +75390,9 @@ ray_t* ray_anti_mask_fn(ray_t** args, int64_t n) { return join_mask_impl(args, n
 typedef struct {
     int64_t cnt;
     int64_t sum_i;
-    double  sum_f;
-    int64_t sum_sq_i;
-    double  sum_sq_f;
+    int64_t sum_hi;     /* AVG of integers: the high word, sum_i being the low */
+    double  sum_f;      /* VAR and STDDEV: sums of x - k, k the first value, */
+    double  sum_sq_f;   /* and of its square, as in the engine's groups */
     int64_t extreme_i;
     double  extreme_f;
     int64_t prod_i;
@@ -75549,13 +75549,13 @@ static void wj_scan_fn(void* ctx_, uint32_t worker_id, int64_t start, int64_t en
                 }
                 case OP_VAR: case OP_VAR_POP:
                 case OP_STDDEV: case OP_STDDEV_POP: {
-                    double sum = 0, sum2 = 0; int64_t cnt = 0;
-                    if (nn) {
-                        for (int64_t k = lb; k < ub; k++)
-                            if (nn[k]) { double v = ss[k]; sum += v; sum2 += v * v; cnt++; }
-                    } else {
-                        for (int64_t k = lb; k < ub; k++) { double v = ss[k]; sum += v; sum2 += v * v; }
-                        cnt = ub - lb;
+                    double sum = 0, sum2 = 0; int64_t cnt = 0, k = lb;
+                    while (nn && k < ub && !nn[k]) k++;
+                    double first = k < ub ? ss[k] : 0;
+                    for (; k < ub; k++) {
+                        if (nn && !nn[k]) continue;
+                        double d = ss[k] - first;
+                        sum += d; sum2 += d * d; cnt++;
                     }
                     A->sum_f = sum; A->sum_sq_f = sum2; A->cnt = cnt; break;
                 }
@@ -75622,29 +75622,41 @@ static void wj_scan_fn(void* ctx_, uint32_t worker_id, int64_t start, int64_t en
             } else {
                 const int64_t* ss = c->sorted_i[a];
                 switch (op) {
-                case OP_SUM: case OP_AVG: {
-                    int64_t sum = 0; int64_t cnt = 0;
-                    if (nn) { for (int64_t k = lb; k < ub; k++) if (nn[k]) { sum += ss[k]; cnt++; } }
-                    else    { for (int64_t k = lb; k < ub; k++) sum += ss[k]; cnt = ub - lb; }
-                    A->sum_i = sum; A->cnt = cnt; break;
+                case OP_SUM: {   /* wraps round, as the engine's other sums do */
+                    uint64_t sum = 0; int64_t cnt = 0;
+                    if (nn) { for (int64_t k = lb; k < ub; k++) if (nn[k]) { sum += (uint64_t)ss[k]; cnt++; } }
+                    else    { for (int64_t k = lb; k < ub; k++) sum += (uint64_t)ss[k]; cnt = ub - lb; }
+                    A->sum_i = (int64_t)sum; A->cnt = cnt; break;
+                }
+                case OP_AVG: {
+                    /* the halves apart: exact, and as quick as one sum */
+                    int64_t hi = 0, lo = 0, cnt = 0;
+                    if (nn) { for (int64_t k = lb; k < ub; k++) if (nn[k]) { hi += ss[k] >> 32; lo += (uint32_t)ss[k]; cnt++; } }
+                    else    { for (int64_t k = lb; k < ub; k++) { hi += ss[k] >> 32; lo += (uint32_t)ss[k]; } cnt = ub - lb; }
+                    uint64_t sum = (uint64_t)hi << 32;
+                    hi >>= 32;
+                    ray_i128_add(&hi, &sum, lo);
+                    A->sum_i = (int64_t)sum; A->sum_hi = hi; A->cnt = cnt; break;
                 }
                 case OP_VAR: case OP_VAR_POP:
                 case OP_STDDEV: case OP_STDDEV_POP: {
-                    int64_t sum = 0, sum2 = 0; int64_t cnt = 0;
-                    if (nn) {
-                        for (int64_t k = lb; k < ub; k++)
-                            if (nn[k]) { int64_t v = ss[k]; sum += v; sum2 += v * v; cnt++; }
-                    } else {
-                        for (int64_t k = lb; k < ub; k++) { int64_t v = ss[k]; sum += v; sum2 += v * v; }
-                        cnt = ub - lb;
+                    double sum = 0, sum2 = 0; int64_t cnt = 0, k = lb;
+                    while (nn && k < ub && !nn[k]) k++;
+                    int64_t first = k < ub ? ss[k] : 0;
+                    for (; k < ub; k++) {
+                        if (nn && !nn[k]) continue;
+                        int64_t di;   /* exact, but for values 2^63 apart */
+                        double d = __builtin_sub_overflow(ss[k], first, &di)
+                            ? (double)ss[k] - (double)first : (double)di;
+                        sum += d; sum2 += d * d; cnt++;
                     }
-                    A->sum_i = sum; A->sum_sq_i = sum2; A->cnt = cnt; break;
+                    A->sum_f = sum; A->sum_sq_f = sum2; A->cnt = cnt; break;
                 }
                 case OP_PROD: {
-                    int64_t p = 1; int64_t cnt = 0;
-                    if (nn) { for (int64_t k = lb; k < ub; k++) if (nn[k]) { p *= ss[k]; cnt++; } }
-                    else    { for (int64_t k = lb; k < ub; k++) p *= ss[k]; cnt = ub - lb; }
-                    A->prod_i = p; A->cnt = cnt; break;
+                    uint64_t p = 1; int64_t cnt = 0;
+                    if (nn) { for (int64_t k = lb; k < ub; k++) if (nn[k]) { p *= (uint64_t)ss[k]; cnt++; } }
+                    else    { for (int64_t k = lb; k < ub; k++) p *= (uint64_t)ss[k]; cnt = ub - lb; }
+                    A->prod_i = (int64_t)p; A->cnt = cnt; break;
                 }
                 case OP_MIN: {
                     int64_t k = lb;
@@ -75731,30 +75743,12 @@ static void wj_scan_fn(void* ctx_, uint32_t worker_id, int64_t start, int64_t en
                     if (A->cnt == 0) null_out = true;
                     else out_f = c->agg_is_float[a]
                         ? A->sum_f / (double)A->cnt
-                        : (double)A->sum_i / (double)A->cnt;
+                        : ray_i128_to_f64(A->sum_hi, (uint64_t)A->sum_i) / (double)A->cnt;
                     break;
                 case OP_VAR: case OP_VAR_POP:
-                case OP_STDDEV: case OP_STDDEV_POP: {
-                    bool sample = (c->agg_ops[a] == OP_VAR || c->agg_ops[a] == OP_STDDEV);
-                    bool insuf = sample ? (A->cnt <= 1) : (A->cnt <= 0);
-                    if (insuf) { null_out = true; break; }
-                    double mean, var_pop;
-                    if (c->agg_is_float[a]) {
-                        mean    = A->sum_f / (double)A->cnt;
-                        var_pop = A->sum_sq_f / (double)A->cnt - mean * mean;
-                    } else {
-                        mean    = (double)A->sum_i / (double)A->cnt;
-                        var_pop = (double)A->sum_sq_i / (double)A->cnt - mean * mean;
-                    }
-                    /* an overflowed intermediate is null, never a number (#1669) */
-                    if (!isfinite(var_pop)) { null_out = true; break; }
-                    if (var_pop < 0) var_pop = 0;
-                    if      (c->agg_ops[a] == OP_VAR_POP)    out_f = var_pop;
-                    else if (c->agg_ops[a] == OP_VAR)        out_f = var_pop * A->cnt / (A->cnt - 1);
-                    else if (c->agg_ops[a] == OP_STDDEV_POP) out_f = sqrt(var_pop);
-                    else                                     out_f = sqrt(var_pop * A->cnt / (A->cnt - 1));
+                case OP_STDDEV: case OP_STDDEV_POP:
+                    out_f = ray_var_final(c->agg_ops[a], A->cnt, A->sum_f, A->sum_sq_f, true, 0, &null_out);
                     break;
-                }
                 default: null_out = true; break;
                 }
             }
@@ -75768,18 +75762,16 @@ static void wj_scan_fn(void* ctx_, uint32_t worker_id, int64_t start, int64_t en
                 if (out_f != out_f) null_out = true;
             }
 
+            /* these have no null: 0, as from a select of no rows */
+            if (rty == RAY_BOOL || rty == RAY_U8) null_out = false;
+
             c->result_null[a][lr] = null_out ? 1 : 0;
             if (null_out) continue;
 
             void* rd = c->result_data[a];
             if (rty == RAY_F64)       ((double*)rd)[lr] = out_f;
             else if (rty == RAY_F32)  ((float*)rd)[lr]  = (float)out_f;
-            else if (rty == RAY_I64 || rty == RAY_TIMESTAMP)
-                ((int64_t*)rd)[lr] = out_i;
-            else if (rty == RAY_I32 || rty == RAY_DATE || rty == RAY_TIME)
-                ((int32_t*)rd)[lr] = (int32_t)out_i;
-            else if (rty == RAY_I16)  ((int16_t*)rd)[lr] = (int16_t)out_i;
-            else                       ((uint8_t*)rd)[lr] = (uint8_t)out_i;
+            else                      write_col_i64(rd, lr, out_i, rty, 0);
         }
     }
 }
@@ -75831,6 +75823,16 @@ static bool join_i64_eq_key_supported(int8_t t) {
 
 static __attribute__((noinline)) ray_t* window_join_tables_first(ray_t* left_tbl, ray_t* right_tbl,
                                                                  ray_t* eq_keys, ray_t* time_sym);
+/* The aggregates that wj_scan_fn computes. */
+static bool wj_computes(uint16_t op) {
+    switch (op) {
+    case OP_COUNT: case OP_SUM: case OP_PROD: case OP_MIN: case OP_MAX:
+    case OP_FIRST: case OP_LAST: case OP_AVG:
+    case OP_VAR: case OP_VAR_POP: case OP_STDDEV: case OP_STDDEV_POP: return true;
+    default: return false;
+    }
+}
+static bool wj_is_name(const ray_t* x) { return x->type == -RAY_SYM && !(x->attrs & ATTR_QUOTED); }
 static ray_t* window_join_impl(ray_t** args, int64_t n, int mode) {
     if (n < 4) return ray_error("domain", "window-join: expects keys, intervals, left and right tables, got %lld args", (long long)n);
 
@@ -75851,6 +75853,16 @@ static ray_t* window_join_impl(ray_t** args, int64_t n, int mode) {
         eargs[2]->type == RAY_TABLE && eargs[3]->type == RAY_TABLE) {
         /* Rayforce convention: implement at eval level.
          * See file-scope wj_scan_fn / wj_scan_ctx_t for the parallel worker. */
+        /* a column in partitions is not the one vector that is read below */
+        for (int t = 2; t < 4; t++) {
+            ray_t* flat = exec_flatten_parted_table(eargs[t]);
+            if (!flat) continue;
+            ray_release(eargs[t]);
+            eargs[t] = flat;
+            if (!RAY_IS_ERR(flat)) continue;
+            for (int i = 0; i < 4; i++) if (i != t) ray_release(eargs[i]);
+            return flat;
+        }
         ray_t* keys_vec = eargs[0];      /* [Sym Time] — equality + time keys */
         ray_t* intervals = eargs[1];     /* list of [lo hi] time windows */
         ray_t* left_tbl = eargs[2];      /* trades */
@@ -75951,6 +75963,11 @@ static ray_t* window_join_impl(ray_t** args, int64_t n, int mode) {
             if (dkeys && dkeys->type == RAY_SYM) adn = dkeys->len;
             lvals = (dvals && dvals->type == RAY_LIST) ? (ray_t**)ray_data(dvals) : NULL;
         }
+        if (!agg_dict || agg_dict->type != RAY_DICT || (adn == 0 && dkeys && ray_len(dkeys) > 0)) {
+            scratch_free(eq_hdr);
+            for (int i = 0; i < 4; i++) ray_release(eargs[i]);
+            return ray_error("type", "window-join: aggregates must be a dictionary, {name: (op column)}");
+        }
         ray_t*    agg_hdr = NULL;
         int64_t*  agg_names = NULL;
         int64_t*  agg_src_ids = NULL;
@@ -76003,12 +76020,9 @@ static ray_t* window_join_impl(ray_t** args, int64_t n, int mode) {
                 /* dict-key cell becomes an output column NAME — runtime */
                 int64_t kname_id = sym_cell_runtime_id(dkeys, di);
                 ray_t* expr = lvals ? lvals[di] : NULL;
-                if (!expr) continue;
+                ray_t** ae = expr && expr->type == RAY_LIST ? (ray_t**)ray_data(expr) : NULL;
                 /* (op col) aggregation form */
-                if (expr->type == RAY_LIST && expr->len >= 2) {
-                    ray_t** ae = (ray_t**)ray_data(expr);
-                    if (!(ae[0]->type == -RAY_SYM && !(ae[0]->attrs & ATTR_QUOTED))) continue;
-                    if (!(ae[1]->type == -RAY_SYM && !(ae[1]->attrs & ATTR_QUOTED))) continue;
+                if (ae && expr->len == 2 && wj_is_name(ae[0]) && wj_is_name(ae[1])) {
                     agg_names[n_agg]   = kname_id;
                     agg_ops[n_agg]     = resolve_agg_opcode(ae[0]->i64);
                     agg_src_ids[n_agg] = ae[1]->i64;
@@ -76017,7 +76031,7 @@ static ray_t* window_join_impl(ray_t** args, int64_t n, int mode) {
                     continue;
                 }
                 /* Bare column reference — legacy map-group form, emitted as null column */
-                if (expr->type == -RAY_SYM && !(expr->attrs & ATTR_QUOTED)) {
+                if (expr && wj_is_name(expr)) {
                     agg_names[n_agg]   = kname_id;
                     agg_ops[n_agg]     = OP_MIN;
                     agg_src_ids[n_agg] = expr->i64;
@@ -76025,6 +76039,12 @@ static ray_t* window_join_impl(ray_t** args, int64_t n, int mode) {
                     n_agg++;
                     continue;
                 }
+                /* anything else would be left out of the result in silence */
+                ray_t* nm = ray_sym_str(kname_id);
+                scratch_free(agg_hdr); scratch_free(eq_hdr);
+                for (int i = 0; i < 4; i++) ray_release(eargs[i]);
+                return ray_error("nyi", "window-join: `%.*s` must be (op column), not another expression",
+                                 nm ? (int)ray_str_len(nm) : 0, nm ? ray_str_ptr(nm) : "");
             }
         }
 
@@ -76049,11 +76069,13 @@ static ray_t* window_join_impl(ray_t** args, int64_t n, int mode) {
                 }
                 continue;
             }
-            if (agg_ops[a] == 0) {
+            if (!wj_computes(agg_ops[a])) {
+                ray_t* nm = ray_sym_str(agg_names[a]);
                 for (int64_t b = 0; b < a; b++) ray_release(agg_result_vecs[b]);
                 for (int i = 0; i < 4; i++) ray_release(eargs[i]);
                 scratch_free(agg_hdr); scratch_free(eq_hdr);
-                return ray_error("domain", "window-join: unsupported aggregation op");
+                return ray_error("domain", "window-join: unsupported aggregation op in `%.*s`",
+                                 nm ? (int)ray_str_len(nm) : 0, nm ? ray_str_ptr(nm) : "");
             }
             ray_t* src = ray_table_col(right_tbl, agg_src_ids[a]);
             if (src && RAY_IS_ERR(src)) {
@@ -76146,7 +76168,7 @@ static ray_t* window_join_impl(ray_t** args, int64_t n, int mode) {
             const void* rt_data = ray_data(right_time);
             for (int64_t rr = 0; rr < right_nrows; rr++) {
                 right_sort[rr] = rr;
-                rt_time_i[rr]  = read_col_i64(rt_data, rr, rt_type, rt_attrs);
+                rt_time_i[rr]  = read_time_i64(rt_data, rr, rt_type, rt_attrs);
             }
             int64_t unseen = 0;   /* rows merged since the last look for a cancel */
             /* Bottom-up merge sort on index array */
@@ -76294,9 +76316,15 @@ static ray_t* window_join_impl(ray_t** args, int64_t n, int mode) {
                 ? collection_elem(intervals, 0, &alloc_lo_v) : NULL;
             ray_t* hi_vec = (ray_len(intervals) >= 2)
                 ? collection_elem(intervals, 1, &alloc_hi_v) : NULL;
+            int8_t time_type = right_time->type;
+            bool comparable = true;
             if (!lo_vec || !hi_vec || RAY_IS_ERR(lo_vec) || RAY_IS_ERR(hi_vec) ||
                 !ray_is_vec(lo_vec) || !ray_is_vec(hi_vec) ||
-                ray_len(lo_vec) != left_nrows || ray_len(hi_vec) != left_nrows) {
+                ray_len(lo_vec) != left_nrows || ray_len(hi_vec) != left_nrows ||
+                /* no rows, no type: as in exec_window_join_flat */
+                !(comparable = left_nrows == 0 || right_nrows == 0 ||
+                               (join_times_comparable(time_type, lo_vec->type) &&
+                                join_times_comparable(time_type, hi_vec->type)))) {
                 /* an endpoint that could not be made for lack of memory
                  * raises that oom; any other error is freed */
                 ray_t* oom = NULL;
@@ -76315,6 +76343,9 @@ static ray_t* window_join_impl(ray_t** args, int64_t n, int mode) {
                 for (int i = 0; i < 4; i++) ray_release(eargs[i]);
                 scratch_free(agg_hdr); scratch_free(eq_hdr);
                 if (oom) return oom;
+                if (!comparable)
+                    return ray_error("type", "window-join: intervals must be of the time key's type, %s, in the right table",
+                                     ray_type_name(time_type));
                 return ray_error("domain", "window-join: intervals must be [lo hi] vectors matching left row count");
             }
             const void* lo_d = ray_data(lo_vec);
@@ -76322,8 +76353,8 @@ static ray_t* window_join_impl(ray_t** args, int64_t n, int mode) {
             int8_t  lo_t = lo_vec->type,  hi_t = hi_vec->type;
             uint8_t lo_a = lo_vec->attrs, hi_a = hi_vec->attrs;
             for (int64_t lr = 0; lr < left_nrows; lr++) {
-                lo_arr[lr] = read_col_i64(lo_d, lr, lo_t, lo_a);
-                hi_arr[lr] = read_col_i64(hi_d, lr, hi_t, hi_a);
+                lo_arr[lr] = read_time_i64(lo_d, lr, lo_t, lo_a);
+                hi_arr[lr] = read_time_i64(hi_d, lr, hi_t, hi_a);
             }
             if (alloc_lo_v) ray_release(lo_vec);
             if (alloc_hi_v) ray_release(hi_vec);
@@ -77578,6 +77609,7 @@ static ray_t* asof_join_run(ray_t** args, int64_t n) {
         ray_t* err     = NULL;
         ray_t* empty_r = NULL;   /* lazily-built 0-row right schema (reused) */
         ray_t* carry   = NULL;   /* running last-prevailing-quote per eq tuple */
+        bool   floats  = false;  /* the time is one: no streaming */
 
         /* Equality-key column name ids = keys_vec minus the trailing time key.
          * The carry keys on the FULL eq tuple so (AAPL,NYSE) never matches an
@@ -77655,6 +77687,11 @@ static ray_t* asof_join_run(ray_t** args, int64_t n) {
             if (rseg >= 0) {
                 day_r_seg = asof_eval_select_segment(rdict, rparted, (int32_t)rseg);
                 if (!day_r_seg || RAY_IS_ERR(day_r_seg)) { err = day_r_seg ? day_r_seg : ray_error("type", "asof-join: a right partition's select answered no value"); break; }
+                /* The sort below puts -0 before 0, which are one time to the join:
+                 * it would change which of them comes last. */
+                ray_col_meta_t tm;
+                floats = ray_table_col_meta(day_r_seg, time_name, &tm) && join_time_unit(tm.type) == 2;
+                if (floats) { ray_release(day_r_seg); break; }
             }
 
             /* qtab = prior carry rows PREPENDED to today's quotes.  Carry rows
@@ -77761,6 +77798,7 @@ static ray_t* asof_join_run(ray_t** args, int64_t n) {
         scratch_free(eqn_hdr);
         if (carry) ray_release(carry);
         if (empty_r) ray_release(empty_r);
+        if (floats) { if (accum) ray_release(accum); goto eager; }
         ray_release(lparted); ray_release(rparted); ray_release(keys_vec);
         if (err) { if (accum) ray_release(accum); return err; }
         return accum ? accum : ray_error("domain", "asof stream: no partitions produced");
@@ -77769,6 +77807,7 @@ static ray_t* asof_join_run(ray_t** args, int64_t n) {
     /* Fallback: not the parted-select shape, or a non-date partition scheme —
      * evaluate operands and run the flat kernel (identical to pre-spike
      * behaviour, always correct). */
+eager:
     if (lparted) ray_release(lparted);
     if (rparted) ray_release(rparted);
 

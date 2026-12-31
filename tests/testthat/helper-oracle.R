@@ -671,3 +671,95 @@ expect_window_like_dt <- function(
   }
   testthat::succeed()
 }
+
+# Which types of time Rayforce's joins compare, on the left and on the right: an
+# integer with anything but a float, and else two of one unit.
+comparable_times <- function() {
+  units <- c(
+    c(BOOL = 1, U8 = 1, I16 = 1, I32 = 1, I64 = 1, F32 = 2, F64 = 2),
+    c(DATE = 3, TIME = 4, TIMESPAN = 5, TIMESTAMP = 5)
+  )
+  outer(units, units, function(a, b) {
+    a == b | (a == 1 & b != 2) | (b == 1 & a != 2)
+  })
+}
+
+# `n` numbers around 0 that a column of `type` can hold.
+some_times <- function(type, n) {
+  values <- switch(
+    type,
+    BOOL = 0:1,
+    U8 = 0:12,
+    F32 = ,
+    F64 = c((-12:12) / 4, -0, -2^99, 2^99, NA),
+    c(-12:12, NA)
+  )
+  sample(values, n, replace = TRUE)
+}
+
+# A handle to a table with the columns `.values`, some of them of the types in `...`,
+# of which R does not have all. A missing value stays one.
+typed_times <- function(.values, ...) {
+  types <- list(...)
+  # A column's name can mean something in the text, as `at` does.
+  ids <- sprintf("zt_%d", seq_along(.values))
+  exprs <- lapply(seq_along(.values), function(i) {
+    type <- types[[names(.values)[i]]]
+    if (is.null(type)) ids[i] else sprintf("(as '%s %s)", type, ids[i])
+  })
+  text <- sprintf(
+    "(table [%s] (list %s))",
+    paste(names(.values), collapse = " "),
+    paste(exprs, collapse = " ")
+  )
+  eval_handle(text, setNames(.values, ids))
+}
+
+# Times as their ranks among all in `...`, which for Rayforce's joins has -0 at 0. A
+# missing one is 0, below all others.
+time_ranks <- function(...) {
+  times <- lapply(list(...), function(x) x + 0)
+  among <- sort(unique(unlist(times)))
+  lapply(times, match, table = among, nomatch = 0L)
+}
+
+# The rows of a second table, with keys `k2` and times `at2`, that those of a first
+# one get in an as-of join by data.table. A row without a time gets none, and no other
+# gets it.
+rolled <- function(k, at, k2, at2) {
+  known <- at2 > 0
+  y <- data.frame(k = k2, at = at2, i = seq_along(k2))[known, ]
+  env <- list2env(
+    list(
+      x = data.table::data.table(k = k, at = at),
+      y = data.table::as.data.table(y)
+    ),
+    parent = globalenv()
+  )
+  join <- quote(y[x, on = c("k", "at"), roll = TRUE, mult = "last"]$i)
+  replace(eval(join, env), at == 0, NA)
+}
+
+# How many rows of the second table are in the window of each of the first, and the
+# first and last of them by time, by data.table. Here a row without a time is one before
+# all others, which a window from a missing time on has too.
+in_windows <- function(k, lo, hi, k2, at2) {
+  y <- data.frame(k = k2, at = at2, i = seq_along(k2))[order(at2), ]
+  env <- list2env(
+    list(
+      x = data.table::data.table(k = k, lo = lo, hi = hi),
+      y = data.table::as.data.table(y)
+    ),
+    parent = globalenv()
+  )
+  join <- quote(y[
+    x,
+    list(rows = .N, first = i[1], last = i[.N]),
+    on = c("k", "at>=lo", "at<=hi"),
+    by = .EACHI,
+    allow.cartesian = TRUE
+  ])
+  found <- as.data.frame(eval(join, env))
+  found[found$rows == 0, c("first", "last")] <- NA
+  found
+}

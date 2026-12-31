@@ -433,8 +433,9 @@ picked_text <- function(name, x, na_rm, scope) {
 }
 
 # The sum of 64-bit integers, which wraps round when it is put together. In C a sum
-# of signed integers must not, and in a window the engine's is one. So this has the
-# upper and the lower 32 bits summed, which no table has rows enough to overflow.
+# of signed integers must not, and in a window Rayforce's is one but for patch 0019.
+# So this has the upper and the lower 32 bits summed, which no table has rows enough
+# to overflow.
 sum_in_parts <- function(number, add) {
   size <- "4294967296"
   upper <- add("sum", list("div", number, size))
@@ -463,11 +464,12 @@ wide_mean <- function(x, na_rm, add) {
   only_if(if (na_rm) "true" else none_missing(x, add), value, node)
 }
 
-# sd() and var(). The engine's are the mean of the squares less the square of the
-# mean, which for values far from 0 has no right digit. So the same is computed of the
-# values less their mean over all rows with the same keys too, and the one whose mean
-# is nearer to 0 is taken. Rounding is left. So the variance of equal values is made
-# 0, and one with too few digits right is NA.
+# sd() and var(). Rayforce's are the mean of the squares less the square of the mean,
+# which for values far from 0 has no right digit; patch 0019 mends that, and this does
+# not count on it. So the same is computed of the values less their mean over all rows
+# with the same keys too, and the one whose mean is nearer to 0 is taken. Rounding is
+# left. So the variance of equal values is made 0, and one with too few digits right is
+# NA.
 deviation <- function(name, x, na_rm, scope) {
   add <- function(...) aggregated(list(...), scope)
   x <- as_number(x)
@@ -484,11 +486,12 @@ deviation <- function(name, x, na_rm, scope) {
     enough <- list("<=", list("*", m, m), list("*", "10000000000.0", v))
     list("if", enough, v, "0Nf")
   }
-  # One value or none has no variance, which null times 0 still says.
+  # One value or none has no variance, and values whose sum is too large for a double
+  # have none here: null times 0 still says so.
   body <- list(
     "if",
     list("==", "low", "high"),
-    list("*", "v", "0.0"),
+    list("*", list("+", "v", list("abs", "m")), "0.0"),
     list("if", better, digits("m", "v"), digits("m2", "v2"))
   )
   value <- list(

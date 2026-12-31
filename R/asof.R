@@ -166,8 +166,8 @@ exact_type <- function(x, y, args, call) {
   zuray_abort(text, "argument", call)
 }
 
-# A double as the time is not refused by the engine, which then orders the bits of
-# it, wrongly below 0. And it reads an integer of 32 bits as one of 64.
+# One type for both times. Rayforce as it is published orders the bits of a double,
+# wrongly below 0, and reads an integer of 32 bits as one of 64; patch 0018 mends both.
 time_type <- function(x, y, args, call) {
   kinds_taken <- c("datetime", "date", "time", "duration", "integer", "int64")
   for (column in list(x, y)) {

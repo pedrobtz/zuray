@@ -10,6 +10,7 @@
 #include "mem/heap.h"
 #include "ops/hash.h"
 #include "store/fileio.h"
+#include "store/splay.h"
 #include "table/domain.h"
 #include "table/sym.h"
 
@@ -805,6 +806,153 @@ static void cancel_window(void)
     ray_runtime_destroy(rt);
 }
 
+/* ---- what a join reads and writes ---------------------------------------- */
+
+/* `join`, with a type in place of each %s, finds the rows that `same` does, and leaves
+ * nothing allocated. */
+static void same_rows(const char *join, const char *left, const char *right, const char *same)
+{
+    char one[500], text[1100];
+    snprintf(one, sizeof one, join, left, right);
+    snprintf(text, sizeof text, "(sum (!= (at %s 'v) (at %s 'v)))", one, same);
+    CHECK(gives(text, "0"));
+    int64_t before = bytes_used();
+    CHECK(gives(text, "0"));
+    CHECK(bytes_used() == before);
+}
+
+/* A join reads each time at its own width: a column of one or two bytes a row that
+ * is taken for 64 bits is read past its end. The columns from disk are mapped, so
+ * that this is past the end of the file too. */
+static void join_times(void)
+{
+    static const char *const types[] = {"U8", "I16", "I32", "I64", "DATE", "TIME", "TIMESPAN", "TIMESTAMP"};
+    static const char *const floats[] = {"F32", "F64"};
+    ray_runtime_t *rt = start();
+    drop(ray_eval_str("(set n 5000) (set i (til n))"
+                      "(set x (table [k t] (list (% (* i 7) 11) (% (* i 3571) 251))))"
+                      "(set y (table [k t v] (list (% (* i 5) 13) (% (* i 7919) 241) i)))"
+                      "(set days (xasc (table [k t d] (list (at x 'k) (at x 't) (as 'I64 (>= (at x 't) 100)))) ['d]))"
+                      "(set low (table [k t] (list (at x 'k) (- (at x 't) 125))))"
+                      "(set lowy (table [k t v] (list (at y 'k) (- (at y 't) 120) i)))"));
+    const char *asof = "(asof-join [k t] (select {k: k t: (as '%s t) from: x})"
+                       " (select {k: k t: (as '%s t) v: v from: y}))";
+    const char *window = "(window-join1 [k t] (list (as '%s (at x 't)) (as '%s (+ (at x 't) 3))) x y {v: (sum v)})";
+    const char *ends = "(window-join1 [k t] (list (at x 't) (+ (at x 't) 3)) x"
+                       " (select {k: k t: (as '%s t) v: v from: y}) {v: (sum v)})";
+    for (size_t l = 0; l < sizeof types / sizeof *types; l++) {
+        same_rows(asof, types[l], types[l], "(asof-join [k t] x y)");
+        same_rows(asof, types[l], "I64", "(asof-join [k t] x y)");
+        same_rows(asof, "I64", types[l], "(asof-join [k t] x y)");
+        same_rows(window, types[l], types[l], "(window-join1 [k t] (list (at x 't) (+ (at x 't) 3)) x y {v: (sum v)})");
+        same_rows(ends, types[l], "", "(window-join1 [k t] (list (at x 't) (+ (at x 't) 3)) x y {v: (sum v)})");
+    }
+    /* half of them below 0, where the bits of a double go the other way */
+    for (int l = 0; l < 2; l++)
+        for (int r = 0; r < 2; r++)
+            same_rows("(asof-join [k t] (select {k: k t: (as '%s t) from: low})"
+                      " (select {k: k t: (as '%s t) v: v from: lowy}))",
+                      floats[l], floats[r], "(asof-join [k t] low lowy)");
+    same_rows("(window-join1 [k t] (list (as '%s (at low 't)) (as '%s (+ (at low 't) 3))) low"
+              " (select {k: k t: (as 'F64 t) v: v from: lowy}) {v: (sum v)})", "F32", "F64",
+              "(window-join1 [k t] (list (at low 't) (+ (at low 't) 3)) low lowy {v: (sum v)})");
+
+    /* from disk, in one part and in two days, which are joined one by one */
+    char dir[1100], text[3000];
+    snprintf(dir, sizeof dir, "%s", tmp_path("times"));
+    for (size_t l = 0; l < 3 + 2; l++) {
+        const char *type = l < 3 ? types[l] : floats[l - 3];
+        snprintf(text, sizeof text,
+                 "(do (.db.splayed.set \"%s/2026.01.05/y/\" (select {k: k t: (as '%s t) v: v from: y where: (< t 100)}) \"%s/.sym\")"
+                 " (.db.splayed.set \"%s/2026.01.06/y/\" (select {k: k t: (as '%s t) v: v from: y where: (>= t 100)}) \"%s/.sym\")"
+                 " (.db.splayed.set \"%s/2026.01.05/x/\" (select {k: k t: (as '%s t) from: x where: (< t 100)}) \"%s/.sym\")"
+                 " (.db.splayed.set \"%s/2026.01.06/x/\" (select {k: k t: (as '%s t) from: x where: (>= t 100)}) \"%s/.sym\")"
+                 " (set py (.db.parted.get \"%s/\" 'y)) (set px (.db.parted.get \"%s/\" 'x))"
+                 " (set sy (.db.splayed.get \"%s/2026.01.06/y/\" \"%s/.sym\")) 1)",
+                 dir, type, dir, dir, type, dir, dir, type, dir, dir, type, dir, dir, dir, dir, dir);
+        CHECK(gives(text, "1"));
+        same_rows("(asof-join [k t] (select {k: k t: t from: px}) (select {k: k t: t v: v from: py}))", "", "",
+                  "(asof-join [k t] days y)");
+        same_rows("(asof-join [k t] (select {k: k t: (as '%s t) from: x}) sy)", type, "",
+                  "(asof-join [k t] x (select {from: y where: (>= t 100)}))");
+        snprintf(text, sizeof text, "(window-join1 [k t] (list (as '%s (at x 't)) (as '%s (+ (at x 't) 3))) x %%s {v: (sum v)})", type, type);
+        if (l < 3) same_rows(text, "py", "", "(window-join1 [k t] (list (at x 't) (+ (at x 't) 3)) x y {v: (sum v)})");
+        drop(ray_eval_str("(do (set py 0) (set px 0) (set sy 0) 1)"));
+        ray_splay_remove_tree(dir);
+    }
+    ray_runtime_destroy(rt);
+}
+
+/* A join that is refused frees what it holds. */
+static void refused_join(const char *src, const char *code)
+{
+    CHECK(refuses(ray_eval_str(src), code));
+    int64_t before = bytes_used();
+    CHECK(refuses(ray_eval_str(src), code));
+    CHECK(bytes_used() == before);
+}
+
+static void joins_refused(void)
+{
+    ray_runtime_t *rt = start_with_joins();
+    drop(ray_eval_str("(set w (list (- (at x 't) 5) (at x 't)))"
+                      "(set z (table [k t v] (list (at y 'k) (as 'TIMESTAMP (at y 't)) i)))"));
+    refused_join("(asof-join [k t] d z)", "type");
+    refused_join("(asof-join [k t] x (select {k: k t: (as 'F64 t) from: y}))", "type");
+    refused_join("(asof-join [k s] x y)", "type");
+    refused_join("(window-join d z [k] 't)", "type");
+    refused_join("(window-join1 [k t] (list (at d 't) (at d 't)) d z {v: (sum v)})", "type");
+    refused_join("(window-join1 [k s] (list (at x 's) (at x 's)) x y {v: (sum v)})", "type");
+    refused_join("(window-join1 [k t] w x y {c: (count v) v: (sum (* v 2))})", "nyi");
+    refused_join("(window-join1 [k t] w x y {c: (count v) v: 5})", "nyi");
+    refused_join("(window-join1 [k t] w x y {c: (count v) v: (med v)})", "domain");
+    refused_join("(window-join1 [k t] w x y (sum v))", "");
+    refused_join("(window-join1 [k t] w x y 5)", "type");
+    refused_join("(window-join1 [k t] w x y [1 2])", "type");
+    ray_runtime_destroy(rt);
+}
+
+/* Every value of a window join's result is written, and none by a sum that a signed
+ * integer has no room for: the sanitizers see to that. */
+static void window_values(void)
+{
+    static const char *const funs[] = {"min", "max", "first", "last"};
+    static const char *const types[] = {"BOOL", "U8", "I16", "I32", "I64", "DATE", "TIME", "TIMESPAN", "TIMESTAMP", "F32", "F64"};
+    char src[600];
+    ray_runtime_t *rt = start();
+    drop(ray_eval_str("(set n 5000) (set i (til n)) (set x (table [k t] (list i i)))"
+                      "(set w (list i i)) (set none (list (+ i n) (+ i n)))"));
+    for (size_t t = 0; t < sizeof types / sizeof *types; t++) {
+        snprintf(src, sizeof src, "(set y (table [k t v] (list i i (as '%s (%% i 2)))))", types[t]);
+        drop(ray_eval_str(src));
+        for (size_t f = 0; f < sizeof funs / sizeof *funs; f++) {
+            snprintf(src, sizeof src, "(sum (!= (as 'I64 (at (window-join1 [k t] w x y {m: (%s v)}) 'm)) (%% i 2)))", funs[f]);
+            CHECK(gives(src, "0"));
+            if (t > 1) continue;
+            /* what the result's memory held before is not 0 */
+            drop(ray_eval_str("(count (take (as 'U8 [170]) n))"));
+            snprintf(src, sizeof src, "(sum (!= (as 'I64 (at (window-join1 [k t] none x y {m: (%s v)}) 'm)) 0))", funs[f]);
+            CHECK(gives(src, "0"));
+        }
+    }
+
+    /* Five of the greatest integer, and five of the least that is no null */
+    drop(ray_eval_str("(set big 9223372036854775807)"
+                      "(set y (table [k t v] (list (% i 2) i (* big (- 1 (* 2 (% i 2)))))))"
+                      "(set x (table [k t] (list [0 1] [8 9]))) (set w (list [0 0] [9 9]))"));
+    CHECK(gives("(at (window-join1 [k t] w x y {m: (sum v)}) 'm)", "[9223372036854775803 -9223372036854775803]"));
+    CHECK(gives("(at (window-join1 [k t] w x y {m: (prod v)}) 'm)", "[9223372036854775807 -9223372036854775807]"));
+    CHECK(gives("(== (at (window-join1 [k t] w x y {m: (avg v)}) 'm) (as 'F64 [9223372036854775807 -9223372036854775807]))",
+                "[true true]"));
+    CHECK(gives("(at (window-join1 [k t] w x y {m: (var v)}) 'm)", "[0.0 0.0]"));
+    /* the two together: their distance is more than an integer holds */
+    drop(ray_eval_str("(set y (table [k t v] (list (* 0 i) i (at y 'v))))"
+                      "(set x (table [k t] (list [0] [9]))) (set w (list [0] [9]))"));
+    CHECK(gives("(at (window-join1 [k t] w x y {m: (avg v)}) 'm)", "[0.0]"));
+    CHECK(gives("(== (at (window-join1 [k t] w x y {m: (dev v)}) 'm) (as 'F64 big))", "[true]"));
+    ray_runtime_destroy(rt);
+}
+
 /* ---- leaving, and what is left out -------------------------------------- */
 
 static void exit_refused(void)
@@ -861,6 +1009,7 @@ static const test_case cases[] = {
     CASE(fatal_start_no_memory), CASE(fatal_heap_merge),
     CASE(fatal_sym_audit), CASE(retire_append), CASE(retire_batch), CASE(retire_extend),
     CASE(text_aggregates), CASE(cancel_asof), CASE(cancel_window),
+    CASE(join_times), CASE(joins_refused), CASE(window_values),
     CASE(exit_refused), CASE(networking_refused), CASE(version)};
 
 int main(int argc, char **argv)

@@ -373,6 +373,40 @@ static inline int64_t read_col_i64(const void* data, int64_t row,
     }
 }
 
+/* A cell of a join's time column as an integer in the order of its values, with
+ * the null of every type below all others.  The bits of a float are in no such
+ * order below 0 and are turned there; -0 is 0. */
+static inline int64_t read_time_i64(const void* data, int64_t row,
+                                    int8_t type, uint8_t attrs) {
+    if (type == RAY_F64 || type == RAY_F32) {
+        double v = type == RAY_F64 ? ((const double*)data)[row] : (double)((const float*)data)[row];
+        int64_t b;
+        memcpy(&b, &v, sizeof b);
+        return v != v ? INT64_MIN : b < 0 ? INT64_MIN - b : b;
+    }
+    int64_t v = read_col_i64(data, row, type, attrs);
+    bool null = type == RAY_I16 ? v == INT16_MIN
+              : (type == RAY_I32 || type == RAY_DATE || type == RAY_TIME) && v == INT32_MIN;
+    return null ? INT64_MIN : v;
+}
+
+/* What those integers count: 1 a number, which is in the unit of whatever it is
+ * compared with, 2 a float, 3 days, 4 ms, 5 ns; 0 for a type that is no time. */
+static inline int join_time_unit(int8_t type) {
+    switch (type) {
+    case RAY_BOOL: case RAY_U8: case RAY_I16: case RAY_I32: case RAY_I64: return 1;
+    case RAY_F32: case RAY_F64: return 2;
+    case RAY_DATE: return 3;
+    case RAY_TIME: return 4;
+    case RAY_TIMESPAN: case RAY_TIMESTAMP: return 5;
+    default: return 0;
+    }
+}
+static inline bool join_times_comparable(int8_t a, int8_t b) {
+    int u = join_time_unit(a), v = join_time_unit(b);
+    return u && v && (u == v || (u == 1 && v > 2) || (v == 1 && u > 2));
+}
+
 static inline void write_col_i64(void* data, int64_t row, int64_t val,
                                   int8_t type, uint8_t attrs) {
     switch (type) {

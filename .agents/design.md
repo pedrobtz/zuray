@@ -587,9 +587,10 @@ rules differ:
   overwrite one with the other. `NA` keys match each other in inner and
   left joins, as in R, and never in as-of joins. Row order is unspecified
   unless sorted.
-- **Window joins.** `median` is refused, because the engine returned null
-  for every window. Expression arguments are computed as columns first,
-  because the engine dropped them. More of v3.6.0's faults there (2026-12-29):
+- **Window joins.** `median` is refused, because the engine has none in a window.
+  Expression arguments are computed as columns first, because it takes no others. The
+  verb also goes around these faults of v3.6.0 (2026-12-29), and still does, although
+  patch 0019 mends them for the text of `ray_eval()`:
   - `min`, `max`, `first` and `last` of a `TIMESPAN` keep one byte of eight. They run
     on 64-bit integers.
   - `first` and `last` of a logical are not set where a window has no rows. They run
@@ -605,9 +606,22 @@ rules differ:
     the same keys, and the better one is taken. The variance of equal values is 0. One
     that is less than 1e-10 of the squared mean would have few right digits, so it is
     `NA`, and the documentation says so.
-- **As-of joins (2026-12-29).** The engine reads a time of 32 bits as 64, past the end
+- **As-of joins (2026-12-29).** v3.6.0 reads a time of 32 bits as 64, past the end
   of the column, so an integer is widened. It orders a double by its bits, wrongly
-  below 0, so a double is refused.
+  below 0, so a double is refused. Patch 0018 mends both for the text of `ray_eval()`.
+- **The engine's own joins by time, as text (2026-12-30, #28).** Patches 0018 and 0019
+  make right what was wrong in silence, or an error where there is no right answer:
+  - Each time is read by its own type, on every way that these joins take. A double is
+    compared by its value: -0 is 0, and a null is before all others.
+  - Times that count different things, such as days and nanoseconds, are an error, and
+    so is a type that is no time. An integer compares with the count of any but a
+    float. Rayforce converts neither, and to guess a unit is worse than to refuse.
+  - An aggregate over a window is what the engine's `select` gives for those rows. One
+    that no window computes, and an output that is not `(op column)`, are errors.
+  - Left as they are: `sum` and `prod` of 64-bit integers wrap round, as in the engine's
+    groups. A column alone gives nulls, which upstream's tests ask for. In a window join
+    a null key matches a null, and a row without a time is before all others. An as-of
+    join matches neither, and nor do the verbs.
 
 ## 6. Types
 
