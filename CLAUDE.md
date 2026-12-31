@@ -34,14 +34,14 @@ the package); the others are proposals.
 
 ## Current state
 
-Stages 0 to 10 of
+All stages of
 [.agents/roadmap.md](https://pedrobtz.github.io/zuray/.agents/roadmap.md)
 are done: Rayforce is vendored, R runs Rayfall text in it, data frames
 go in and come back, with zutempo’s times to the nanosecond, the verbs
 build queries on rows, groups and two tables, by equal keys and by time,
 and tables are written to disk and opened again. Every check that
-`.agents/assurance.md` asks for runs. The version is 0.1.0, and it is
-not published anywhere yet: the review (Stage 11) comes first. Exported:
+`.agents/assurance.md` asks for runs. The version is 0.1.0, on
+r-universe, which builds `main`. It is not on CRAN. Exported:
 [`ray_table()`](https://pedrobtz.github.io/zuray/reference/ray_table.md),
 [`ray_eval()`](https://pedrobtz.github.io/zuray/reference/ray_eval.md),
 [`ray_filter()`](https://pedrobtz.github.io/zuray/reference/ray_filter.md),
@@ -429,10 +429,11 @@ Fixed by the design. Add others when a stage establishes them.
 
 ## Vendored native code
 
-Rayforce v3.6.0 (commit `518d7d1`), MIT, Anton Kundenko, with no
-third-party code, in `src/vendor/rayforce/`. `src/vendor/PROVENANCE`
-records it, and `tools/rayforce-exclude.txt` lists the files left out
-(§4.1). The patches, each with its reason at the top, are in
+Rayforce v3.6.0 (commit `518d7d1`), MIT, Anton Kundenko, in
+`src/vendor/rayforce/`. `src/vendor/PROVENANCE` records it. Its
+`src/ops/hash.h` is based on wyhash (Wang Yi, The Unlicense), which
+`inst/COPYRIGHTS` credits. `tools/rayforce-exclude.txt` lists the files
+left out (§4.1). The patches, each with its reason at the top, are in
 `tools/patches/`:
 
 | Patch | What |

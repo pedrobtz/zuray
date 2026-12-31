@@ -14,8 +14,8 @@ columnar database written in C, inside your R session.
 
 ## Installation
 
-zuray is not on CRAN. Once it is on
-[r-universe](https://pedrobtz.r-universe.dev), this installs it:
+zuray is on [r-universe](https://pedrobtz.r-universe.dev), not on CRAN.
+To install it:
 
 ``` r
 

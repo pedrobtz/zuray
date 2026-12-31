@@ -7,6 +7,9 @@
 - **Anton Kundenko**. Copyright holder.  
   Copyright holder of the 'Rayforce' engine
 
+- **Wang Yi**. Contributor.  
+  Author of wyhash, on which src/vendor/rayforce/src/ops/hash.h is based
+
 ## Citation
 
 Source:

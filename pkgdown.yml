@@ -4,7 +4,7 @@ pkgdown_sha: ~
 articles:
   articles/benchmark: benchmark.html
   zuray: zuray.html
-last_built: 2026-12-31T08:25Z
+last_built: 2026-12-31T09:42Z
 urls:
   reference: https://pedrobtz.github.io/zuray/reference
   article: https://pedrobtz.github.io/zuray/articles
