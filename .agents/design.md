@@ -870,8 +870,11 @@ Damaged and hostile files:
   columns. v3.6.0 trusts much of this: a short file was a bus error. The checks
   are in zuray and not in patches, so that an engine update cannot drop them.
 - **`check = TRUE` also reads the values that point somewhere**: places in the
-  symbol file, the place and length of each text, and logicals. For 10 million
-  rows in five columns that took 0.03 s. `check = FALSE` is for files that one
+  symbol file, the place and length of each text, and logicals. And it looks for a null
+  in each column whose header says that it has none (2026-12-31, #62): the engine
+  believes the header, and one changed bit gave wrong answers in silence, for doubles
+  too. No file that the engine writes is like that. For 10 million rows in five columns
+  this takes 0.2 s, and took 0.03 s before that. `check = FALSE` is for files that one
   trusts. A changed number is noticed by neither: there is no checksum of values.
 - **Files with lists, links to other tables or compression are refused.** zuray
   writes none. Lists nest, so that their check would be a second reader.

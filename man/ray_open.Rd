@@ -40,8 +40,9 @@ table.
 
 A file can be damaged, or made to do harm, and the engine reads files without
 looking twice. So \code{ray_open()} first checks that every file has the length it
-claims. With \code{check = TRUE} it also reads those columns whose values point
-somewhere: text, factors and logicals. For large tables that takes some time. Use
+claims. With \code{check = TRUE} it also reads the values. Those of text, factors and
+logicals point somewhere, and a column that says it has no \code{NA} must have none. That
+reads most of the files once, which takes some time for a large table. Use
 \code{check = FALSE} only for files that you trust.
 
 A changed number, or a changed letter in a text, is not noticed.

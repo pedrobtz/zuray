@@ -173,6 +173,41 @@ static ray_t *check_below(const file *f, const head *h, uint64_t end, const char
     return NULL;
 }
 
+/* Whether one of `n` values is the engine's null. Other types have none of their own. */
+static int has_null(int8_t type, const uint8_t *at, int64_t n)
+{
+    int found = 0;
+#define FIND(type, null) do { \
+        const type *v = (const type *)at; \
+        for (int64_t i = 0; i < n; i++) found |= null; \
+    } while (0)
+    switch (type) {
+    case RAY_I16: FIND(int16_t, v[i] == NULL_I16); break;
+    case RAY_I32: case RAY_DATE: case RAY_TIME: FIND(int32_t, v[i] == NULL_I32); break;
+    case RAY_I64: case RAY_TIMESTAMP: case RAY_TIMESPAN: FIND(int64_t, v[i] == NULL_I64); break;
+    case RAY_F32: FIND(float, v[i] != v[i]); break;
+    case RAY_F64: FIND(double, v[i] != v[i]); break;
+    default: break;
+    }
+#undef FIND
+    return found;
+}
+
+/* A column has a mark that it has nulls, and the engine takes its word for it: without the
+ * mark a null is a number. */
+static ray_t *check_mark(const file *f, const head *h)
+{
+    if (h->attrs & RAY_ATTR_HAS_NULLS) return NULL;
+    size_t width = ray_sym_elem_size(h->type, h->attrs);
+    for (int64_t done = 0; done < h->len; done += BLOCK) {
+        int64_t n = h->len - done < BLOCK ? h->len - done : BLOCK;
+        if (has_null(h->type, f->map + HEAD + (size_t)done * width, n))
+            return damaged(f, "has a missing value, and says that it has none");
+        if (ray_interrupted()) return ray_error("cancel", NULL);
+    }
+    return NULL;
+}
+
 /* Map a file; the caller unmaps it. */
 static ray_t *open_file(const char *path, const char *label, file *f)
 {
@@ -277,6 +312,7 @@ static ray_t *check_column(const source *in, const char *name, size_t len, int64
     }
     if (!err && h.type == RAY_BOOL && in->deep)
         err = check_below(&f, &h, 2, "has a logical value that is neither true nor false");
+    if (!err && in->deep) err = check_mark(&f, &h);
     /* Without the mark that each text's hash is there, the engine reads all of it. */
     if (!err && h.type == RAY_STR) {
         const char *pool;

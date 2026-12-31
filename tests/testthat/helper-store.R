@@ -93,7 +93,7 @@ header_ends <- c(4, 16, 17, 18, 19, 20, 24, 32)
 our_words <- paste(
   "is cut short|is empty|is missing|is not a file|is damaged",
   "has a type that is not known|has -?[0-9]+ values for [0-9]+ rows",
-  "has (symbols|text|a logical value) (that|outside)",
+  "has (symbols|text|a logical value) (that|outside)|has a missing value",
   "is not that of the other partitions|has the name of the partitions' key",
   sep = "|"
 )

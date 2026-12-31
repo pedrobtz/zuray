@@ -144,6 +144,69 @@ test_that("values that point outside are an error, when they are checked", {
   }
 })
 
+test_that("a column that hides its missing values is an error (#62)", {
+  # Every type with a value for NA of its own. The engine reads the mark in the header
+  # and not the values, and then takes that value for a number.
+  source <- local_store()
+  text <- paste(
+    sprintf('(do (.db.splayed.set "%s/"', source),
+    "(table [day i16 i32 i64 f32 f64 date time at span]",
+    "(list (as 'DATE [8766 8766 8767 8767]) (as 'I16 [1 2 3 0N])",
+    "(as 'I32 [1 2 3 0N]) [1 2 3 0N] (as 'F32 [1.0 2.0 3.0 0Nf])",
+    "[1.0 2.0 3.0 0Nf] (as 'DATE [1 2 3 0N]) (as 'TIME [1 2 3 0N])",
+    "(as 'TIMESTAMP [1 2 3 0N]) (as 'TIMESPAN [1 2 3 0N])))",
+    sprintf('"%s/.sym") 1)', source)
+  )
+  ray_eval(text)
+  hide <- function(path) {
+    change_file(path, function(x) {
+      expect_identical(x[20], as.raw(0x40))
+      x[20] <- as.raw(0)
+      x
+    })
+  }
+  columns <- c(
+    "i16",
+    "i32",
+    "i64",
+    "f32",
+    "f64",
+    "date",
+    "time",
+    "at",
+    "span"
+  )
+  for (by in list(NULL, "day")) {
+    for (name in columns) {
+      dir <- local_store()
+      ray_write_splayed(ray_open(source), dir, by)
+      files <- if (is.null(by)) dir else file.path(dir, "2024.01.02", "table")
+      expect_no_error(ray_open(dir))
+      hide(file.path(files, name))
+      e <- expect_store_error(ray_open(dir), dir)
+      expect_match(conditionMessage(e), sprintf("`%s` has a missing", name))
+      expect_no_error(ray_open(dir, check = FALSE))
+    }
+  }
+})
+
+test_that("a missing value is found wherever the blocks end (#62)", {
+  # The check reads 2^20 values at a time.
+  n <- 2^20 + 2
+  x <- rep(1L, n)
+  for (i in c(1, 2^20, 2^20 + 1, n)) {
+    dir <- local_store()
+    x[i] <- NA
+    ray_write_splayed(ray_table(data.frame(x)), dir)
+    x[i] <- 1L
+    change_file(file.path(dir, "x"), function(bytes) {
+      bytes[20] <- as.raw(0)
+      bytes
+    })
+    expect_store_error(ray_open(dir), dir)
+  }
+})
+
 test_that("a symbol outside is found wherever the blocks end", {
   # They are checked 2^20 at a time. With 301 symbols each takes 2 bytes.
   block <- 2^20
