@@ -409,7 +409,10 @@ Decided in Stage 5, for groups, joins and pivots (2026-12-29):
   times of day can be a part of a day or millisecond, which the engine's type
   cannot hold. zutempo defines no `mean()` or `median()`, so its types have none.
 - **`min()` and `max()` refuse a factor that is not ordered**, as R does. They
-  compare an ordered one by its levels, and text by its bytes, as a sort does.
+  compare an ordered one by its levels, and text by its bytes, as a sort does. Text
+  that is none of the levels, which only a partition that Rayforce wrote can have, is
+  as `NA` there, and sorts last, for R would have made it `NA` (2026-12-31, #66). Until
+  then they passed over it. `first()` and `last()` give the text.
 - **`median()` of numbers is always a double.** R's is an integer for some data and
   a double for other.
 - **`.by`, `on`, `rows`, `cols` and `value` refuse a named vector.** dplyr reads

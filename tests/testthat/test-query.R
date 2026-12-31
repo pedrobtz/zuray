@@ -167,6 +167,79 @@ test_that("a table without rows or without columns goes through the verbs", {
   expect_identical(ray_collect(ray_filter(none, FALSE)), data.frame())
 })
 
+test_that("a value from R is the same as a column of it, in every verb (#66)", {
+  # Each on a table with a column `x`, once with `value` as a column too, `v`.
+  value <- NULL
+  verbs <- list(
+    equal = alist(ray_filter(rt, x == value), ray_filter(rt, x == v)),
+    unequal = alist(ray_filter(rt, value != x), ray_filter(rt, v != x)),
+    select = alist(
+      ray_select(rt, i, w = value, m = is.na(value)),
+      ray_select(rt, i, w = v, m = is.na(v))
+    ),
+    arrange = alist(
+      ray_arrange(ray_select(rt, i, x, w = value), w, desc(i)),
+      ray_arrange(ray_select(rt, i, x, w = v), w, desc(i))
+    ),
+    keys = alist(
+      ray_group(ray_select(rt, i, w = value), "w", n = n()),
+      ray_group(ray_select(rt, i, w = v), "w", n = n())
+    ),
+    group = alist(
+      ray_group(rt, "i", n = sum(x == value), w = value),
+      ray_group(rt, "i", n = sum(x == v), w = first(v))
+    ),
+    join = alist(
+      ray_join(rt, ray_select(rt, i, w = value), "i", "left"),
+      ray_join(rt, ray_select(rt, i, w = v), "i", "left")
+    ),
+    matched = alist(
+      ray_join(ray_select(rt, i, x = value), ray_select(rt, x, j = i), "x"),
+      ray_join(ray_select(rt, i, x = v), ray_select(rt, x, j = i), "x")
+    ),
+    asof = alist(
+      ray_asof_join(rt, ray_select(rt, i, w = value), NULL, "i"),
+      ray_asof_join(rt, ray_select(rt, i, w = v), NULL, "i")
+    ),
+    window = alist(
+      ray_window_join(rt, rt, NULL, "i", c(-1L, 1L), n = sum(x == value)),
+      ray_window_join(rt, rt, NULL, "i", c(-1L, 1L), n = sum(x == v))
+    ),
+    pivot = alist(
+      ray_pivot(ray_select(rt, i, j = i, w = value), "i", "j", "w", "first"),
+      ray_pivot(ray_select(rt, i, j = i, w = v), "i", "j", "w", "first")
+    )
+  )
+  types <- column_types()
+  for (type in unless_torture(names(types), "character")) {
+    x <- types[[type]]
+    n <- count_values(x)
+    # The value with rows that are equal to it, and NA.
+    for (at in c(1L, n)) {
+      value <- values_at(x, at)
+      df <- data.frame(i = seq_len(n))
+      df$x <- values_at(x, seq_len(n))
+      df$v <- values_at(x, rep(at, n))
+      full <- ray_table(df)
+      for (rt in list(full, ray_filter(full, i > n), ray_table(df[0, ]))) {
+        for (verb in names(verbs)) {
+          got <- lapply(verbs[[verb]], function(expr) {
+            q <- eval(expr)
+            got <- tryCatch(
+              as.data.frame(q, stringsAsFactors = TRUE),
+              zuray_error = conditionMessage
+            )
+            got$v <- NULL
+            got
+          })
+          expect_s3_class(got[[2]], "data.frame")
+          expect_identical(got[[1]], got[[2]], label = paste(type, at, verb))
+        }
+      }
+    }
+  }
+})
+
 test_that("a column computed from no rows has its type for the next verb (#53)", {
   df <- data.frame(
     a = c("x", "y"),

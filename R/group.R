@@ -46,7 +46,9 @@
 #' * `sum()` of an integer is a 64-bit integer, the `int64` of the zuint package.
 #'   One too large for that is `NA`.
 #' * `median()` of numbers is always a double.
-#' * Text is compared by its bytes, as [ray_arrange()] sorts it.
+#' * Text is compared by its bytes, as [ray_arrange()] sorts it. An ordered factor is
+#'   compared by its levels. Text that is none of them, which a partition that
+#'   Rayforce wrote can have, is as `NA` there.
 #' * The sum, mean and median of a date or a time of day are refused: a mean can be
 #'   a part of a day or of a millisecond, which the engine's types cannot hold. So
 #'   are the mean and median of zutempo's types, which zutempo does not define.
@@ -307,9 +309,18 @@ aggregate_node <- function(name, x, na_rm, scope) {
   only_if(known, value, like_column(node, x))
 }
 
-# Whether no value was missing. The engine passes over those.
+# Whether no value was missing. The engine passes over those. In a factor so is text
+# that is none of its levels, which a partition that Rayforce wrote can have (#66).
 none_missing <- function(x, add) {
-  if (x$nullable) list("==", add("sum", missing_tree(x)), "0") else "true"
+  if (!x$nullable) {
+    return("true")
+  }
+  missing <- if (is.null(x$levels)) {
+    missing_tree(x)
+  } else {
+    list("nil?", level_number(x))
+  }
+  list("==", add("sum", missing), "0")
 }
 
 # `node` with `value`, or NA where not all are `known`.

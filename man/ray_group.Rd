@@ -59,7 +59,9 @@ about four. Subtract a number near the values first.
 \item \code{sum()} of an integer is a 64-bit integer, the \code{int64} of the zuint package.
 One too large for that is \code{NA}.
 \item \code{median()} of numbers is always a double.
-\item Text is compared by its bytes, as \code{\link[=ray_arrange]{ray_arrange()}} sorts it.
+\item Text is compared by its bytes, as \code{\link[=ray_arrange]{ray_arrange()}} sorts it. An ordered factor is
+compared by its levels. Text that is none of them, which a partition that
+Rayforce wrote can have, is as \code{NA} there.
 \item The sum, mean and median of a date or a time of day are refused: a mean can be
 a part of a day or of a millisecond, which the engine's types cannot hold. So
 are the mean and median of zutempo's types, which zutempo does not define.

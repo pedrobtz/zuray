@@ -137,6 +137,50 @@ test_that("times of day, int64 and zutempo's types name columns", {
   expect_identical(names_of(span), c("1.5", "3600"))
 })
 
+test_that("rows, columns and values of a pivot can be of any type (#66)", {
+  withr::local_seed(66)
+  types <- column_types()
+  text <- function(x) {
+    if (is.list(x) || is.complex(x)) format(x) else plain_values(x)
+  }
+  for (type in unless_torture(names(types), c("character", "secs"))) {
+    # Each value once, in the order in which R sorts them, NA last.
+    x <- types[[type]]
+    x <- values_at(x, which(!duplicated(text(x))))
+    rank <- if (is.character(x)) unclass(x) else xtfrm(x) # text by its bytes
+    x <- values_at(x, order(rank, na.last = TRUE, method = "radix"))
+    n <- count_values(x)
+    # Two rows in each cell but one, which has none: there a sum is 0.
+    df <- expand.grid(row = seq_len(n), col = seq_len(n), i = 1:2)
+    df <- df[!(df$row == 1 & df$col == n), ]
+    df <- df[sample(nrow(df)), ]
+    df$at <- values_at(x, df$row)
+    df$to <- values_at(x, df$col)
+    df$n <- as.double(seq_len(nrow(df)))
+    rt <- ray_table(df)
+    pivot <- function(rows, cols, value, fun) {
+      q <- ray_pivot(rt, rows, cols, value, fun)
+      q <- do.call(ray_arrange, list(q, as.name(rows)))
+      as.data.frame(q, stringsAsFactors = is.factor(x))
+    }
+    sums <- tapply(df$n, df[c("row", "col")], sum, default = 0)
+    dimnames(sums) <- NULL
+
+    got <- pivot("at", "col", "n", "sum")
+    expect_identical(got$at, x, label = type)
+    expect_identical(unname(as.matrix(got[-1])), sums, label = type)
+
+    got <- pivot("row", "to", "n", "sum")
+    expect_identical(unname(as.matrix(got[-1])), sums, label = type)
+
+    got <- pivot("row", "col", "at", "first")
+    for (col in seq_len(n)) {
+      cells <- ifelse(seq_len(n) == 1 & col == n, NA, seq_len(n))
+      expect_identical(got[[col + 1L]], values_at(x, cells), label = type)
+    }
+  }
+})
+
 test_that("a pivot is a query, on a query, and its columns keep their R type", {
   df <- data.frame(
     s = c("a", "b", "a", "b", NA),

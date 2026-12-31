@@ -167,6 +167,70 @@ test_that("every type of key takes every aggregate (#52)", {
   }
 })
 
+test_that("two aggregates of any types are right together, for any key (#66)", {
+  withr::local_seed(66)
+  n <- 24L
+  types <- column_types()
+  kinds <- vapply(types, function(x) class(x)[1], "")
+  kinds <- c(
+    c(logical = "number", integer = "number", numeric = "number"),
+    c(zu_int64 = "number", POSIXct = "moment"),
+    c(difftime = "span", zutempo_duration = "span", factor = "label")
+  )[kinds]
+  # The others have an order, and no more: text, dates, times of day and instants.
+  kinds[is.na(kinds)] <- "other"
+  names(kinds) <- names(types)
+  plan <- aggregate_plan(kinds)
+  # The mean of these would be cut to a nanosecond.
+  plan <- plan[plan$name != "duration" | !plan$fun %in% c("mean", "median"), ]
+  plan <- plan[sample(nrow(plan), unless_torture(nrow(plan), 6L)), ]
+  df <- lapply(types, function(x) {
+    values_at(x, sample(count_values(x), n, replace = TRUE))
+  })
+  text <- function(x) {
+    if (is.list(x) || is.complex(x)) format(x) else plain_values(x)
+  }
+  # Each aggregate alone, with a number as the key, which data.table has checked. The
+  # groups are the same for each type of key.
+  alone <- lapply(2:3, function(groups) {
+    df$id <- rep_len(seq_len(groups), n)
+    rt <- ray_table(structure(df, class = "data.frame", row.names = seq_len(n)))
+    lapply(plan$expr, function(expr) {
+      got <- ray_collect(do.call(ray_group, list(rt, "id", v = expr)))
+      text(got$v)[order(got$id)]
+    })
+  })
+  for (name in unless_torture(names(types), c("character", "secs"))) {
+    values <- types[[name]]
+    values <- values_at(values, which(!duplicated(text(values))))
+    # The last one is NA for most types.
+    groups <- min(count_values(values), 3L)
+    values <- values_at(values, c(count_values(values), seq_len(groups - 1L)))
+    df$key <- values_at(values, rep_len(seq_len(groups), n))
+    rt <- ray_table(structure(df, class = "data.frame", row.names = seq_len(n)))
+    # Another pairing for each key, in which each aggregate comes once.
+    order <- sample(nrow(plan))
+    for (i in seq_len(nrow(plan) %/% 2L)) {
+      pair <- order[c(2L * i - 1L, 2L * i)]
+      exprs <- setNames(plan$expr[pair], c("a", "b"))
+      got <- tryCatch(
+        ray_collect(do.call(ray_group, c(list(rt, "key"), exprs))),
+        zuray_error = conditionMessage
+      )
+      label <- paste(c(name, vapply(exprs, deparse, "")), collapse = ", ")
+      if (is.character(got)) {
+        fail(paste0(label, ": ", got))
+        next
+      }
+      at <- match(text(values), text(got$key))
+      got <- lapply(unname(got[c("a", "b")]), function(x) text(x)[at])
+      want <- alone[[groups - 1L]][pair]
+      same <- unlist(Map(like_answer, got, want, plan$fun[pair]))
+      expect_identical(same, c(TRUE, TRUE), label = label)
+    }
+  }
+})
+
 test_that("many groups of many rows, on more than one thread, are data.table's", {
   skip_if_not_installed("data.table")
   skip_if_not_installed("bit64")

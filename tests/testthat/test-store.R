@@ -692,6 +692,69 @@ test_that("a table is replaced only when that is asked for", {
   expect_identical(as.data.frame(ray_open(dir))$new, NA_character_)
 })
 
+test_that("a second write that differs in one argument is right, or refused (#66)", {
+  df <- stored_trades(12)
+  df$date <- as.Date("2024-01-01") + rep(0:1, 6)
+  df$other <- df$date + 7
+  later <- transform(df, date = date + 30, size = size + 100L)
+  both <- rbind(df, later)
+  # The rows are stored by date, and in their order within one.
+  by_date <- function(df) {
+    df <- df[order(df$date), ]
+    row.names(df) <- NULL
+    df
+  }
+  parted <- list(
+    df = df,
+    dir = NULL,
+    by = "date",
+    table = NULL,
+    overwrite = FALSE
+  )
+  splayed <- replace(parted, "by", list(NULL))
+  # What the second write gives, or the word of its refusal.
+  cases <- list(
+    list(parted, list(), "overwrite"),
+    list(parted, list(overwrite = TRUE), by_date(df)),
+    list(parted, list(df = later), by_date(both)),
+    list(parted, list(df = later, overwrite = TRUE), by_date(both)),
+    list(parted, list(by = NULL), "partition"),
+    list(parted, list(by = NULL, overwrite = TRUE), "partition"),
+    list(parted, list(by = "other"), "partition"),
+    list(parted, list(by = "other", overwrite = TRUE), "partition"),
+    list(parted, list(table = "second"), by_date(df)),
+    list(parted, list(table = "Table"), "has a table called `table`"),
+    list(parted, list(df = later[-3]), "column"),
+    list(splayed, list(), "overwrite"),
+    list(splayed, list(overwrite = TRUE), df),
+    list(splayed, list(df = later), "overwrite"),
+    list(splayed, list(df = later, overwrite = TRUE), later),
+    list(splayed, list(df = later[-3], overwrite = TRUE), later[-3]),
+    list(splayed, list(by = "date"), "not partitioned"),
+    list(splayed, list(by = "date", overwrite = TRUE), "not partitioned")
+  )
+  write <- function(args) {
+    write_trades(args$dir, args$df, args$by, args$table, args$overwrite)
+  }
+  for (case in cases) {
+    first <- case[[1]]
+    first$dir <- local_store()
+    write(first)
+    second <- first
+    second[names(case[[2]])] <- case[[2]]
+    label <- paste(names(case[[2]]), case[[2]][-1], collapse = " ")
+    want <- case[[3]]
+    if (is.character(want)) {
+      e <- expect_store_error(write(second), first$dir)
+      expect_match(conditionMessage(e), want, label = label)
+    } else {
+      write(second)
+      back <- read_store(first$dir, second$table)
+      expect_identical(back[names(want)], want, label = label)
+    }
+  }
+})
+
 test_that("an open table keeps its rows when it is replaced", {
   dir <- local_store()
   # Columns of several pages: the engine keeps a copy of the first one, with the
@@ -982,6 +1045,53 @@ test_that("a logical that can be NA and an integer are two types of column (#43)
   }
 })
 
+test_that("text that is no level of an ordered factor is as NA there (#66)", {
+  dir <- local_store()
+  levels <- c("lo", "mid", "hi")
+  df <- data.frame(d = as.Date("2024-01-01") + c(0, 0, 1, 1), g = c(1:2, 1:2))
+  df$f <- factor(c("hi", "lo", "mid", NA), levels, ordered = TRUE)
+  ray_write_splayed(ray_table(df), dir, partition_by = "d")
+  # Rayforce adds a day, and knows of no levels.
+  rayforce_write(
+    data.frame(g = c(1L, 3L), f = c("other", "zz")),
+    file.path(dir, "2024.01.05", "table"),
+    file.path(dir, ".sym")
+  )
+  rt <- ray_open(dir)
+  text <- c("hi", "lo", "mid", NA, "other", "zz")
+  expect_identical(as.data.frame(rt)$f, text)
+  e <- expect_error(
+    as.data.frame(rt, stringsAsFactors = TRUE),
+    class = "zuray_value_error"
+  )
+  expect_match(conditionMessage(e), "\"other\"", fixed = TRUE)
+  # What R makes of the text with these levels.
+  f <- factor(text, levels, ordered = TRUE)
+  g <- c(1L, 2L, 1L, 2L, 1L, 3L)
+  for (fun in c("min", "max")) {
+    for (na_rm in c(FALSE, TRUE)) {
+      expr <- call(fun, quote(f), na.rm = na_rm)
+      # Of no values R gives an error, and zuray NA.
+      best <- function(x) {
+        if (all(is.na(x))) x[1] else do.call(fun, list(x, na.rm = na_rm))
+      }
+      want <- vapply(split(f, g), function(x) as.character(best(x)), "")
+      got <- do.call(ray_group, list(rt, "g", m = expr)) |>
+        ray_arrange(g) |>
+        ray_collect()
+      expect_identical(got$m, unname(want), label = deparse(expr))
+      at <- ray_table(data.frame(g = 1:3))
+      got <- do.call(
+        ray_window_join,
+        list(at, rt, NULL, "g", c(0L, 0L), m = expr)
+      )
+      expect_identical(ray_collect(got)$m, unname(want), label = deparse(expr))
+    }
+  }
+  sorted <- ray_collect(ray_arrange(rt, f))$f
+  expect_identical(sorted, c("lo", "mid", "hi", NA, "other", "zz"))
+})
+
 test_that("a store has more than one table", {
   dir <- local_store()
   df <- stored_trades()
@@ -1224,6 +1334,44 @@ test_that("of two writes that do not fit, one is refused, whenever it comes (#58
   }
 })
 
+test_that("of two writes that fit both count, whenever the other one comes (#66)", {
+  day <- as.Date("2024-01-02")
+  old <- data.frame(date = day, v = 1:2)
+  mine <- data.frame(date = day + 1, v = 3:4)
+  other <- data.frame(date = day + 2, v = 5:6)
+  # Each is list(partition_by, my rows, the other's, all that is there then).
+  cases <- list(
+    splayed = list(NULL, mine, other, mine),
+    added = list("date", mine, other, rbind(old, mine, other)),
+    replaced = list("date", mine, transform(mine, v = 7:8), rbind(old, mine))
+  )
+  for (name in names(cases)) {
+    case <- cases[[name]]
+    write <- function(df, dir) {
+      ray_write_splayed(ray_table(df), dir, case[[1]], overwrite = TRUE)
+    }
+    for (k in 1:100) {
+      dir <- local_store()
+      write(old, dir)
+      got <- with_other_write(
+        k,
+        dir,
+        function() write(case[[2]], dir),
+        function() write(case[[3]], dir)
+      )
+      if (is.null(got)) {
+        break
+      }
+      label <- paste(name, k)
+      expect_false(inherits(got$run, "error"), label = label)
+      expect_false(inherits(got$other, "error"), label = label)
+      back <- as.data.frame(ray_open(dir))
+      expect_identical(back, case[[4]], label = label)
+    }
+    expect_gt(k, 2)
+  }
+})
+
 test_that("arguments are checked before anything is written", {
   dir <- local_store()
   rt <- ray_table(stored_trades(), strings = "note")
@@ -1309,6 +1457,23 @@ test_that("a column's name has to be good for a file on every system", {
   )
   df <- write(good)
   expect_identical(as.data.frame(ray_open(dir)), df)
+})
+
+test_that("a directory can have a name that is not ASCII (#66)", {
+  skip_if_not(l10n_info()[["UTF-8"]])
+  df <- stored_trades()
+  for (by in list(NULL, "date")) {
+    dir <- file.path(local_store(), "h\u00e9 \u4e2d", "\u00fc")
+    for (i in 1:2) {
+      write_trades(dir, df, by, overwrite = i == 2)
+      expect_true(dir.exists(dir))
+      expect_identical(read_store(dir), df)
+    }
+    # A message about it has its name.
+    unlink(file.path(dir, ".sym"))
+    e <- expect_error(ray_open(dir), class = "zuray_store_error")
+    expect_match(conditionMessage(e), "h\u00e9 \u4e2d", fixed = TRUE)
+  }
 })
 
 test_that("two names that are one file here do not become one column", {
@@ -1512,6 +1677,67 @@ test_that("a table can be opened while another process replaces it", {
     stop_writing(dir, by, watch, reader_pause(by))
     expect_false(is.unsorted(seen))
     expect_gt(length(unique(seen)), 1)
+  }
+})
+
+test_that("dates that two processes add are there whole, or not yet (#66)", {
+  skip_on_cran() # it needs a machine that is not busy
+  skip_if_not_installed("callr")
+  dir <- local_store()
+  n <- 1e4
+  first <- data.frame(date = as.Date("2000-01-01"), new = "first", i = 0L)
+  ray_write_splayed(ray_table(first), dir, "date")
+  add <- function(dir, n, start) {
+    cat("ready\n")
+    flush(stdout())
+    for (i in 1:1000) {
+      # Text that is new, so that the symbol file that all dates share grows.
+      new <- paste(start, i, seq_len(n) %% 50)
+      df <- data.frame(date = as.Date(start) + i, new = new, i = i)
+      repeat {
+        done <- tryCatch(
+          is.null(ray_write_splayed(ray_table(df), dir, "date")),
+          zuray_store_error = function(e) {
+            if (e$code == "locked") NA else stop(e)
+          }
+        )
+        if (!is.na(done)) break
+      }
+      # So that the other one has its turn.
+      Sys.sleep(0.01)
+    }
+  }
+  starts <- c("2010-01-01", "2030-01-01")
+  processes <- lapply(starts, function(start) {
+    in_process(add, list(dir, n, start), start = callr::r_bg)
+  })
+  withr::defer(lapply(processes, function(process) process$kill()))
+  for (process in processes) {
+    wait_ready(process)
+  }
+  begun <- Sys.time()
+  took <- function() as.numeric(Sys.time() - begun, units = "secs")
+  seen <- c(0L, 0L)
+  while ((took() < 3 || any(seen < 3)) && took() < 60) {
+    df <- as.data.frame(ray_open(dir))
+    for (w in 1:2) {
+      of_w <- df[startsWith(df$new, starts[w]), ]
+      if (nrow(of_w) == 0) {
+        expect_identical(seen[w], 0L)
+        next
+      }
+      # Those of one process come in turn, each with all its rows.
+      days <- rep(seq_len(max(of_w$i)), each = n)
+      expect_identical(of_w$i, days)
+      expect_identical(of_w$date, as.Date(starts[w]) + days)
+      expect_identical(of_w$new, paste(starts[w], days, seq_len(n) %% 50))
+      expect_gte(max(days), seen[w])
+      seen[w] <- max(days)
+    }
+  }
+  expect_true(all(seen >= 3))
+  for (process in processes) {
+    expect_true(process$is_alive())
   }
 })
 
