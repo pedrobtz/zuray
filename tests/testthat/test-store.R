@@ -1693,7 +1693,7 @@ test_that("dates that two processes add are there whole, or not yet (#66)", {
   n <- 1e4
   first <- data.frame(date = as.Date("2000-01-01"), new = "first", i = 0L)
   ray_write_splayed(ray_table(first), dir, "date")
-  add <- function(dir, n, start) {
+  add <- function(dir, n, start, pause) {
     cat("ready\n")
     flush(stdout())
     for (i in 1:1000) {
@@ -1709,13 +1709,14 @@ test_that("dates that two processes add are there whole, or not yet (#66)", {
         )
         if (!is.na(done)) break
       }
-      # So that the other one has its turn.
-      Sys.sleep(0.01)
+      # So that the other one has its turn, and the reader too.
+      Sys.sleep(pause)
     }
   }
   starts <- c("2010-01-01", "2030-01-01")
+  pause <- max(0.01, reader_pause("date"))
   processes <- lapply(starts, function(start) {
-    in_process(add, list(dir, n, start), start = callr::r_bg)
+    in_process(add, list(dir, n, start, pause), start = callr::r_bg)
   })
   withr::defer(lapply(processes, function(process) process$kill()))
   for (process in processes) {

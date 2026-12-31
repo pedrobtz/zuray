@@ -235,14 +235,14 @@ stop_writing <- function(dir, by, stop, pause = 0) {
   stop(process)
 }
 
-# The pause for a writer that a reader here can keep up with: none, unless valgrind or
-# gctorture slows this process down, for they leave the other one as fast as it is.
+# The pause for a writer that a reader here can keep up with: five times what it takes to
+# open a small table. That is little, unless valgrind or gctorture slows this process
+# down, for they leave the other one as fast as it is.
 reader_pause <- function(by) {
   dir <- local_store()
   write_trades(dir, partition_by = by)
   # The first time R compiles the functions too.
-  took <- min(replicate(3, system.time(ray_open(dir))[["elapsed"]]))
-  if (took > 0.05) 5 * took else 0
+  5 * min(replicate(3, system.time(ray_open(dir))[["elapsed"]]))
 }
 
 expect_whole <- function(dir) {

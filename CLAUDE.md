@@ -263,6 +263,8 @@ Fixed by the design. Add others when a stage establishes them.
 - `helper-store.R`: `local_store()`, `stored_trades()` and `write_trades()`.
   `with_other_write()` makes a write as of another process before step `k` of a call: a
   new look at the disk in `R/store.R` goes in its list of steps.
+  A process that writes while the test reads rests for `reader_pause()`, for gctorture
+  slows only the reader.
   `read_store()` gives a table as it was written. `rayforce_write()` writes one without
   a record, as Rayforce does. `change_file()` damages a file, as a new one.
   `expect_store_error()` also checks that no file of the store has changed.
