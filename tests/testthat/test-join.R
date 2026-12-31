@@ -285,3 +285,59 @@ test_that("a logical without a match is NA, wherever it is from (#46)", {
     }
   }
 })
+
+test_that("a row without a match is NA for every type that Rayforce stores (#65)", {
+  dir <- local_store()
+  utc <- as.POSIXct("2000-01-01", tz = "UTC")
+  # As Rayfall, and what each is in R. A logical and a byte have no null.
+  stored <- list(
+    b8 = list("(as 'B8 [true false])", c(TRUE, FALSE)),
+    u8 = list("(as 'U8 [7 0])", c(7L, 0L)),
+    i16 = list("(as 'I16 [1 0])", 1:0),
+    i32 = list("(as 'I32 [1 0])", 1:0),
+    i64 = list("[1 0]", int64(1:0)),
+    f32 = list("(as 'F32 [1.5 0.0])", c(1.5, 0)),
+    f64 = list("[1.5 0.0]", c(1.5, 0)),
+    date = list("(as 'DATE [1 0])", as.Date("2000-01-01") + 1:0),
+    time = list("(as 'TIME [1000 0])", c(1, 0)),
+    moment = list("(as 'TIMESTAMP [1000000000 0])", utc + 1:0),
+    span = list(
+      "(as 'TIMESPAN [1000000000 0])",
+      as.difftime(c(1, 0), units = "secs")
+    ),
+    sym = list("['a 'b]", c("a", "b")),
+    str = list("[\"x\" \"y\"]", c("x", "y")),
+    guid = list(
+      "(as 'GUID [\"00000000-0000-0000-0000-000000000001\" \"ffffffff-0000-0000-0000-000000000000\"])",
+      c(
+        "00000000-0000-0000-0000-000000000001",
+        "ffffffff-0000-0000-0000-000000000000"
+      )
+    )
+  )
+  text <- sprintf(
+    "(do (.db.splayed.set \"%s/\" (table [k at %s] (list %s %s)) \"%s\") 1)",
+    dir,
+    paste(names(stored), collapse = " "),
+    "['a 'b] (as 'I32 [1 1])",
+    paste(vapply(stored, `[[`, "", 1), collapse = " "),
+    file.path(dir, ".sym")
+  )
+  ray_eval(text)
+  y <- ray_open(dir)
+  x <- ray_table(data.frame(k = c("b", "zz", "a"), at = 1L))
+  joins <- list(
+    left = ray_join(x, y, c("k", "at"), "left"),
+    asof = ray_asof_join(x, y, "k", "at")
+  )
+  for (join in names(joins)) {
+    got <- ray_collect(joins[[join]])
+    expect_identical(got$k, c("b", "zz", "a"))
+    for (type in names(stored)) {
+      # A time of day is hms's class, or a difftime.
+      same <- if (type == "time") as.vector else identity
+      want <- stored[[type]][[2]][c(2, NA, 1)]
+      expect_identical(same(got[[type]]), want, label = paste(join, type))
+    }
+  }
+})
