@@ -185,7 +185,9 @@ test_that("what any verb gives is written and opened, for every type (#43)", {
     df <- as.data.frame(q, stringsAsFactors = factors)
     if (is.null(df$row)) df[order(df$day), ] else df[order(df$row), ]
   }
-  for (name in names(verbs)) {
+  # The write is the same for all of them.
+  few <- c("ray_select", "ray_group", "left", "ray_pivot character")
+  for (name in unless_torture(names(verbs), few)) {
     for (rows in list(rt, ray_filter(rt, row > 12L))) {
       q <- verbs[[name]](rows)
       dir <- local_store()

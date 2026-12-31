@@ -424,7 +424,8 @@ test_that("a key, and the values that an aggregate picks, keep their R type", {
 
 test_that("an aggregate of a time that R has as an integer keeps its fraction (#45)", {
   for (time in integer_times()) {
-    for (x in list(time$x, as_doubles(time$x))) {
+    stored <- list(time$x, as_doubles(time$x))
+    for (x in unless_torture(stored, stored[1])) {
       df <- one_column(x)
       df$i <- seq_along(x)
       df$g <- rep(1:3, each = 2)
