@@ -55,3 +55,39 @@ raised <- function(expr) {
     interrupt = function(e) class(e)[1]
   )
 }
+
+# A call of every function that reaches the engine, by its name without `ray_`. The
+# list is checked in test-fork.R, and the calls in test-handles.R. `dir` is where to write a store. It also runs in a
+# fresh process, which has no helpers.
+entry_points <- function(dir) {
+  h <- zuray:::eval_handle("(til 5)")
+  rt <- ray_table(data.frame(x = c("a", "b"), i = 1:2))
+  by_x <- ray_table(data.frame(x = c("a", "b"), y = 3:4))
+  by_i <- ray_table(data.frame(i = 1:2, y = 3:4))
+  q <- ray_filter(rt, x == "b")
+  ray_write_splayed(rt, dir)
+  list(
+    eval = function() ray_eval("(+ 1 2)"),
+    table = function() ray_table(data.frame(x = 1)),
+    as.data.frame = function() as.data.frame(rt),
+    info = function() ray_runtime_info(),
+    threads = function() ray_set_threads(1),
+    filter = function() ray_filter(rt, x == "b"),
+    select = function() ray_select(rt, x),
+    arrange = function() ray_arrange(rt, x),
+    group = function() ray_group(rt, "x"),
+    join = function() ray_join(rt, by_x, "x"),
+    asof_join = function() ray_asof_join(rt, by_i, NULL, "i"),
+    window_join = function() {
+      ray_window_join(rt, rt, NULL, "i", c(0, 0), n = n())
+    },
+    pivot = function() ray_pivot(rt, "i", "x", "i", "sum"),
+    explain = function() ray_explain(rt),
+    collect = function() ray_collect(q),
+    open = function() ray_open(dir),
+    write_splayed = function() ray_write_splayed(rt, dir, overwrite = TRUE),
+    format = function() format(h),
+    print = function() utils::capture.output(print(h)),
+    release = function() zuray:::handle_release(h)
+  )
+}

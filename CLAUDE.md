@@ -265,6 +265,8 @@ Fixed by the design. Add others when a stage establishes them.
   `expect_store_error()` also checks that no file of the store has changed.
 - `test-store-damage.R`: `expect_damaged()` wants the words of our own check, because the
   engine refuses many of these files too.
+- `entry_points()` in `helper-engine.R` calls every function that reaches the engine. A
+  new export goes there: the tests of a fork, a running query and a fatal error use it.
 - `tests/c/fuzz_store.c`: the fuzz harness for opening a store. Its oracle is at its top.
   `make check` builds it as `replay_store` and goes through `tests/c/seeds/`.
 - `tests/c/exchange/`: stores that zuray and unpatched upstream write for each other, in

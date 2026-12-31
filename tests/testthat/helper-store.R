@@ -88,17 +88,24 @@ damage_stores <- function(dir) {
 # order, type, attributes, count of references, number of values.
 header_ends <- c(4, 16, 17, 18, 19, 20, 24, 32)
 
-# What the checks in src/zuray_store.c say. The engine refuses many of these files
-# too, but not all, and only after it has mapped them.
-our_words <- paste(
-  "is cut short|is empty|is missing|is not a file|is damaged",
-  "has a type that is not known|has -?[0-9]+ values for [0-9]+ rows",
-  "has (symbols|text|a logical value) (that|outside)|has a missing value",
-  "is not that of the other partitions|has the name of the partitions' key",
-  sep = "|"
-)
+# What the checks in src/zuray_store.c and R/record.R call a file of a store.
+file_label <- function(path) {
+  name <- basename(path)
+  if (startsWith(name, ".zuray")) {
+    return("the file of zuray's own beside the columns")
+  }
+  switch(
+    name,
+    .d = "the list of columns",
+    .sym = "the symbol file",
+    sprintf("column `%s`", name)
+  )
+}
 
-expect_damaged <- function(store, ..., info = NULL, words = our_words) {
+# Opening the store is an error, with these `words`, a pattern. They say which of our
+# checks refused it. The engine refuses many of these files too, but not all, and only
+# after it has mapped them.
+expect_damaged <- function(store, words, info = NULL) {
   for (check in c(TRUE, FALSE)) {
     e <- tryCatch(ray_open(store$dir, check = check), error = identity)
     said <- if (inherits(e, "error")) conditionMessage(e) else ""

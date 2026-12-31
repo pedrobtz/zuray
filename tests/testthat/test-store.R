@@ -358,6 +358,7 @@ test_that("Rayforce reads what was written", {
 # ---- queries -----------------------------------------------------------------
 
 test_that("every verb gives on a stored table what it gives in memory", {
+  skip_if_not_installed("hms")
   dir <- local_store()
   withr::local_seed(7)
   n <- 2000
@@ -371,7 +372,19 @@ test_that("every verb gives on a stored table what it gives in memory", {
     flag = some(c(TRUE, FALSE)),
     at = as.POSIXct("2024-01-01", tz = "UTC") + sample(1e5, n, TRUE),
     due = some(as.Date("2023-01-01") + 0:9),
-    txt = some(c("short", "longer than twelve bytes", NA))
+    txt = some(c("short", "longer than twelve bytes", NA)),
+    wide = some(int64(c("9007199254740993", "-5", "9007199254740992", NA))),
+    tod = some(hms::hms(c(3600.5, 0, 60, NA))),
+    took = some(as.difftime(c(1.5, -90, 60, NA), units = "mins")),
+    side = some(factor(
+      c("buy", "sell", NA),
+      levels = c("sell", "buy", "none")
+    )),
+    grade = some(factor(
+      c("lo", "hi", NA),
+      c("lo", "mid", "hi"),
+      ordered = TRUE
+    ))
   )
   quotes <- data.frame(
     sym = sample(c("AAA", "BBB", "h\u00e9", NA), 200, TRUE),
@@ -397,6 +410,7 @@ test_that("every verb gives on a stored table what it gives in memory", {
     name = c("a", "b", "z")
   ))
   limits <- ray_table(data.frame(date = days[1:2], most = c(1.5, 2)))
+  grades <- ray_group(rt, c("grade", "side", "wide", "tod", "took"), of = n())
   back <- as.difftime(c(-100, 0), units = "secs")
 
   d2 <- days[2]
@@ -447,6 +461,53 @@ test_that("every verb gives on a stored table what it gives in memory", {
       ray_group(t, c("date", "flag"), n = n(), v = var(qty))
     },
     group_all = function(t) ray_group(t, NULL, n = n(), first = min(date)),
+    group_types = function(t) {
+      ray_group(
+        t,
+        "flag",
+        s = sum(wide, na.rm = TRUE),
+        low = min(wide, na.rm = TRUE),
+        early = min(tod, na.rm = TRUE),
+        t = last(tod),
+        long = sum(took, na.rm = TRUE),
+        m = median(took, na.rm = TRUE),
+        a = first(side),
+        b = last(side, na.rm = TRUE),
+        best = max(grade, na.rm = TRUE),
+        worst = min(grade, na.rm = TRUE),
+        g = first(grade)
+      )
+    },
+    by_types = function(t) {
+      ray_group(t, c("grade", "side", "tod", "wide", "took"), n = n())
+    },
+    filter_types = function(t) {
+      ray_filter(t, side == "buy" & wide > 0L & !is.na(tod) | grade == "hi")
+    },
+    select_types = function(t) {
+      ray_select(t, date, side, w = wide + 1L, g = grade, tod, d = took)
+    },
+    arrange_types = function(t) {
+      ray_arrange(t, grade, desc(took), wide, side, tod)
+    },
+    join_types = function(t) {
+      ray_join(t, grades, c("grade", "side", "wide", "tod", "took"), "left")
+    },
+    window_types = function(t) {
+      ray_window_join(
+        ray_filter(other, bid > 0.5),
+        t,
+        "sym",
+        "at",
+        back,
+        s = sum(wide, na.rm = TRUE),
+        late = max(tod, na.rm = TRUE),
+        long = sum(took, na.rm = TRUE),
+        a = first(side),
+        best = max(grade, na.rm = TRUE)
+      )
+    },
+    pivot_types = function(t) ray_pivot(t, "side", "grade", "took", "sum"),
     join = function(t) ray_join(t, names, "sym"),
     join_day = function(t) ray_join(t, limits, "date"),
     join_to = function(t) sorted(ray_collect(ray_join(names, t, "sym"))),
@@ -481,7 +542,7 @@ test_that("every verb gives on a stored table what it gives in memory", {
   )
   run <- function(query, t) {
     x <- query(t)
-    if (is.data.frame(x)) x else ray_collect(x)
+    if (is.data.frame(x)) x else as.data.frame(x, stringsAsFactors = TRUE)
   }
   stored <- list(
     splayed = ray_open(splayed),

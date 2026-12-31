@@ -1,6 +1,7 @@
 test_that("each aggregate is data.table's, over types, NA and sizes of groups", {
   skip_if_not_installed("data.table")
   skip_if_not_installed("bit64")
+  skip_if_not_installed("hms")
   big <- .Machine$integer.max
   start <- as.POSIXct("2026-01-05 09:30:00.123456", tz = "Europe/Lisbon")
   values <- list(
@@ -13,20 +14,19 @@ test_that("each aggregate is data.table's, over types, NA and sizes of groups", 
     f = factor(c("lo", "hi", "lo"), levels = c("lo", "mid", "hi")),
     day = as.Date("2026-01-05") + c(3, 0, 1),
     at = start + c(60.5, 0, 1e-6, 7),
-    mins = as.difftime(c(1.5, -90, 60, 0), units = "mins")
+    mins = as.difftime(c(1.5, -90, 60, 0), units = "mins"),
+    whole_day = .Date(c(20458L, 20455L, 20456L)),
+    whole_at = .POSIXct(c(1767605401L, 1767605400L, 1767605407L), "UTC"),
+    whole_mins = as.difftime(c(3L, -90L, 60L, 0L), units = "mins"),
+    tod = hms::hms(c(3600.5, 0, 60)),
+    b = int64(c("9007199254740993", "-5", "9007199254740992"))
   )
   kinds <- c(
     c(i = "number", x = "number", l = "number", s = "text", t = "text"),
-    c(ends = "whole", f = "label", day = "day", at = "moment", mins = "span")
+    c(ends = "whole", f = "label", day = "day", at = "moment", mins = "span"),
+    c(whole_day = "day", whole_at = "moment", whole_mins = "span"),
+    c(tod = "time", b = "number")
   )
-  if (requireNamespace("hms", quietly = TRUE)) {
-    values$tod <- hms::hms(c(3600.5, 0, 60))
-    kinds[["tod"]] <- "time"
-  }
-  if (requireNamespace("zuint", quietly = TRUE)) {
-    values$b <- zuint::int64(c("9007199254740993", "-5", "9007199254740992"))
-    kinds[["b"]] <- "number"
-  }
   df <- in_groups(values)
   expect_groups_like_dt(df, "key", kinds, strings = "t")
   expect_groups_like_dt(df, c("twos", "key"), kinds, strings = c("key", "t"))

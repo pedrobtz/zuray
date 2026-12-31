@@ -20,7 +20,17 @@ test_that("a file that is cut anywhere is an error", {
       expect_true(all(c(size - 1, 31, 33) %in% cuts))
       for (cut in c(0, cuts[cuts > 0 & cuts < size])) {
         change_file(path, function(x) whole[seq_len(cut)])
-        expect_damaged(store, info = paste(basename(path), cut, "of", size))
+        how <- if (basename(path) %in% record) {
+          "is damaged"
+        } else if (cut == 0) {
+          "is empty"
+        } else if (basename(path) == ".sym") {
+          "is (cut short|damaged)" # damaged: in the last text
+        } else {
+          "is cut short"
+        }
+        words <- paste(file_label(path), how)
+        expect_damaged(store, words, paste(basename(path), cut, "of", size))
       }
       change_file(path, function(x) whole)
     }
@@ -37,7 +47,7 @@ test_that("every cut of a small text column is an error", {
   store <- list(dir = dir)
   for (cut in seq_len(length(whole) - 1)) {
     change_file(path, function(x) whole[seq_len(cut)])
-    expect_damaged(store, info = cut)
+    expect_damaged(store, "column `x` is cut short", cut)
   }
   # More than the values is no harm.
   for (more in c(1, 31, 32, 33)) {
@@ -52,10 +62,15 @@ test_that("a file that is missing is an error", {
     for (path in c(files, file.path(store$root, ".sym"))) {
       whole <- readBin(path, "raw", file.size(path))
       unlink(path)
-      expect_damaged(store, info = path)
+      words <- paste(file_label(path), "is missing")
+      if (basename(path) == ".sym") {
+        # It is looked for when a column needs it.
+        words <- "the symbol file of (2024.01.01: )?column `sym` is missing"
+      }
+      expect_damaged(store, words, path)
       # Nor is a directory a file.
       dir.create(path)
-      expect_damaged(store, info = path)
+      expect_damaged(store, paste(file_label(path), "is not a file"), path)
       unlink(path, recursive = TRUE)
       writeBin(whole, path)
     }
@@ -66,9 +81,9 @@ test_that("a file that is missing is an error", {
 test_that("a partition or table without its list of columns is an error", {
   stores <- damage_stores(local_store())
   unlink(file.path(stores$splayed$files, ".d"))
-  expect_damaged(stores$splayed, words = "holds no table")
+  expect_damaged(stores$splayed, "holds no table")
   unlink(file.path(stores$parted$files, ".d"))
-  expect_damaged(stores$parted)
+  expect_damaged(stores$parted, "2024.01.02: the list of columns is missing")
 })
 
 test_that("columns of unequal length are an error", {
@@ -78,7 +93,13 @@ test_that("columns of unequal length are an error", {
       path <- file.path(store$files, name)
       for (len in c(0, n - 1, n + 1, .Machine$integer.max)) {
         set_length(path, len)
-        expect_damaged(store, info = paste(name, len))
+        # Too many for the file, or not as many as the others.
+        words <- if (len > n) {
+          sprintf("column `%s` is cut short", name)
+        } else {
+          "has [0-9]+ values for [0-9]+ rows"
+        }
+        expect_damaged(store, words, paste(name, len))
       }
       set_length(path, n)
     }
@@ -93,7 +114,7 @@ test_that("columns of unequal length are an error", {
         x[25:32] <- as.raw(bytes)
         x
       })
-      expect_damaged(store, info = bytes)
+      expect_damaged(store, "column `price` is cut short", bytes)
     }
   }
 })
@@ -272,10 +293,7 @@ test_that("text outside the file is an error", {
   expect_s3_class(ray_open(dir, check = FALSE), "zuray_table")
   whole[21:24] <- as.raw(0)
   expect_null(try_cell(1, len = pool + 1))
-  expect_damaged(
-    list(dir = dir),
-    words = "column `x` has text outside the file"
-  )
+  expect_damaged(list(dir = dir), "column `x` has text outside the file")
 })
 
 test_that("a type that is not known is an error", {
@@ -290,7 +308,7 @@ test_that("a type that is not known is an error", {
       })
       # Another type of eight bytes or less can be read as it is.
       read <- tryCatch(
-        dim(as.data.frame(ray_open(store$dir), int64 = "integer64")),
+        dim(as.data.frame(ray_open(store$dir))),
         zuray_store_error = function(e) NULL,
         zuray_value_error = function(e) NULL
       )
@@ -346,7 +364,7 @@ test_that("a symbol file that claims more than it has is an error", {
       })
       gc()
       before <- used_bytes()
-      expect_damaged(store, info = i, words = "symbol file is cut short")
+      expect_damaged(store, "the symbol file is cut short", i)
       expect_lte(used_bytes(), before)
     }
     # The length of the first text.
@@ -354,9 +372,9 @@ test_that("a symbol file that claims more than it has is an error", {
       whole[13:16] <- as.raw(0xff)
       whole
     })
-    expect_damaged(store)
+    expect_damaged(store, "the symbol file is damaged")
     change_file(path, function(x) c(charToRaw("NONE"), whole[-(1:4)]))
-    expect_damaged(store)
+    expect_damaged(store, "the symbol file is damaged")
     change_file(path, function(x) whole)
     expect_identical(read_store(store$dir), stored_trades())
   }
@@ -369,7 +387,7 @@ test_that("a symbol file that claims more than it has is an error", {
   writeBin(empty, file.path(dir, ".sym"))
   expect_identical(as.data.frame(ray_open(dir)), df)
   change_file(file.path(dir, ".sym"), function(x) empty[1:11])
-  expect_damaged(list(dir = dir), words = "the symbol file is cut short")
+  expect_damaged(list(dir = dir), "the symbol file is cut short")
 })
 
 test_that("each number of texts but the right one is an error", {
@@ -429,7 +447,7 @@ test_that("a list of columns cannot name a file elsewhere, or one twice", {
     } else {
       sprintf("a column has a name of %d bytes", nchar(names[2]))
     }
-    expect_damaged(list(dir = dir), info = names, words = words)
+    expect_damaged(list(dir = dir), words, names)
   }
 })
 
@@ -466,11 +484,12 @@ test_that("partitions with other columns are an error", {
   expect_identical(read_store(dir), stored_trades())
   is_not <- "2024.01.02: column %d is not that of the other partitions"
   replace(rows[c(1, 3, 2, 4:5)])
-  expect_damaged(list(dir = dir), words = sprintf(is_not, 2))
+  expect_damaged(list(dir = dir), sprintf(is_not, 2))
   replace(transform(rows, buy = 1L))
-  expect_damaged(list(dir = dir), words = sprintf(is_not, 4))
+  expect_damaged(list(dir = dir), sprintf(is_not, 4))
   replace(cbind(rows, date = 1))
-  expect_damaged(list(dir = dir))
+  words <- "a column has the name of the partitions' key, `date`"
+  expect_damaged(list(dir = dir), words)
   # Rayforce leaves the last columns out of old partitions, and they are null there.
   replace(rows[1:3])
   want <- stored_trades()
@@ -624,7 +643,7 @@ test_that("a changed byte anywhere in a record is an error", {
     expect_type(read_record(bytes), "character")
   }
   change_file(path, function(x) bytes)
-  expect_damaged(list(dir = dir))
+  expect_damaged(list(dir = dir), paste(file_label(path), "is damaged"))
 })
 
 test_that("a record cannot make a column what it is not", {

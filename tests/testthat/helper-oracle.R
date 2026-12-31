@@ -357,7 +357,7 @@ in_groups <- function(values) {
 # none.
 dt_aggregate <- function(fun, name, held, na_rm) {
   x <- as.name(name)
-  if (fun == "sum" && is.integer(held)) {
+  if (fun == "sum" && is.integer(held) && !is.object(held)) {
     x <- bquote(bit64::as.integer64(.(x)))
   } else if (!fun %in% c("sum", "min", "max", "first", "last")) {
     if (!is.double(held) || bit64::is.integer64(held)) {
