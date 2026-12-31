@@ -278,7 +278,8 @@ Fixed by the design. Add others when a stage establishes them.
   be cleared. `domain_shim.c`
   and `eval_shim.c` include an engine file and make chosen calls in it fail.
   `join_shim.c` and `query_shim.c` raise a cancel at a chosen look for one: a new
-  loop over rows in a patch goes in `cancel_asof` or `cancel_window`.
+  loop over rows in a patch goes in `cancel_asof` or `cancel_window`. `store_shim.c`
+  has another process add to a file once `src/zuray_store.c` knows its size.
 - `tests/c/test_store.c`: a store written while the disk fails, at each call in turn,
   or before a kill or a power cut, and one opened while another process replaces it.
   The oracle: the old table, the new one, or one refused as cut off, and writing again

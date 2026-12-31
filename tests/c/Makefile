@@ -56,10 +56,10 @@ DISK_LIBS := -ldl
 endif
 
 ENGINE := $(addprefix $(BUILD)/,$(filter-out zuray.o,$(OBJECTS)))
-# These engine files are compiled through a shim that can make them fail or stop.
+# These files are compiled through a shim that can make them fail or stop.
 SHIMMED := $(addprefix $(BUILD)/vendor/rayforce/src/, \
-  table/domain.o lang/eval.o ops/join.o ops/query.o)
-SHIMS := $(addprefix $(BUILD)/,domain_shim.o eval_shim.o join_shim.o query_shim.o)
+  table/domain.o lang/eval.o ops/join.o ops/query.o) $(BUILD)/zuray_store.o
+SHIMS := $(addprefix $(BUILD)/,domain_shim.o eval_shim.o join_shim.o query_shim.o store_shim.o)
 
 COMPILE = @mkdir -p $(@D) && $(CC) $(CSTD) $(CFLAGS) $(PKG_CPPFLAGS) -I. $(PKG_CFLAGS)
 LINK = $(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(PKG_LIBS) -lm
@@ -117,6 +117,8 @@ $(BUILD)/domain_shim.o: vendor/rayforce/src/table/domain.c
 $(BUILD)/eval_shim.o: vendor/rayforce/src/lang/eval.c
 $(BUILD)/join_shim.o: vendor/rayforce/src/ops/join.c $(HERE)/cancel_shim.h
 $(BUILD)/query_shim.o: vendor/rayforce/src/ops/query.c $(HERE)/cancel_shim.h
+$(BUILD)/store_shim.o: zuray_store.c $(STORE_H)
+$(BUILD)/test_host.o: $(STORE_H)
 $(BUILD)/test_%.o: $(HERE)/test_%.c $(HERE)/cases.h $(HERE)/shim.h zuray_host.h zuray_convert.h
 	$(COMPILE) $(WARN) -c $< -o $@
 # rfl.c sees the engine's public header only, and the real stdio.

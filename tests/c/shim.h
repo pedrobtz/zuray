@@ -23,4 +23,8 @@ extern int zt_fail_at, zt_fail_times, zt_fails;
  * files have looked for a cancel, and at the `zt_cancel_at`-th there is one
  * (0: never). They look once in 1,024 rows, not in 65,536. */
 extern _Atomic int zt_looks, zt_cancel_at;
+
+/* store_shim.c. Called when src/zuray_store.c knows the size of a file, and has not read
+ * it yet (NULL: not). */
+extern void (*zt_sized)(const char *path);
 #endif

@@ -208,25 +208,34 @@ static void close_file(file *f)
 #define MARK_SYMBOLS MARK('S', 'T', 'R', 'L')
 #define MARK_SMALL_SYMBOLS MARK('S', 'T', 'R', 'Z')
 
+static ray_t *check_symbols(const file *f)
+{
+    uint32_t mark;
+    uint64_t count;
+    if (f->size < 12) return damaged(f, "is cut short");
+    memcpy(&mark, f->map, 4);
+    memcpy(&count, f->map + 4, 8);
+    if (mark == MARK_SMALL_SYMBOLS)
+        return ray_error("nyi", "%s is compressed, which zuray does not read", f->label);
+    if (mark != MARK_SYMBOLS) return damaged(f, "is damaged");
+    return count > (f->size - 12) / 4 ? damaged(f, "is cut short") : NULL;
+}
+
 static ray_t *read_symbols(const char *path, const char *label, ray_sym_domain_t **dom)
 {
     file f;
-    ray_t *err = open_file(path, label, &f);
-    uint32_t mark = 0;
-    uint64_t count = 0;
-    if (!err && f.size < 12) err = damaged(&f, "is cut short");
-    if (!err) {
-        memcpy(&mark, f.map, 4);
-        memcpy(&count, f.map + 4, 8);
-        if (mark == MARK_SMALL_SYMBOLS)
-            err = ray_error("nyi", "%s is compressed, which zuray does not read", label);
-        else if (mark != MARK_SYMBOLS)
-            err = damaged(&f, "is damaged");
-        else if (count > (f.size - 12) / 4)
-            err = damaged(&f, "is cut short");
+    size_t before = 0;
+    for (;;) {
+        ray_t *err = open_file(path, label, &f);
+        if (!err) err = check_symbols(&f);
+        close_file(&f);
+        if (!err) break;
+        /* Another process may have added texts, and then their number, after the size was
+         * read. So look again for as long as the size changes. */
+        if (f.size == before) return err;
+        before = f.size;
+        ray_error_free(err);
     }
-    close_file(&f);
-    if (err) return err;
     *dom = ray_sym_domain_open(path);
     return *dom ? NULL : damaged(&f, "is damaged");
 }

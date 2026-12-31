@@ -1,5 +1,5 @@
 /* Tests of the host side (src/zuray_host.c, src/zuray_net.c) and of the places
- * tools/patches changes, without R.
+ * tools/patches changes, without R, and of a symbol file that another process adds to.
  *
  * One process per case (cases.h), because the fatal flag cannot be cleared. */
 #include <rayforce.h>
@@ -16,7 +16,9 @@
 
 #include "cases.h"
 #include "shim.h"
+#include "zuray_store_files.h"
 
+#include <inttypes.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -1045,6 +1047,61 @@ static void version(void)
     CHECK(strcmp(ray_git_commit(), RAYFORCE_GIT_COMMIT) == 0);
 }
 
+/* ---- a symbol file ------------------------------------------------------ */
+
+static int more_symbols;         /* how often another process adds to the file */
+static uint64_t symbols_claimed; /* how many it says are there in the end, over those that are */
+
+/* Ten times as many as there are, so that the file never has room for them before. The
+ * engine does it so: the texts, and then their number. */
+static void add_symbols(const char *path)
+{
+    if (!more_symbols) return;
+    more_symbols--;
+    uint64_t count = 0;
+    FILE *f = fopen(path, "r+b");
+    CHECK(f && fseek(f, 4, SEEK_SET) == 0 && fread(&count, 8, 1, f) == 1 && fseek(f, 0, SEEK_END) == 0);
+    for (uint64_t i = 0, n = 10 * count; i < n; i++, count++) {
+        char text[24];
+        uint32_t len = (uint32_t)snprintf(text, sizeof text, "%" PRIu64, count);
+        CHECK(fwrite(&len, 4, 1, f) == 1 && fwrite(text, 1, len, f) == len);
+    }
+    if (!more_symbols) count += symbols_claimed;
+    CHECK(fseek(f, 4, SEEK_SET) == 0 && fwrite(&count, 8, 1, f) == 1 && fclose(f) == 0);
+}
+
+/* A reader that has the size from before, and the number from after, looks again. */
+static void symbols_added(void)
+{
+    static const int counts[] = {1, 11, 121};
+    ray_runtime_t *rt = start();
+    char root[1024], path[1100];
+    zt_sized = add_symbols;
+    for (int cut = 0; cut < 2; cut++)
+        for (int times = 0; times < 3; times++) {
+            snprintf(root, sizeof root, "%s_%d_%d", tmp_path("symbols"), cut, times);
+            snprintf(path, sizeof path, "%s/.sym", root);
+            CHECK(ray_mkdir(root) == RAY_OK);
+            FILE *f = fopen(path, "wb");
+            CHECK(f && fwrite("STRL\1\0\0\0\0\0\0\0\1\0\0\0a", 1, 17, f) == 17 && fclose(f) == 0);
+            more_symbols = times;
+            symbols_claimed = cut ? 1000000 : 0;
+            ray_sym_domain_t *dom = NULL;
+            ray_t *no = zuray_open_symbols(root, &dom);
+            if (cut && times) {
+                /* It says so, though the file has grown while it looked. */
+                CHECK(no && strstr(ray_err_msg(no), "is cut short") && !dom);
+            } else {
+                if (no) say("  added %d times: %s\n", times, ray_err_msg(no));
+                CHECK(!no && dom && more_symbols == 0 && ray_sym_domain_count(dom) == counts[times]);
+            }
+            if (no) ray_error_free(no);
+            if (dom) ray_sym_domain_release(dom);
+            ray_splay_remove_tree(root);
+        }
+    ray_runtime_destroy(rt);
+}
+
 /* ---- main --------------------------------------------------------------- */
 
 static const test_case cases[] = {
@@ -1056,7 +1113,7 @@ static const test_case cases[] = {
     CASE(fatal_sym_audit), CASE(retire_append), CASE(retire_batch), CASE(retire_extend),
     CASE(text_aggregates), CASE(group_ends), CASE(group_by_timespan), CASE(cancel_asof), CASE(cancel_window),
     CASE(join_times), CASE(joins_refused), CASE(window_values),
-    CASE(exit_refused), CASE(networking_refused), CASE(version)};
+    CASE(symbols_added), CASE(exit_refused), CASE(networking_refused), CASE(version)};
 
 int main(int argc, char **argv)
 {

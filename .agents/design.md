@@ -936,7 +936,9 @@ Writing:
   it lets no one write to a file that is mapped in the mode the engine used, so the
   symbol file could not grow just then (patch 0015). And a table that was open
   already was refused, on Linux, in the moment in which another process added texts to
-  its symbol file, which then has a new time but its old size (patch 0016). A table
+  its symbol file, which then has a new time but its old size (patch 0016). And our own
+  check called that file cut short when it had read the size from before and the number
+  of texts from after (2026-12-31, #66). It looks again while the size changes. A table
   that is replaced while it is opened is opened again, twenty times in all. More would
   not help: a reader that is always slower than a whole write never gets one.
 - **The dates of a table are listed after its record is read, and before it is read
