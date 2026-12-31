@@ -867,7 +867,7 @@ static void same_rows(const char *join, const char *left, const char *right, con
     CHECK(bytes_used() == before);
 }
 
-/* A join reads each time at its own width: a column of one or two bytes a row that
+/* #28. A join reads each time at its own width: a column of one or two bytes a row that
  * is taken for 64 bits is read past its end. The columns from disk are mapped, so
  * that this is past the end of the file too. */
 static void join_times(void)
@@ -958,7 +958,7 @@ static void joins_refused(void)
     ray_runtime_destroy(rt);
 }
 
-/* Every value of a window join's result is written, and none by a sum that a signed
+/* #28. Every value of a window join's result is written, and none by a sum that a signed
  * integer has no room for: the sanitizers see to that. */
 static void window_values(void)
 {

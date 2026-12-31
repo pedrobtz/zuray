@@ -1305,6 +1305,14 @@ static SEXP zuray_test_fatal(void)
     return R_NilValue;
 }
 
+/* The engine's memory in use. In a forked child too, where nothing may change it. */
+static SEXP zuray_test_used(void)
+{
+    ray_mem_stats_t mem = {0};
+    if (engine.rt) ray_mem_stats(&mem);
+    return Rf_ScalarReal((double)(mem.bytes_allocated + mem.direct_bytes));
+}
+
 /* Whether this process hears Ctrl-C, which it inherits from its parent. The
  * shell of a CI job on Windows ignores it, so a child that a test sends one must
  * ask to hear it. processx sees to that elsewhere. */
@@ -1351,6 +1359,7 @@ static const R_CallMethodDef call_methods[] = {
     {"zuray_test_stop", (DL_FUNC)&zuray_test_stop, 0},
     {"zuray_test_stop_held", (DL_FUNC)&zuray_test_stop_held, 0},
     {"zuray_test_fatal", (DL_FUNC)&zuray_test_fatal, 0},
+    {"zuray_test_used", (DL_FUNC)&zuray_test_used, 0},
     {"zuray_test_hear_ctrl_c", (DL_FUNC)&zuray_test_hear_ctrl_c, 1},
     {NULL, NULL, 0}
 };

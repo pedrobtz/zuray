@@ -43,6 +43,27 @@ test_that("a forked child is refused, and the parent goes on", {
   expect_identical(ray_eval(slow_query(1)), int64(slow_answer))
 })
 
+test_that("a handle that a child collects gives no memory back there", {
+  skip_on_os("windows") # it has no fork()
+  skip_if_not_installed("callr")
+  # In a process of its own, as the fork that lets go of a store in test-store.R.
+  seen <- in_process(function() {
+    used <- function() .Call(zuray:::zuray_test_used)
+    held <- new.env()
+    held$h <- zuray:::eval_handle("(til 1000000)")
+    collected <- function(i) {
+      before <- used()
+      rm("h", envir = held)
+      gc()
+      used() - before
+    }
+    children <- parallel::mclapply(1:2, collected, mc.cores = 2)
+    c(unlist(children), collected())
+  })
+  expect_identical(seen[1:2], c(0, 0))
+  expect_lt(seen[3], -8e6)
+})
+
 test_that("a child is refused although its parent never used the engine", {
   skip_on_os("windows") # it has no fork()
   skip_if_not_installed("callr")

@@ -1,5 +1,5 @@
 # Rayforce's own joins by time, as text for ray_eval(). The verbs keep away from what
-# patches 0018 and 0019 put right, so only text can show it.
+# patches 0018 and 0019 put right (#28), so only text can show it.
 
 test_that("an as-of join reads the time of each table by its own type", {
   skip_if_not_installed("data.table")

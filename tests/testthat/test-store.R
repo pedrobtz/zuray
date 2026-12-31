@@ -1321,17 +1321,16 @@ test_that("two names that are one file here do not become one column", {
     class = "data.frame",
     row.names = 1L
   )
-  written <- tryCatch(
-    {
-      ray_write_splayed(ray_table(df), dir)
-      TRUE
-    },
-    zuray_store_error = function(e) FALSE
-  )
-  if (written) {
-    expect_identical(as.data.frame(ray_open(dir)), df)
+  # Whether this disk takes one for the other, as that of macOS does.
+  probe <- local_store()
+  dir.create(probe)
+  file.create(file.path(probe, names[1]))
+  if (file.exists(file.path(probe, names[2]))) {
+    expect_store_error(ray_write_splayed(ray_table(df), dir))
+    expect_store_error(ray_open(dir))
   } else {
-    expect_error(ray_open(dir), class = "zuray_store_error")
+    ray_write_splayed(ray_table(df), dir)
+    expect_identical(as.data.frame(ray_open(dir)), df)
   }
 })
 
@@ -1476,6 +1475,8 @@ test_that("a process that is killed leaves a whole table, or one that is refused
       if (is.na(refused)) {
         expect_whole(dir)
       } else {
+        # A splayed table is replaced in one step, so only partitions can be.
+        expect_identical(by, "date")
         expect_match(refused, "cut off")
       }
     }
@@ -1675,19 +1676,34 @@ test_that("one process at a time writes to a store", {
   }
 })
 
-test_that("a store is let go after any end, and by a fork not at all", {
+test_that("a fork that lets a store go does not do so for its parent", {
+  skip_on_os("windows") # it has no fork()
+  skip_if_not_installed("callr")
+  # In a process of its own: once callr has started one, parallel does not hear of its
+  # children's end any more.
+  seen <- in_process(
+    function(dir) {
+      lock <- zuray:::store_lock(dir, quote(test()))
+      busy <- function() .Call(zuray:::zuray_parted_busy, dir)
+      # The fork has the lock's file open too.
+      let_go <- function(i) zuray:::store_unlock(lock)
+      parallel::mclapply(1:2, let_go, mc.cores = 2)
+      held <- busy()
+      zuray:::store_unlock(lock)
+      c(held, busy())
+    },
+    list(local_store())
+  )
+  expect_identical(seen, c(TRUE, FALSE))
+})
+
+test_that("a store is let go after any end", {
   dir <- local_store()
   busy <- function() .Call(zuray_parted_busy, dir)
   lock <- store_lock(dir, quote(test()))
   expect_true(busy())
   again <- tryCatch(store_lock(dir, quote(test())), error = identity)
   expect_identical(again$code, "locked")
-  if (.Platform$OS.type == "unix") {
-    # The fork has the lock's file open too. That it lets go is not for this process.
-    job <- parallel::mcparallel(store_unlock(lock))
-    parallel::mccollect(job)
-    expect_true(busy())
-  }
   store_unlock(lock)
   store_unlock(lock)
   expect_false(busy())
