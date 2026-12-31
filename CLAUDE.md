@@ -185,7 +185,8 @@ Fixed by the design. Add others when a stage establishes them.
 - **Values are told apart by their bits** (`rayfall_text()`): the bits of many
   64-bit integers are to R one NaN, and those of 0 and `NA` are 0 and -0.
 - **In a `select` an expression reads the columns made before it.** So never use a
-  column's id again for another one, and put helper columns first (§5).
+  column's id again for another one, and put helper columns first (§5). The type of what
+  comes of such a column is lost where there are no rows: `made_first()` (#53).
 - **The engine's aggregates skip nulls**, `first` and `last` too, but not `false`.
   A sum of 64-bit integers wraps round in silence (§5.2).
 - **No verb puts one of the engine's aggregates in the argument of another**: they

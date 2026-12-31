@@ -476,8 +476,8 @@ compare <- function(name, x, y, scope) {
     x <- pair[[1]]
     y <- pair[[2]]
   } else if (x$kind == "text" && isTRUE(x$string) != isTRUE(y$string)) {
-    x <- as_string(x)
-    y <- as_string(y)
+    x <- as_string(x, scope)
+    y <- as_string(y, scope)
   }
   logical_node(
     guarded(name, x, y),
@@ -509,9 +509,11 @@ present <- function(node) {
 }
 
 # The engine compares no symbol with a string. Text from the expression is both.
-as_string <- function(node) {
+as_string <- function(node, scope) {
   if (identical(node$string, FALSE)) {
-    node$value <- list("as", "'STR", node$value)
+    text <- list("as", "'STR", node$value)
+    # In an aggregate it is made before the groups: see grouped().
+    node$value <- if (is.null(scope$ahead)) text else scope$ahead(text)
   }
   node
 }

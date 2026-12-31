@@ -198,12 +198,47 @@ is_projected <- function(q) {
 query_tree <- function(q) {
   clauses <- list(from = q$from)
   clauses$where <- q$where
-  if (is_projected(q)) {
-    values <- lapply(q$columns, `[[`, "value")
-    names(values) <- column_ids(q$columns)
-    clauses <- c(clauses, values)
+  if (!is_projected(q)) {
+    return(if (length(clauses) == 1) q$from else select_tree(clauses))
   }
-  if (length(clauses) == 1) q$from else list("select", rayfall_dict(clauses))
+  values <- lapply(q$columns, `[[`, "value")
+  ids <- column_ids(q$columns)
+  names(values) <- ids
+  passed <- vapply(
+    seq_along(ids),
+    function(i) identical(values[[i]], ids[i]),
+    NA
+  )
+  after <- cumsum(passed) > 0 & !passed
+  if (any(vapply(values[after], reads_any, NA, ids = ids[passed]))) {
+    made_first(clauses, values[!passed], ids)
+  } else {
+    select_tree(c(clauses, values))
+  }
+}
+
+select_tree <- function(clauses) list("select", rayfall_dict(clauses))
+
+# A `select` that makes the columns `made`, passes the others of `ids` on, and gives those
+# of `ids` in their order. An expression reads the columns that are made before it. Where
+# there are no rows, the engine then does not always know the type of what comes of it, and
+# gives a list (#53). So the expressions are first.
+made_first <- function(clauses, made, ids, sorts = list()) {
+  passed <- setdiff(ids, names(made))
+  passed <- structure(as.list(passed), names = passed)
+  tree <- select_tree(c(clauses, made, passed, sorts))
+  list("xcols", tree, name_vector(ids))
+}
+
+# Whether a tree has one of these names.
+reads_any <- function(tree, ids) {
+  if (is_rayfall_value(tree)) {
+    return(FALSE)
+  }
+  if (is.character(tree)) {
+    return(any(tree %in% ids))
+  }
+  any(vapply(tree, reads_any, NA, ids = ids))
 }
 
 # A query that reads what `q` gives.

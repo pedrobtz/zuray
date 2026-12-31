@@ -141,22 +141,33 @@ grouped <- function(q, keys, exprs, env, call) {
   }
   clauses <- list(from = q$from)
   clauses$where <- q$where
+  values <- scope$groups$values
+  ahead <- scope$groups$ahead
+  if (length(ahead)) {
+    # Symbols as text. The engine makes that row by row, and an aggregate of it has no
+    # type where there are no rows (#53).
+    ids <- column_ids(q$columns)
+    read <- c(column_ids(keys), Filter(function(id) reads_any(values, id), ids))
+    passed <- structure(as.list(unique(read)), names = unique(read))
+    clauses <- list(from = select_tree(c(clauses, ahead, passed)))
+  }
   if (length(keys)) {
     ids <- column_ids(keys)
     clauses$by <- rayfall_dict(structure(as.list(ids), names = ids))
   }
-  tree <- list("select", rayfall_dict(c(clauses, scope$groups$values)))
-  new_query(tree, out$columns, out$ids)
+  new_query(select_tree(c(clauses, values)), out$columns, out$ids)
 }
 
 # What an expression on groups can refer to: the keys, outside an aggregate, and in
-# one all columns, which are in `rows`. `groups` collects the aggregates.
+# one all columns, which are in `rows`. `groups` collects the aggregates, and what they
+# need made ahead of the groups.
 group_scope <- function(columns, keys, env, call) {
   scope <- new_scope(keys, env, call)
   scope$rows <- new_scope(columns, env, call)
   scope$place <- "group"
   scope$groups <- new.env(parent = emptyenv())
   scope$groups$values <- list()
+  scope$rows$ahead <- function(tree) named_once(tree, "ahead", "s", scope)
   scope
 }
 

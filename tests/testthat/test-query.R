@@ -167,6 +167,113 @@ test_that("a table without rows or without columns goes through the verbs", {
   expect_identical(ray_collect(ray_filter(none, FALSE)), data.frame())
 })
 
+test_that("a column computed from no rows has its type for the next verb (#53)", {
+  df <- data.frame(
+    a = c("x", "y"),
+    b = c("y", "x"),
+    c = c("y", "y"),
+    f = factor(c("x", "y")),
+    o = factor(c("x", "y"), ordered = TRUE),
+    l = c(TRUE, FALSE),
+    i = 1:2,
+    x = c(1.5, -2),
+    day = as.Date("2024-01-01") + 0:1,
+    at = .POSIXct(1:2, "UTC"),
+    span = as.difftime(1:2, units = "mins")
+  )
+  full <- ray_table(df, strings = c("b", "o"))
+  tables <- list(
+    ray_table(df[0, ], strings = c("b", "o")),
+    ray_filter(full, i > 5L)
+  )
+  # Text as symbols (`a` and `c`) and as strings, in each pair.
+  exprs <- c(
+    list(quote(a < b), quote(a == b), quote(b > a), quote(!(a == b))),
+    list(quote(f == b), quote(a == c), quote(b == "x"), quote(a < b & l)),
+    list(quote(a %in% "x"), quote(b %in% "x"), quote(is.na(a)), quote(i > x)),
+    list(quote(-i), quote(i + 1L), quote(i / 2L), quote(x %% 2), quote(x^2)),
+    list(quote(l | i > 1L), quote(is.na(i) + 1L), "k", TRUE, NA, 1.5, 2L),
+    list(quote(a), quote(b), quote(f), quote(o), quote(l), quote(x)),
+    list(quote(day), quote(at), quote(span), quote(day > at))[-4]
+  )
+  keep <- lapply(c("a", "b", "f", "l", "i", "x"), as.name)
+  select <- function(rt, expr) {
+    do.call(ray_select, c(list(rt), keep, list(new = expr)))
+  }
+  verbs <- list(
+    select = select,
+    is.na = function(rt, expr) ray_select(select(rt, expr), w = is.na(new)),
+    same = function(rt, expr) ray_select(select(rt, expr), w = new == new),
+    filter = function(rt, expr) ray_filter(select(rt, expr), !is.na(new)),
+    arrange = function(rt, expr) ray_arrange(select(rt, expr), new, desc(i)),
+    keys = function(rt, expr) ray_group(select(rt, expr), "new", n = n()),
+    ends = function(rt, expr) {
+      ray_group(select(rt, expr), "a", s = first(new), e = last(new))
+    },
+    join = function(rt, expr) {
+      y <- ray_select(select(rt, expr), a, new)
+      ray_select(ray_join(rt, y, "a"), a, w = new == new)
+    },
+    asof = function(rt, expr) {
+      y <- ray_select(select(rt, expr), a, i, new)
+      ray_select(ray_asof_join(rt, y, "a", "i"), a, w = is.na(new))
+    }
+  )
+  aggregate <- function(fn) {
+    force(fn)
+    function(rt, expr) {
+      do.call(ray_group, list(rt, "i", w = call(fn, expr), n = quote(n())))
+    }
+  }
+  verbs <- c(verbs, lapply(c(first = "first", last = "last"), aggregate))
+  for (expr in exprs[seq_len(unless_torture(length(exprs), 3))]) {
+    for (verb in names(verbs)) {
+      # What it is with rows, or that there is no such query.
+      want <- tryCatch(
+        ray_collect(verbs[[verb]](full, expr))[0, , drop = FALSE],
+        zuray_argument_error = identity
+      )
+      if (inherits(want, "error")) {
+        next
+      }
+      row.names(want) <- NULL
+      for (rt in tables) {
+        got <- ray_collect(verbs[[verb]](rt, expr))
+        expect_identical(got, want, label = paste(verb, deparse(expr)))
+      }
+    }
+  }
+})
+
+test_that("an aggregate of a comparison of two kinds of text has a type (#53)", {
+  df <- data.frame(a = c("x", "y"), b = c("y", "y"), i = 1:2)
+  full <- ray_table(df, strings = "b")
+  none <- ray_filter(full, i > 5L)
+  for (fn in c("max", "min", "first", "last", "sum", "mean")) {
+    for (by in list(NULL, "a", "b", c("a", "i"))) {
+      group <- function(rt) {
+        w <- call(fn, quote(a == b))
+        ray_collect(do.call(ray_group, list(rt, by, w = w, n = quote(n()))))
+      }
+      got <- group(none)
+      want <- group(full)
+      label <- paste(fn, paste(by, collapse = " "))
+      expect_identical(lapply(got, class), lapply(want, class), label = label)
+      expect_identical(nrow(got), if (is.null(by)) 1L else 0L, label = label)
+      if (is.null(by)) {
+        same <- df$a == df$b
+        r <- switch(
+          fn,
+          first = same[1],
+          last = same[2],
+          do.call(fn, list(same))
+        )
+        expect_equal(want$w, r, ignore_attr = TRUE, label = label)
+      }
+    }
+  }
+})
+
 test_that("ray_select() refuses what gives no column, or two of one name", {
   rt <- ray_table(data.frame(x = 1:2, s = c("a", "b")))
   expect_snapshot(error = TRUE, {

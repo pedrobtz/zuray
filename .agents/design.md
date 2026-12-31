@@ -377,8 +377,11 @@ Decided in Stage 4, for the row verbs (2026-12-29):
 - **`ray_select()`** keeps a plain column under its name, and any other
   expression needs one. All see the columns of `.rt`, not each other. The engine
   does otherwise: in its `select` an expression reads a column made before it, if
-  one has the name. So a new column's name in the query is always a new one. No
-  column at all, or two of one name, is an error.
+  one has the name. So a new column's name in the query is always a new one. And an
+  expression that reads a column passed on is made before that one, or, where there
+  are no rows, what is made of it may have no type for the next verb (2026-12-31, #53).
+  `xcols` puts the columns back in order. For the same reason `ray_group()` makes text
+  of symbols before the groups. No column at all, or two of one name, is an error.
 - **`ray_arrange()`** takes `desc()` for high to low, dplyr's word. It is not a
   function of zuray's. `NA` is last either way, as in dplyr and data.table.
 - **`ray_filter()`** takes one condition, which must be a logical. `NA` drops the
