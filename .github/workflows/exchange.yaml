@@ -29,12 +29,13 @@ jobs:
     uses: pedrobtz/r-actions/.github/workflows/exchange.yml@v1
     with:
       profile: auto
-      # R 4.1 is the oldest that DESCRIPTION allows.
+      # R 4.3 is the oldest that zuint has. DESCRIPTION allows R 4.1, but the step that
+      # installs the dependencies asks for the suggested packages of a package too.
       legs: |
         [{"os": "ubuntu-latest", "r": "release"},
          {"os": "macos-latest", "r": "release"},
          {"os": "windows-latest", "r": "release"},
-         {"os": "ubuntu-latest", "r": "4.1"}]
+         {"os": "ubuntu-latest", "r": "4.3"}]
       quick-legs: |
         [{"os": "windows-latest", "r": "release"},
-         {"os": "ubuntu-latest", "r": "4.1"}]
+         {"os": "ubuntu-latest", "r": "4.3"}]

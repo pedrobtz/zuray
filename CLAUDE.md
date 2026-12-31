@@ -318,7 +318,7 @@ Fixed by the design. Add others when a stage establishes them.
   each system: the C tests and the symbol check, and under the full profile
   sanitizers, valgrind and, on macOS and Windows, upstream's tests.
 - `vendor.yaml` and `vendor-upstream.yaml` call the shared ones.
-- `exchange.yaml` calls the shared one: each system, and R 4.1, writes the stores of
+- `exchange.yaml` calls the shared one: each system, and R 4.3, writes the stores of
   `tools/exchange.R`, and reads those of all others. A new type of column goes there too.
 - `fuzz.yaml` calls the shared one on `tests/c/fuzz_store.c`: half a minute on a pull
   request, half an hour under the full profile. `reach-floor` counts

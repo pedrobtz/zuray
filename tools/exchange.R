@@ -25,7 +25,9 @@ span <- function(x, units, class = "difftime") {
   structure(x, units = units, class = class)
 }
 text <- c("b", "h\u00e9", NA, "longer than twelve bytes", "\u4e2d\u6587", "b")
-at <- c(0, 1709210096.123456, NA, -86400.5, 4102444800, 1)
+# R reads text such as "1e300" to another last digit on arm64, where it has no long
+# double. A quotient of two whole numbers and a power of two are the same everywhere.
+at <- c(0, 1709210096123456 / 1e6, NA, -86400.5, 4102444800, 1)
 fields <- c("years", "months", "weeks", "days", "hours", "minutes", "seconds")
 fields <- c(fields, "milliseconds", "microseconds", "nanoseconds")
 none <- c(0, 0, NA, 0, 0, 0)
@@ -37,7 +39,7 @@ columns <- list(
   day = as.Date("2024-02-28") + c(0, 0, 1, 1, 2, 2),
   logical = c(TRUE, FALSE, TRUE, TRUE, FALSE, FALSE),
   integer = c(1L, -5L, NA, .Machine$integer.max, 0L, -.Machine$integer.max),
-  double = c(1.5, -0.1, NA, 1e300, 5e-324, 1 / 3),
+  double = c(1.5, -1 / 10, NA, 2^996, 2^-1074, 1 / 3),
   symbol = text,
   string = text,
   factor = factor(text, c("unused", "b", "h\u00e9", text[4:5])),
@@ -57,11 +59,11 @@ columns <- list(
   date_integer = structure(c(-1L, 0L, NA, 19782L, 1L, 2L), class = "Date"),
   datetime = .POSIXct(at, "Europe/Lisbon"),
   datetime_integer = .POSIXct(c(-1L, 1709210096L, NA, 0L, 1L, 2L), "UTC"),
-  secs = span(c(-1.5, 0, NA, 1e-9, 1e9, 1), "secs"),
+  secs = span(c(-1.5, 0, NA, 1 / 1e9, 1e9, 1), "secs"),
   weeks = span(c(-1.5, 0.25, NA, 1, 2, 3), "weeks"),
   days_integer = span(c(-1L, 30L, NA, 0L, 1L, 2L), "days"),
   time = span(
-    c(0, 0.001, NA, 86399.999, 90000, -1.5),
+    c(0, 1 / 1000, NA, 86399999 / 1000, 90000, -1.5),
     "secs",
     c("hms", "difftime")
   ),
