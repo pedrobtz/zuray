@@ -696,3 +696,39 @@ test_that("the settings of the session change nothing", {
   expect_identical(got[[1]]$up, c(100001L, 200000L, 100007L))
   expect_identical(got[[2]], unname(as.list(got[[1]]))[4:5])
 })
+
+test_that("numbers are written with a point where the locale has a comma (#54)", {
+  # R warns that this category is best left alone, and people set it.
+  set <- function(to) suppressWarnings(Sys.setlocale("LC_NUMERIC", to))
+  old <- Sys.getlocale("LC_NUMERIC")
+  withr::defer(set(old))
+  comma <- function(to) nzchar(set(to)) && sprintf("%.1f", 0.5) == "0,5"
+  known <- c("de_DE.UTF-8", "fr_FR.UTF-8", "fr_FR", "German_Germany.1252")
+  rt <- ray_table(data.frame(i = 1:4, x = c(1, 1.5, 0.1 + 0.2, 0.3)))
+  value <- c(0.1 + 0.2, 1.5)
+  run <- function() {
+    list(
+      ray_collect(ray_filter(rt, x > 1.25)),
+      ray_collect(ray_select(rt, y = x * 0.5, z = x == 0.1 + 0.2)),
+      ray_collect(ray_pivot(rt, "i", "x", "i", "last")),
+      ray_explain(ray_filter(rt, x > 1.25 | x %in% value)),
+      as.data.frame(ray_eval("(select {from: t where: (> x 1.25)})", t = rt))
+    )
+  }
+  set("C")
+  want <- run()
+  expect_identical(want[[1]], data.frame(i = 2L, x = 1.5))
+  expect_named(
+    want[[3]],
+    c("i", "0.29999999999999999", "0.30000000000000004", "1", "1.5")
+  )
+  expect_match(want[[4]], "I(c(0.30000000000000004, 1.5))", fixed = TRUE)
+  if (!any(vapply(known, comma, NA))) {
+    skip("no locale with a decimal comma here")
+  }
+  here <- Sys.getlocale("LC_NUMERIC")
+  expect_no_warning(got <- run())
+  expect_identical(got, want)
+  # It is as it was.
+  expect_identical(Sys.getlocale("LC_NUMERIC"), here)
+})

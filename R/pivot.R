@@ -169,9 +169,9 @@ value_names <- function(x, kind) {
 number_names <- function(x) {
   x <- x + 0 # not -0
   values <- unique(x)
-  text <- sprintf("%.15g", values)
+  text <- with_point(sprintf("%.15g", values))
   alike <- text %in% text[duplicated(text)]
-  text[alike] <- sprintf("%.17g", values[alike])
+  text[alike] <- with_point(sprintf("%.17g", values[alike]))
   text[match(x, values)]
 }
 

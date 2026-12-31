@@ -57,6 +57,17 @@ check_times <- function(times, call, note = "") {
   TRUE
 }
 
+# Run code that writes or reads numbers as text, with a point in every locale. R itself
+# keeps this category at "C", and warns who sets it.
+with_point <- function(code) {
+  locale <- Sys.getlocale("LC_NUMERIC")
+  if (!locale %in% c("C", "POSIX")) {
+    on.exit(suppressWarnings(Sys.setlocale("LC_NUMERIC", locale)))
+    Sys.setlocale("LC_NUMERIC", "C")
+  }
+  code
+}
+
 # Text in UTF-8, or NA. Not with enc2utf8() alone: in a session that has no
 # character for the byte ff, that gives the four characters "<ff>".
 to_utf8 <- function(x) {

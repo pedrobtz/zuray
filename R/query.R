@@ -420,7 +420,7 @@ explain_names <- function(q, built) {
 
 # A value as R code that makes it again to the last bit, if there is a short one.
 value_code <- function(x) {
-  code <- exact_code(x$value)
+  code <- with_point(exact_code(x$value))
   if (is.null(code)) {
     return(sprintf("(not shown: length %.0f)", count_values(x$value)))
   }

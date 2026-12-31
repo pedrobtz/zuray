@@ -322,7 +322,7 @@ single <- function(x) {
 # Rayfall reads a number of 15 digits as R does while its power of ten is exact.
 # Any other goes in as a value.
 double_literal <- function(x) {
-  text <- sprintf("%.15g", x)
+  text <- with_point(sprintf("%.15g", x))
   size <- abs(x)
   if ((size != 0 && (size < 1e-7 || size >= 1e15)) || as.numeric(text) != x) {
     return(rayfall_value(single(x)))
