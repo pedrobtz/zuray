@@ -42,6 +42,8 @@ jobs:
       # The examples without the suggested packages, on CRAN's Fedora compiler. testthat
       # is one of them, so no test runs there. Full profile only.
       nosuggests: true
+      # Above the default of 15: Windows with R-devel takes 14 to 15 under `full-ci`.
+      pr-timeout-minutes: 25
       # An R without long double, as one of CRAN's machines has. Full profile only.
       nold: true
       # A test that is skipped for another reason than these fails the job, so that no
