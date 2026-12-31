@@ -207,7 +207,9 @@ test_that("SIGINT is the engine's during a query and R's again after it", {
 test_that("what R itself would stop for stops the query too", {
   # R looks at a time limit where it looks for the stop button of a graphical
   # console, which sends no signal. The error is lost to the engine's frames.
-  text <- slow_query()
+  # The query is as long as one can be, for it is stopped. slow_query() is not enough:
+  # measured while other processes ran, it was over in less than the limit.
+  text <- slow_query(250)
   limited <- function() {
     setTimeLimit(elapsed = 0.2, transient = TRUE)
     on.exit(setTimeLimit())

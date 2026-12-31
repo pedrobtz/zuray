@@ -236,7 +236,9 @@ Fixed by the design. Add others when a stage establishes them.
   of the package, `interrupt_query()` and `interrupt_copy()` send one Ctrl-C,
   and `with_little_memory()` limits the memory of one (Linux).
 - Some CI builds are sixty times as slow. So a query that has to take a while is
-  measured first, as in `slow_query()`, and never repeated a fixed number of times.
+  measured first, as in `slow_query()`, and never repeated a fixed number of times,
+  unless the test stops it. What is measured beside other processes can be a seventh of
+  that on a quiet machine.
   `unless_torture(n, few)` is a smaller size under gctorture, only for where more
   rows or values take the same way through the C.
 - `helper-table.R`: `column_types()` has a column of every type, for loops over
