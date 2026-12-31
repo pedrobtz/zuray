@@ -49,7 +49,13 @@ These points differ from R:
 \itemize{
 \item The engine has no infinite number, so \code{min()} and \code{max()} of no values are
 \code{NA}, without R's warning. So is \code{mean()} of none, which is \code{NaN} in R. And so
-is a sum of doubles that is too large for one, or a mean that needs it.
+is a sum of doubles that is too large for one, or a mean or a median that needs
+it.
+\item A sum of doubles, and what needs one, can differ from R's in the last digits, and
+for the same rows between a partitioned table and one that is not.
+\item \code{sd()} and \code{var()} lose digits where the values are far from 0 beside their
+spread. At 1e12 times the spread about eight digits are right, at 1e14 times
+about four. Subtract a number near the values first.
 \item \code{sum()} of an integer is a 64-bit integer, the \code{int64} of the zuint package.
 One too large for that is \code{NA}.
 \item \code{median()} of numbers is always a double.

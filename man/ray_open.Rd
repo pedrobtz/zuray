@@ -73,7 +73,8 @@ crash R.
 file is missing or damaged, when a newer version of zuray or Rayforce has written
 it in a form that this one does not know, and when a write to a partitioned
 table was cut off while it moved partitions in. It also raises one when other
-processes write to the table faster than it can be opened, after twenty tries.
+processes write to the table faster than it can be opened, after twenty tries, or
+when one is still moving partitions in after 60 seconds.
 }
 
 \examples{

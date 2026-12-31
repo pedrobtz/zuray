@@ -46,7 +46,8 @@ one it is when the query runs.
 An expression is R code. It is translated to Rayfall, the engine's language,
 and gives the answer that R would give. These functions have a translation:
 \itemize{
-\item \code{+}, \code{-}, \code{*}, \code{/}, \code{^}, \code{\%\%} and \code{\%/\%}, for numbers and logicals;
+\item \code{+}, \code{-}, \code{*}, \code{/}, \code{^}, \code{\%\%} and \code{\%/\%}, for numbers and logicals. \code{^} takes no
+\code{int64}; \code{x / 1} is a double;
 \item \code{==}, \code{!=}, \code{<}, \code{<=}, \code{>} and \code{>=}, for two values of the same type or two
 numbers;
 \item \code{&}, \code{|} and \code{!}, for logicals and numbers;
@@ -58,20 +59,24 @@ Any other function is a \code{zuray_argument_error} that names it. A part that n
 no column can be computed before: \code{from <- as.Date("2026-01-05")}, then
 \code{ray_filter(rt, day >= from)}.
 
-A name is a column, or else a variable of the caller. That must be one value,
-except after \code{\%in\%}.
+A name is a column, or else a variable of the function that calls the verb. In a
+function of yours that passes its \code{...} on to a verb, that is this function and
+not its caller. The variable must be one value, except after \code{\%in\%}.
 
 As in R, a comparison with \code{NA} is \code{NA}, and an integer result out of range is
 \code{NA}, though without R's warning. These points differ:
 \itemize{
 \item The engine has no infinite number. A result that would be infinite, such as
-\code{1 / 0}, is \code{NA}. \code{Inf} in an expression is a \code{zuray_value_error}. So is \code{""} as
-a new column, which the engine cannot tell from \code{NA}; \code{x == ""} works.
+\code{x / 0}, is \code{NA}. \code{Inf} in an expression is a \code{zuray_value_error}. So is
+\code{1 / 0}: a part that has no column is computed by R. And so is \code{""} as a new
+column, which the engine cannot tell from \code{NA}; \code{x == ""} works.
 \item Text is compared and sorted by its bytes in UTF-8, as R does in the C locale:
 \code{"B"} comes before \code{"a"}. A factor is compared as text, and only for
 equality.
 \item An \code{int64} mixes with a double only when that is one whole number from R.
 \code{x / 1} turns an \code{int64} into a double.
+\item \code{\%in\%} compares a \code{difftime} as a duration, as \code{==} does: 60 minutes are in
+\code{as.difftime(1, units = "hours")}. R's \code{\%in\%} compares only the numbers.
 \item \code{\%in\%} looks at each value in turn for a column stored as \code{STR}, so a long
 set is slow there. See \code{strings} in \code{\link[=ray_table]{ray_table()}}.
 \item \code{^} can differ from R in the last digit.

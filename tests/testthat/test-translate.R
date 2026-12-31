@@ -732,3 +732,27 @@ test_that("numbers are written with a point where the locale has a comma (#54)",
   # It is as it was.
   expect_identical(Sys.getlocale("LC_NUMERIC"), here)
 })
+
+test_that("points where a verb differs from R are as documented (#55)", {
+  rt <- ray_table(data.frame(
+    x = 1:3,
+    d = as.difftime(c(1, 60, 120), units = "mins")
+  ))
+  limit <- 1L
+  outer <- function(rt, ...) {
+    limit <- 2L
+    ray_select(rt, x, ...)
+  }
+  expect_identical(
+    ray_collect(outer(rt, up = x > limit))$up,
+    c(FALSE, FALSE, TRUE)
+  )
+  hours <- as.difftime(1:2, units = "hours")
+  expect_identical(ray_collect(ray_filter(rt, d %in% hours))$x, 2:3)
+  one <- hours[1]
+  expect_identical(ray_collect(ray_filter(rt, d == one))$x, 2L)
+  # Half of a sum that is out of range.
+  big <- ray_table(data.frame(x = .Machine$double.xmax * c(1, 0.9)))
+  got <- ray_collect(ray_group(big, NULL, m = median(x), high = max(x)))
+  expect_identical(got, data.frame(m = NA_real_, high = .Machine$double.xmax))
+})

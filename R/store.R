@@ -274,7 +274,8 @@ is_code <- function(x, code) inherits(x, "zuray_failure") && x$code == code
 #' file is missing or damaged, when a newer version of zuray or Rayforce has written
 #' it in a form that this one does not know, and when a write to a partitioned
 #' table was cut off while it moved partitions in. It also raises one when other
-#' processes write to the table faster than it can be opened, after twenty tries.
+#' processes write to the table faster than it can be opened, after twenty tries, or
+#' when one is still moving partitions in after 60 seconds.
 #' @seealso [ray_write_splayed()] to write one, [zuray-conditions] for the errors.
 #' @examples
 #' dir <- tempfile()
@@ -500,7 +501,8 @@ with_record <- function(x, record, call) {
 #' @param dir The directory to write to. It is created if it is not there.
 #' @param partition_by `NULL`, or the name of the column of dates to partition by.
 #' @param table The name of the table in a partitioned store. By default it is
-#'   `"table"`. Two tables of a store cannot have names that differ only in case.
+#'   `"table"`, also where the store has a table of another name: this then is a
+#'   second one. Two tables of a store cannot have names that differ only in case.
 #' @param overwrite Whether to replace a table that is there, or its partitions of
 #'   the same dates. By default they are an error.
 #' @return `dir`, invisibly.

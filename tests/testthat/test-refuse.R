@@ -261,5 +261,6 @@ test_that("a refusal says what to do", {
     ray_eval("x", a.b = 1)
     ray_eval("d", d = data.frame(x = 1), x = 2)
     ray_select(ray_table(data.frame(x = 1)), note = "")
+    ray_filter(ray_table(data.frame(x = 1)), x < 1 / 0)
   })
 })

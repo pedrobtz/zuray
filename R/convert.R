@@ -198,14 +198,15 @@ check_column <- function(plan, lossy, subject) {
     return(invisible())
   }
   where <- sprintf("in row %.0f", bad$row)
+  fix <- if (nzchar(subject$fix)) paste0("; ", subject$fix) else ""
   problem <- switch(
     bad$reason,
     na = missing_logical(plan$data, where),
-    infinite = sprintf("is infinite %s; %s", where, subject$fix),
+    infinite = sprintf("is infinite %s%s", where, fix),
     empty = sprintf(
-      "has an empty string %s, which the engine cannot tell from NA; %s",
+      "has an empty string %s, which the engine cannot tell from NA%s",
       where,
-      subject$fix
+      fix
     ),
     fraction = sprintf(
       "has a %s %s",

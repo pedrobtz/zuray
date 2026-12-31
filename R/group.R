@@ -36,7 +36,13 @@
 #'
 #' * The engine has no infinite number, so `min()` and `max()` of no values are
 #'   `NA`, without R's warning. So is `mean()` of none, which is `NaN` in R. And so
-#'   is a sum of doubles that is too large for one, or a mean that needs it.
+#'   is a sum of doubles that is too large for one, or a mean or a median that needs
+#'   it.
+#' * A sum of doubles, and what needs one, can differ from R's in the last digits, and
+#'   for the same rows between a partitioned table and one that is not.
+#' * `sd()` and `var()` lose digits where the values are far from 0 beside their
+#'   spread. At 1e12 times the spread about eight digits are right, at 1e14 times
+#'   about four. Subtract a number near the values first.
 #' * `sum()` of an integer is a 64-bit integer, the `int64` of the zuint package.
 #'   One too large for that is `NA`.
 #' * `median()` of numbers is always a double.
