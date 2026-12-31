@@ -167,11 +167,18 @@ as_query <- function(x, call, arg = ".rt") {
 
 name_vector <- function(ids) paste0("[", paste(ids, collapse = " "), "]")
 
-# A template without the names of the elements, which belong to rows. Those of a
-# duration are the names of its fields.
+# The attributes that hold for the rows of a column, not for the column. The names of a
+# duration, which is a list, are those of its fields.
+row_attributes <- function(storage) {
+  c(if (storage != "list") "names", "dim", "dimnames", "row.names", "tsp")
+}
+
+# A template without them.
 row_free <- function(template) {
-  if (!identical(template$storage, "list")) {
-    template$attributes$names <- NULL
+  if (!is.null(template)) {
+    for (name in row_attributes(template$storage)) {
+      template$attributes[[name]] <- NULL
+    }
   }
   template
 }

@@ -651,6 +651,23 @@ static ray_t *write_failed(ray_err_t err)
     return fail(err, "the files cannot be written");
 }
 
+static void remove_list(const char *dir)
+{
+    char path[PATH_ROOM];
+    ray_t *no = join(path, dir, ".d");
+    if (no) ray_error_free(no); else remove(path);
+}
+
+/* The table that was written to `in->dir`, opened: one that cannot be may not take the
+ * place of one that can. */
+static ray_t *check_written(const source *in)
+{
+    ray_t *t = open_table(in);
+    if (RAY_IS_ERR(t)) return t;
+    ray_release(t);
+    return NULL;
+}
+
 ray_t *zuray_write_splayed(ray_t *table, const char *dir, int replace, zuray_bytes record)
 {
     char symbols[PATH_ROOM];
@@ -672,8 +689,16 @@ ray_t *zuray_write_splayed(ray_t *table, const char *dir, int replace, zuray_byt
         return no;
     }
     err = ray_splay_write_table_ctx(table, &w, symbols, true);
-    err = ray_splay_write_finish(&w, err, true);
-    return err == RAY_OK ? NULL : write_failed(err);
+    if (err == RAY_OK) {
+        source in = {.dir = w.dir, .part = "", .deep = 1};
+        no = open_symbols(dir, &in.dom);
+        if (!no) no = check_written(&in);
+        if (in.dom) ray_sym_domain_release(in.dom);
+        /* The engine takes a list of columns for a table, and would leave it. */
+        if (no && !w.staged) remove_list(w.dir);
+    }
+    err = ray_splay_write_finish(&w, no ? RAY_ERR_CORRUPT : err, true);
+    return no ? no : err == RAY_OK ? NULL : write_failed(err);
 }
 
 /* ---- writing partitions ------------------------------------------------- */
@@ -792,35 +817,47 @@ static ray_t *write_symbols(ray_t *values, const char *root)
     return no;
 }
 
-/* Write the rows of every partition to a directory of its own in `staging`. */
+/* Write `n` rows to a directory of their own in `staging`, partition `p`, and see that it
+ * opens. */
+static ray_t *stage_part(const zuray_partition_job *in, int64_t p, ray_t *values, const char *staging,
+                         const int64_t *rows, int64_t n, ray_sym_domain_t *dom, bool durable)
+{
+    char symbols[PATH_ROOM], dir[PATH_ROOM], label[32];
+    ray_t *no = join(symbols, in->root, ".sym");
+    if (!no) no = join(dir, staging, in->dirs[p]);
+    if (no) return no;
+    ray_t *index = ray_vec_new(RAY_I64, n);
+    if (!index || RAY_IS_ERR(index)) return index ? index : no_memory();
+    memcpy(ray_data(index), rows, (size_t)n * sizeof *rows);
+    index->len = n;
+    ray_t *part = ray_at_fn(values, index);
+    ray_release(index);
+    if (!part || RAY_IS_ERR(part)) return part ? part : no_memory();
+    ray_splay_write_t w;
+    ray_err_t err = ray_splay_write_begin_mode(dir, RAY_COMPRESS_OFF, &w);
+    if (err == RAY_OK) {
+        w.no_auto_index = true;
+        no = claim_names(part, w.dir);
+        err = no ? RAY_ERR_IO : ray_splay_write_table_ctx(part, &w, symbols, durable);
+        err = ray_splay_write_finish(&w, err, durable);
+    }
+    ray_release(part);
+    if (no) return no;
+    if (err != RAY_OK) return write_failed(err);
+    snprintf(label, sizeof label, "%s: ", in->dirs[p]);
+    return check_written(&(source){.dir = dir, .part = label, .dom = dom, .deep = 1});
+}
+
+/* Write the rows of every partition. */
 static ray_t *stage(const zuray_partition_job *in, ray_t *values, const char *staging, int64_t *rows,
                     const int64_t *ends, bool durable)
 {
-    char symbols[PATH_ROOM], dir[PATH_ROOM];
-    ray_t *no = join(symbols, in->root, ".sym");
-    for (int64_t p = 0, from = 0; !no && p < in->n; from = ends[p++]) {
-        if (ray_interrupted()) return ray_error("cancel", NULL);
-        no = join(dir, staging, in->dirs[p]);
-        if (no) return no;
-        int64_t n = ends[p] - from;
-        ray_t *index = ray_vec_new(RAY_I64, n);
-        if (!index || RAY_IS_ERR(index)) return index ? index : no_memory();
-        memcpy(ray_data(index), rows + from, (size_t)n * sizeof *rows);
-        index->len = n;
-        ray_t *part = ray_at_fn(values, index);
-        ray_release(index);
-        if (!part || RAY_IS_ERR(part)) return part ? part : no_memory();
-        ray_splay_write_t w;
-        ray_err_t err = ray_splay_write_begin_mode(dir, RAY_COMPRESS_OFF, &w);
-        if (err == RAY_OK) {
-            w.no_auto_index = true;
-            no = claim_names(part, w.dir);
-            err = no ? RAY_ERR_IO : ray_splay_write_table_ctx(part, &w, symbols, durable);
-            err = ray_splay_write_finish(&w, err, durable);
-        }
-        ray_release(part);
-        if (!no && err != RAY_OK) no = write_failed(err);
-    }
+    ray_sym_domain_t *dom;
+    ray_t *no = open_symbols(in->root, &dom);
+    for (int64_t p = 0, from = 0; !no && p < in->n; from = ends[p++])
+        no = ray_interrupted() ? ray_error("cancel", NULL)
+                               : stage_part(in, p, values, staging, rows + from, ends[p] - from, dom, durable);
+    if (dom) ray_sym_domain_release(dom);
     return no;
 }
 

@@ -825,6 +825,16 @@ The record:
   any other file is looked at. The engine's own format numbers its files too:
   the generation in a column's header has to be 0. 2 is the compressed form,
   which v3.6.0 reads and zuray does not, and a higher one is refused as unknown.
+- **A record is read back before anything is written** (2026-12-31, #43). One that
+  `ray_open()` would refuse is an error, and the table that is there stays. The review
+  found two that were written and refused: of a logical that can be `NA`, which a query
+  holds as `I32`, and of a factor whose levels have names. The first is a type of
+  column now, and the names of levels, units, classes and time zones are dropped.
+  Attributes that hold for the rows, such as `tsp`, are dropped like the names of
+  elements, and by every query too.
+- **A logical that is `I32` and an integer are two types of column** (2026-12-31, #43).
+  Dates of one are not added to a table with the other, for the record would say the
+  wrong thing of some rows.
 - **A store without the record is one that Rayforce wrote.** Its columns come
   back as results of `ray_eval()` do: base R's types, UTC, and text as character.
   If Rayforce has written over one of zuray's, the record holds for the columns
@@ -868,6 +878,9 @@ Writing:
   new table is there. When R is killed in the first write of a splayed table, its files
   stay, and writing there is refused until they are deleted. A disk that says a file is
   flushed when it is not can lose a table, and so can a network drive: neither is tested.
+- **New files are opened before they take the place of the old ones** (2026-12-31, #43),
+  with the checks of `ray_open(check = TRUE)`. So a table that cannot be opened never
+  replaces one that can, whatever the reason.
 - **Ctrl-C is heard until the moving begins**, and then waits for its end.
 - **One process writes at a time**, by a lock of the file `.zuray.lock` or of the
   engine's `.write.lock`. The second gets an error. It asks for the first lock for a

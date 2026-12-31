@@ -87,6 +87,21 @@ column_types <- function() {
   types
 }
 
+# A data frame of `n` rows with a column of every type, without names of elements.
+all_types <- function(n) {
+  types <- column_types()
+  names(types$named) <- NULL
+  columns <- lapply(types, function(x) {
+    i <- rep_len(seq_len(count_values(x)), n)
+    if (inherits(x, "zutempo_duration")) {
+      structure(lapply(unclass(x), `[`, i), class = class(x))
+    } else {
+      x[i]
+    }
+  })
+  structure(columns, class = "data.frame", row.names = .set_row_names(n))
+}
+
 # The error for a column `x` that ray_table() refuses. Nothing may stay in the
 # engine, not even the symbols of the good column before it.
 refused <- function(x, ..., lossy = "error") {

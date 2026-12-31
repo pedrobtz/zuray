@@ -567,6 +567,8 @@ test_that("a changed byte anywhere in a record is an error", {
 test_that("a record cannot make a column what it is not", {
   ok <- c("engine 3.6.0", "column I32 integer x")
   expect_type(read_record(record_with(ok)), "list")
+  # A logical that can be NA (#43).
+  expect_type(read_record(record_with("column I32 logical x")), "list")
   bad <- list(
     # Not of the form
     c(ok, "attribute"),
@@ -594,6 +596,7 @@ test_that("a record cannot make a column what it is not", {
     c(ok, "attribute character 1 dimnames", "=3"),
     c(ok, "attribute integer 1 row.names", "=3"),
     c(ok, "attribute double 1 tsp", "=3ff0000000000000"),
+    c(ok, "attribute character 1 names", "=a"),
     c(ok, "attribute double 1 n", "=1"),
     c(ok, "attribute double 1 n", "=3ff000000000000x"),
     c(ok, "attribute character 1 class", "=data.frame"),
@@ -602,6 +605,7 @@ test_that("a record cannot make a column what it is not", {
     c("column I32 environment x"),
     c("column I32 closure x"),
     c("column I32 character x"),
+    c("column I64 logical x"),
     # A factor without levels, with one twice, or with numbers for them
     c("column SYM integer x", "attribute character 1 class", "=factor"),
     c(

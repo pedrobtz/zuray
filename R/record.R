@@ -56,13 +56,36 @@ record_bytes <- function(record) {
 
 checksum <- function(bytes) .Call(zuray_checksum, bytes)
 
+# The bytes of a record that ray_open() will take. A table that cannot be opened may
+# not replace one that can, so this is found out before anything is written.
+checked_record <- function(record, dir, call) {
+  for (column in record$columns) {
+    lines <- column_lines(column)
+    again <- tryCatch(parse_column(lines), record_error = function(e) NULL)
+    if (is.null(again)) {
+      problem <- "cannot be written: the attributes of column `%s` cannot be stored"
+      store_abort(dir, sprintf(problem, column$name), call)
+    }
+  }
+  bytes <- record_bytes(record)
+  problem <- read_record(bytes)
+  if (is.character(problem)) {
+    store_abort(dir, paste("cannot be written:", problem), call)
+  }
+  bytes
+}
+
 column_lines <- function(column) {
   template <- column$template
   storage <- if (is.null(template)) "-" else template$storage
-  attributes <- Filter(is_kept, template$attributes)
+  attributes <- template$attributes
+  # These say what the values are, with names or without.
+  needed <- names(attributes) %in% c("class", "levels", "units", "tzone")
+  attributes[needed] <- lapply(attributes[needed], as.vector)
+  attributes <- Filter(is_kept, attributes)
   c(
     paste("column", column$type, storage, escape_text(column$name)),
-    unlist(Map(attribute_lines, names(attributes), attributes))
+    unlist(Map(attribute_lines, names(attributes), attributes), FALSE, FALSE)
   )
 }
 
@@ -187,8 +210,7 @@ parse_column <- function(lines) {
     values <- lines[at + seq_len(n)]
     expect_record(all(startsWith(values, "=")))
     name <- unescape_text(words[4])
-    # Those that hold for the rows, and those that change what a vector is.
-    unfit <- c("dim", "dimnames", "row.names", "tsp", names(attributes))
+    unfit <- c(row_attributes(storage), names(attributes))
     expect_record(!is.na(name) && !name %in% unfit)
     attributes[[name]] <- parse_values(substring(values, 2L), words[2])
     at <- at + n + 1L
@@ -227,9 +249,10 @@ parse_values <- function(text, storage) {
   values
 }
 
-# The engine's types for the kinds of column_plan().
+# The engine's types for the kinds of column_plan(). A logical that a query made can be
+# NA, which only an integer can.
 plan_types <- list(
-  logical = "B8",
+  logical = c("B8", "I32"),
   integer = "I32",
   double = "F64",
   integer64 = "I64",

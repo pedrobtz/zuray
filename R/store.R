@@ -455,7 +455,8 @@ with_record <- function(x, record, call) {
 #'
 #' @section When it fails:
 #' A write that fails, or that is stopped with Ctrl-C, leaves the table that was
-#' there, or none. This holds for all partitions of one call together. Once the
+#' there, or none. This holds for all partitions of one call together. The new files
+#' are opened before they take the place of the old ones. Once the
 #' partitions are being moved into their place, Ctrl-C waits until all of them are.
 #' If R is killed or the disk fails just then, [ray_open()] refuses the table until
 #' these dates are written again.
@@ -469,6 +470,9 @@ with_record <- function(x, record, call) {
 #'   `con`, which some system does not take, is refused.
 #' * Classes, time zones, units and levels are stored, and other attributes of a
 #'   column if they are plain vectors. Row names and names of elements are not.
+#' * A logical column that a query computed can have `NA`, which the engine's logical
+#'   type cannot. It is stored as an integer and comes back as a logical. Dates are
+#'   added to such a column only from another one like it.
 #' * The symbols of a store, its distinct strings, are in one file that only grows.
 #'   Text that no row has any more stays in it.
 #'
@@ -484,8 +488,8 @@ with_record <- function(x, record, call) {
 #' `ray_write_splayed()` raises
 #'
 #' * a `zuray_store_error` when there is a table already, when `dir` has other files
-#'   in it, when the columns are not those of the table to add to, or when a file
-#'   cannot be written;
+#'   in it, when the columns are not those of the table to add to, when a file
+#'   cannot be written, or when [ray_open()] would refuse what was;
 #' * a `zuray_value_error` when a date is missing or outside the years 0 to 9999;
 #' * a `zuray_argument_error` when a column's name cannot be that of a file.
 #' @seealso [ray_open()].
@@ -601,7 +605,7 @@ stored_source <- function(rt, call) {
 cannot_write <- "cannot be written"
 
 write_splayed <- function(source, dir, overwrite, call) {
-  bytes <- record_bytes(list(columns = source$columns))
+  bytes <- checked_record(list(columns = source$columns), dir, call)
   done <- .Call(zuray_splayed_write, source$handle, dir, overwrite, bytes)
   store_value(done, dir, cannot_write, call)
 }
@@ -652,8 +656,8 @@ write_parted <- function(source, dir, table, by, store, overwrite, call) {
   )
   records <- list(
     bytes,
-    record_bytes(c(record, list(pending = dates))),
-    record_bytes(record)
+    checked_record(c(record, list(pending = dates)), dir, call),
+    checked_record(record, dir, call)
   )
   done <- .Call(
     zuray_parted_write,
@@ -701,8 +705,12 @@ check_dates <- function(dir, table, record, had, dates, overwrite, call) {
 # `info` is that table's.
 added_columns <- function(info, columns, at, dir, table, call) {
   names <- column_names(columns)
-  types <- vapply(columns, `[[`, "", "type")
-  if (!identical(names, info$names) || !identical(types, info$types)) {
+  new <- described_types(
+    vapply(columns, `[[`, "", "type"),
+    lapply(columns, `[[`, "template")
+  )
+  old <- described_types(info$types, info$template$columns)
+  if (!identical(names, info$names) || !identical(new, old)) {
     listed <- function(names, types) {
       paste(sprintf("`%s` %s", names, types), collapse = ", ")
     }
@@ -710,8 +718,8 @@ added_columns <- function(info, columns, at, dir, table, call) {
     problem <- sprintf(
       problem,
       table,
-      listed(info$names, info$types),
-      listed(names, types)
+      listed(info$names, old),
+      listed(names, new)
     )
     store_abort(dir, problem, call)
   }
@@ -733,6 +741,18 @@ added_columns <- function(info, columns, at, dir, table, call) {
     columns[[i]]["template"] <- list(old)
   }
   columns
+}
+
+# The engine's types of columns. One of integers can have the logicals of a query, which
+# are not the same.
+described_types <- function(types, templates) {
+  logical <- vapply(
+    templates,
+    function(x) identical(x$storage, "logical"),
+    NA
+  )
+  types[logical & types == "I32"] <- "I32 (logical)"
+  types
 }
 
 # The levels that a factor in a store has after rows of another column are added, and

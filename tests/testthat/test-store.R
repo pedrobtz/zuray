@@ -49,25 +49,14 @@ test_that("every type is identical in another session", {
 test_that("a partitioned table is identical in another session", {
   skip_if_not_installed("callr")
   dir <- local_store()
-  types <- column_types()
-  names(types$named) <- NULL
-  n <- 12
+  types <- all_types(12)
   # The first and the last date that a directory can have, too.
   days <- .Date(c(-719528, 0, 19782, 2932896))
-  rows <- lapply(types, function(x) {
-    i <- rep_len(seq_len(count_values(x)), n)
-    if (inherits(x, "zutempo_duration")) {
-      structure(lapply(unclass(x), `[`, i), class = class(x))
-    } else {
-      x[i]
-    }
-  })
   # The column of dates is neither first nor last.
-  columns <- c(rows[1:3], list(on = rep(days, each = 3)), rows[-(1:3)])
   df <- structure(
-    columns,
+    c(types[1:3], list(on = rep(days, each = 3)), types[-(1:3)]),
     class = "data.frame",
-    row.names = .set_row_names(n)
+    row.names = .set_row_names(12)
   )
   ray_write_splayed(ray_table(df), dir, partition_by = "on", table = "all")
   expect_setequal(
@@ -111,6 +100,212 @@ test_that("the result of a query is written with what R knows of it", {
   expect_identical(ray_collect(ray_open(dir)), ray_collect(none))
   types <- table_info(ray_open(dir))$types
   expect_identical(types, c("STR", "DATE", "I32"))
+})
+
+test_that("what any verb gives is written and opened, for every type (#43)", {
+  df <- all_types(12)
+  types <- names(df)
+  df$row <- seq_len(nrow(df))
+  df$g <- rep_len(1:3, nrow(df))
+  df$day <- as.Date("2024-01-01") + rep_len(0:1, nrow(df))
+  rt <- ray_table(df)
+  # Of the rows of the other table those of one group have a match.
+  other <- ray_filter(rt, g == 1L)
+  renamed <- lapply(setNames(types, paste0("y_", types)), as.name)
+  other <- do.call(ray_select, c(list(other, quote(g), quote(row)), renamed))
+  columns <- lapply(setNames(nm = types), as.name)
+  picked <- function(fun, ...) {
+    lapply(columns, function(x) as.call(list(as.name(fun), x, ...)))
+  }
+  # What R has no factor's order for.
+  ordered <- setdiff(types, "factor")
+  day <- as.difftime(1, units = "days")
+  verbs <- list(
+    ray_filter = function(t) ray_filter(t, double > 0 | is.na(double)),
+    ray_select = function(t) {
+      do.call(
+        ray_select,
+        c(
+          list(t, quote(day)),
+          setNames(picked("is.na"), paste0("no_", types)),
+          setNames(columns, paste0("is_", types)),
+          alist(
+            logical = integer > 0L,
+            unknown = integer > NA,
+            none = NA,
+            all = TRUE,
+            text = "a",
+            no_text = NA_character_,
+            number = double / 2,
+            total = integer + 1L
+          )
+        )
+      )
+    },
+    constants = function(t) {
+      values <- lapply(columns, function(x) {
+        x <- df[[as.character(x)]]
+        x <- keep_values(x, seq_len(count_values(x)) == 1L)
+        call("(", x)
+      })
+      do.call(ray_select, c(list(t, quote(day)), values))
+    },
+    ray_arrange = function(t) ray_arrange(t, desc(integer), character),
+    ray_group = function(t) {
+      ends <- c(
+        setNames(picked("first"), paste0("a_", types)),
+        setNames(picked("last", na.rm = TRUE), paste0("b_", types)),
+        setNames(picked("min")[ordered], paste0("c_", ordered)),
+        alist(some = max(double) > 0, none = first(logical) & NA)
+      )
+      do.call(ray_group, c(list(t, "day"), ends))
+    },
+    by_any = function(t) ray_group(t, c("day", types)),
+    inner = function(t) ray_join(t, other, c("g", "row")),
+    left = function(t) ray_join(t, other, c("g", "row"), "left"),
+    ray_asof_join = function(t) ray_asof_join(t, other, "g", "row"),
+    ray_window_join = function(t) {
+      ends <- setNames(picked("first"), paste0("a_", types))
+      ends$some <- quote(max(double) > 0)
+      do.call(
+        ray_window_join,
+        c(list(t, t, "g", "row", c(-3L, -1L)), ends)
+      )
+    }
+  )
+  for (type in types) {
+    verbs[[paste("ray_pivot", type)]] <- local({
+      value <- type
+      function(t) ray_pivot(t, "day", "row", value, "first")
+    })
+  }
+  # So that the rows are in one order.
+  collect <- function(q, factors) {
+    df <- as.data.frame(q, stringsAsFactors = factors)
+    if (is.null(df$row)) df[order(df$day), ] else df[order(df$row), ]
+  }
+  for (name in names(verbs)) {
+    for (rows in list(rt, ray_filter(rt, row > 12L))) {
+      q <- verbs[[name]](rows)
+      dir <- local_store()
+      ray_write_splayed(q, dir)
+      stored <- list(ray_open(dir))
+      if (nrow(ray_collect(q)) > 0) {
+        ray_write_splayed(q, file.path(dir, "parted"), partition_by = "day")
+        stored[[2]] <- ray_open(file.path(dir, "parted"))
+      }
+      for (back in stored) {
+        for (factors in c(FALSE, TRUE)) {
+          want <- collect(q, factors)
+          got <- collect(back, factors)
+          row.names(want) <- row.names(got) <- NULL
+          expect_identical(got, want, info = name)
+        }
+      }
+    }
+  }
+})
+
+test_that("an attribute that has names is stored without them (#43)", {
+  named <- list(
+    factor = structure(1:2, levels = c(x = "a", y = "b"), class = "factor"),
+    span = structure(c(1, 2), class = "difftime", units = c(u = "mins")),
+    day = structure(c(1, 2), class = c(x = "Date")),
+    at = structure(
+      c(1, 2),
+      class = c("POSIXct", "POSIXt"),
+      tzone = c(x = "Europe/Lisbon")
+    )
+  )
+  plain <- lapply(named, function(x) {
+    attributes(x) <- lapply(attributes(x), as.vector)
+    x
+  })
+  dir <- local_store()
+  ray_write_splayed(ray_table(as.data.frame(named)), dir)
+  expect_identical(read_store(dir), as.data.frame(plain))
+})
+
+test_that("an attribute that holds for the rows is not one of a query's (#43)", {
+  x <- structure(c(1, 2, 3), tsp = c(1, 3, 1), label = "x")
+  y <- structure(1:3, row.names = c("a", "b", "c"))
+  df <- structure(
+    list(x = x, y = y),
+    class = "data.frame",
+    row.names = .set_row_names(3L)
+  )
+  rt <- ray_table(df)
+  expect_identical(as.data.frame(rt), df)
+  want <- data.frame(x = structure(c(2, 3), label = "x"), y = 2:3)
+  expect_identical(ray_collect(ray_filter(rt, y > 1L)), want)
+  dir <- local_store()
+  ray_write_splayed(rt, dir)
+  want <- data.frame(x = structure(c(1, 2, 3), label = "x"), y = 1:3)
+  expect_identical(read_store(dir), want)
+})
+
+test_that("what cannot be opened does not replace what can (#43)", {
+  good <- stored_trades()
+  # Two levels that no value has and that are not text: the record would have two
+  # that are missing.
+  bad <- good
+  levels <- c("b", "a", "\xff", "\xfe")
+  bad$sym <- structure(as.integer(good$sym), levels = levels, class = "factor")
+  for (by in list(NULL, "date")) {
+    dir <- local_store()
+    write_trades(dir, good, partition_by = by)
+    e <- expect_store_error(
+      write_trades(dir, bad, partition_by = by, overwrite = TRUE),
+      dir
+    )
+    expect_match(conditionMessage(e), "`sym`", fixed = TRUE)
+    expect_identical(read_store(dir), good)
+    # And there is no new one.
+    new <- local_store()
+    expect_store_error(write_trades(new, bad, partition_by = by))
+    expect_false(file.exists(new))
+  }
+})
+
+test_that("new files are opened before they take the place of the old (#43)", {
+  # The verbs give no table with a column of lists, which zuray does not read.
+  lists <- eval_handle(
+    "(table [day l] (list [2024.01.01 2024.01.02] (list [1 2] [3])))"
+  )
+  good <- stored_trades()
+  write <- list(
+    splayed = function(dir) {
+      .Call(zuray_splayed_write, lists, dir, TRUE, NULL)
+    },
+    parted = function(dir) {
+      path <- parted_record_path(dir, "table")
+      record <- if (file.exists(path)) read_bytes(path)
+      .Call(
+        zuray_parted_write,
+        lists,
+        1L,
+        dir,
+        "table",
+        c("2024.01.01", "2024.01.02"),
+        as.integer(as.Date("2024-01-01")) + 0:1,
+        TRUE,
+        list(record, as.raw(1), as.raw(2))
+      )
+    }
+  )
+  for (kind in names(write)) {
+    dir <- local_store()
+    write_trades(dir, good, partition_by = if (kind == "parted") "date")
+    no <- write[[kind]](dir)
+    expect_s3_class(no, "zuray_failure")
+    expect_match(no$message, "column `l` holds lists", fixed = TRUE)
+    expect_identical(read_store(dir), good)
+    # Nor is there a table that cannot be opened where there was none.
+    dir <- local_store()
+    expect_s3_class(write[[kind]](dir), "zuray_failure")
+    e <- expect_store_error(ray_open(dir))
+    expect_match(conditionMessage(e), "holds no table", fixed = TRUE)
+  }
 })
 
 test_that("a table that Rayforce wrote has the types of base R", {
@@ -645,6 +840,23 @@ test_that("only a table with the same columns can be added to another", {
   all <- data.frame(date = read_store(dir)$date, other = 1:4)
   ray_write_splayed(ray_table(all), dir, "date", overwrite = TRUE)
   expect_identical(as.data.frame(ray_open(dir)), all)
+})
+
+test_that("a logical that can be NA and an integer are two types of column (#43)", {
+  day <- as.Date("2024-01-01")
+  rt <- ray_table(data.frame(day = rep(day, 3), x = c(1L, NA, 3L)))
+  flags <- ray_select(rt, day, x = x > 1L)
+  for (tables in list(list(flags, rt), list(rt, flags))) {
+    dir <- local_store()
+    ray_write_splayed(tables[[1]], dir, "day")
+    q <- do.call(ray_select, list(tables[[2]], day = day + 1, x = quote(x)))
+    e <- expect_store_error(ray_write_splayed(q, dir, "day"), dir)
+    expect_match(conditionMessage(e), "`x` I32 (logical)", fixed = TRUE)
+    q <- do.call(ray_select, list(tables[[1]], day = day + 1, x = quote(x)))
+    ray_write_splayed(q, dir, "day")
+    want <- rbind(ray_collect(tables[[1]]), ray_collect(q))
+    expect_identical(ray_collect(ray_open(dir)), want)
+  }
 })
 
 test_that("a store has more than one table", {
