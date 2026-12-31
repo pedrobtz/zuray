@@ -100,7 +100,7 @@ static ray_t *check_head(const file *f, head *h)
     if (is_nested(h->mark)) return ray_error("nyi", "%s holds lists, which zuray does not read", f->label);
     if (h->mark == MARK_ENCODED || h->order == 2)
         return ray_error("nyi", "%s is compressed, which zuray does not read", f->label);
-    if (h->order > 2)
+    if (h->order != 0)
         return ray_error("version", "%s has version %d of the format, which this zuray does not know",
                          f->label, h->order);
     if (!is_stored_type(h->type))

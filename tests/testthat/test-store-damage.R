@@ -546,7 +546,7 @@ test_that("a column file of a newer format is refused", {
   for (store in damage_stores(local_store())) {
     path <- file.path(store$files, "price")
     whole <- readBin(path, "raw", file.size(path))
-    for (order in c(2, 3, 255)) {
+    for (order in c(1, 2, 3, 255)) {
       change_file(path, function(x) {
         whole[18] <- as.raw(order)
         whole
