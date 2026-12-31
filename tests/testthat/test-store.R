@@ -1929,6 +1929,22 @@ test_that("a fork that lets a store go does not do so for its parent", {
   expect_identical(seen, c(TRUE, FALSE))
 })
 
+test_that("a store is let go although a fork has its lock open", {
+  skip_on_os("windows") # it has no fork()
+  skip_if_not_installed("callr")
+  seen <- in_process(
+    function(dir) {
+      lock <- zuray:::store_lock(dir, quote(test()))
+      child <- parallel::mcparallel(Sys.sleep(60))
+      on.exit(tools::pskill(child$pid, tools::SIGKILL))
+      zuray:::store_unlock(lock)
+      .Call(zuray:::zuray_parted_busy, dir)
+    },
+    list(local_store())
+  )
+  expect_false(seen)
+})
+
 test_that("a store is let go after any end", {
   dir <- local_store()
   busy <- function() .Call(zuray_parted_busy, dir)
