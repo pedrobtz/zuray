@@ -841,6 +841,13 @@ read.
 - The CRAN review has no FAIL or WARN.
 - A full-profile run is green on the default branch.
 
+**Deviation (2026-12-31).** The full set ran on `210702c`, the merge of #69, and passed
+but for valgrind, which the maintainer had stopped after an hour, with no failure, to
+spend less on CI. Its last whole run was green on `0f0bb21`, and its shorter form for a
+pull request on `6b41198`; after that only tests and `CLAUDE.md` changed before `210702c`.
+The weekly run covers it. The fixes of the CRAN review change tests, credits and prose
+only, and were checked with `R CMD check --as-cran` locally and one check in CI.
+
 **Design.** [§11](design.md#11-acceptance-criteria-for-v010).
 
 ## After 0.1.0
