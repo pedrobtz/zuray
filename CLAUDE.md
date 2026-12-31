@@ -247,6 +247,8 @@ Fixed by the design. Add others when a stage establishes them.
   x86_64 and arm64, so a green local run says nothing about CI there.
   `expect_groups_like_dt()` and `expect_joins_like_dt()` compare with data.table,
   which works only when called from outside a package's namespace (`by_groups()`).
+  What is in a query decides which of its ways through groups the engine takes, so
+  `wrong_queries()` runs each pair of aggregates, and each with every type of key, alone.
   `expect_asof_like_dt()` and `expect_window_like_dt()` do so for the joins by time,
   and need bit64 too. The engine's own joins, as text, have `rolled()` and
   `in_windows()`, in `test-join-text.R`: the verbs avoid what patches 0018 and 0019 change.
@@ -345,6 +347,7 @@ with its reason at the top, are in `tools/patches/`:
 | 0017 | a symbol file that a full disk cut is cut back to what it was |
 | 0018 | as-of and window joins read each time by its own type, or refuse it (#28) |
 | 0019 | a window join's aggregates are right for every type, or an error (#28) |
+| 0020 | each `first` and `last` of a group goes by its own row (#49) |
 
 The C test build keeps the shell (`-DZURAY_SHELL`), which upstream's tests use. On
 Windows `tests/c/win_sh.c` sends their commands to Rtools' `sh`.

@@ -1,0 +1,207 @@
+Subject: Give each first and last of a group the row of its own value
+Files: src/ops/group.c
+
+Where the keys of a `select` with `by:` index an array of groups, each group had
+one row number for all of its `first`s, and one for all of its `last`s. A value
+was taken only from a row that beats this number. So the `first` of one column
+moved it on for the others, and a column whose first value is null got no value
+from any later row: `(first v)` was null beside `(first w)`, and 5 alone. The
+comment there said so, and left it for later. It is worse with several threads,
+which take the rows in no order: a `last` lost its value too, at random, and was
+0 rather than null where the threads' groups were merged.
+
+Now each aggregate of a group has a row number of its own, as in the hash table
+that other groups go to, and the merge takes each value by it. The two arrays
+count in the limit on the threads' memory.
+
+The other engine for groups (agg_engine.c) is right, and takes most queries. It
+does not take the `first` or `last` of a TIMESPAN, which sends all aggregates
+beside it here.
+
+diff --git a/src/ops/group.c b/src/ops/group.c
+--- a/src/ops/group.c
++++ b/src/ops/group.c
+@@ -9545,8 +9545,8 @@
+                           * (AVG/VAR/STDDEV) and all-null finalization
+                           * (MIN/MAX/PROD/FIRST/LAST).  NULL when none of the
+                           * aggs needs null tracking (no HAS_NULLS columns). */
+-    int64_t*  first_row; /* min row index seen per slot (FIRST) [n_slots] */
+-    int64_t*  last_row;  /* max row index seen per slot (LAST)  [n_slots] */
++    int64_t*  first_row; /* row of each FIRST's value [n_slots * n_aggs] */
++    int64_t*  last_row;  /* row of each LAST's value  [n_slots * n_aggs] */
+     int64_t*  sl_null;   /* per-(group, agg) rows of length 0 under an
+                           * AVG(strlen) fusion [n_slots * n_aggs]: the empty
+                           * string is the STR/SYM null, so the emit divides
+@@ -12255,13 +12255,11 @@
+         bool fp = group_fp_type(c->agg_types[i % na]);
+         if (acc->min_val) { if (fp) acc->min_val[i].f = DBL_MAX;  else acc->min_val[i].i = INT64_MAX; }
+         if (acc->max_val) { if (fp) acc->max_val[i].f = -DBL_MAX; else acc->max_val[i].i = INT64_MIN; }
+-    }
+-    /* never allocated under da_lazy (FIRST/LAST merge by row index over
+-     * whole sets); seeded as the allocation does so that lifting that
+-     * exclusion needs nothing here */
+-    for (size_t s = lo; s < hi; s++) {
+-        if (acc->first_row) acc->first_row[s] = INT64_MAX;
+-        if (acc->last_row)  acc->last_row[s]  = INT64_MIN;
++        /* never allocated under da_lazy (FIRST/LAST merge by row index over
++         * whole sets); seeded as the allocation does so that lifting that
++         * exclusion needs nothing here */
++        if (acc->first_row) acc->first_row[i] = INT64_MAX;
++        if (acc->last_row)  acc->last_row[i]  = INT64_MIN;
+     }
+     acc->touched[ch >> 6] |= (uint64_t)1 << (ch & 63);
+     acc->unseeded--;
+@@ -12340,24 +12338,12 @@
+         return;
+     }
+ 
+-    /* Track per-slot row-index bounds when FIRST/LAST is needed.  Pool
+-     * dispatch is work-stealing: tasks may be claimed by a single worker
+-     * out of index order, so rows do NOT arrive in monotonic order within
+-     * a worker.  Use explicit min/max comparison against r and update the
+-     * stored value only when the new row beats the current bound.
+-     *
+-     * Multi-FIRST limitation: first_row[gid] is shared across all FIRST
+-     * aggs in this group, so two FIRST aggs A and B on different columns
+-     * with disjoint null patterns can race — whichever non-null lands
+-     * first stakes first_row and the other agg never gets a chance.
+-     * The result for the "loser" agg is a typed null (nn[idx] stays 0),
+-     * which is strictly safer than leaking the 0 calloc seed but still
+-     * not the true first-non-null value.  Fix would require per-(group,
+-     * agg) first_row arrays — documented for future work. */
+-    bool fl_take_first = (acc->first_row && r < acc->first_row[gid]);
+-    bool fl_take_last  = (acc->last_row  && r > acc->last_row[gid]);
+-    bool first_advanced = false, last_advanced = false;
+-
++    /* FIRST/LAST keep the row of their value.  Pool dispatch is
++     * work-stealing: tasks may be claimed by a single worker out of index
++     * order, so rows do NOT arrive in monotonic order within a worker, and
++     * a value is taken only from a row that beats the one it has.  Each
++     * aggregate has a row of its own: two columns can have their nulls in
++     * different rows. */
+     int64_t* nn = acc->nn_count;
+     for (uint32_t a = 0; a < n_aggs; a++) {
+         if (!c->agg_ptrs[a] && !(c->agg_prod && c->agg_prod[a].enabled))
+@@ -12481,17 +12467,17 @@
+             /* Only stake the first-row claim when this row's value for the
+              * agg column is actually non-null — a null prefix would block
+              * later non-null rows otherwise. */
+-            if (fl_take_first && !is_null) {
++            if (!is_null && r < acc->first_row[idx]) {
+                 if (is_f) acc->sum[idx].f = fv;
+                 else acc->sum[idx].i = iv;
+-                first_advanced = true;
++                acc->first_row[idx] = r;
+                 if (nn) nn[idx]++;
+             }
+         } else if (op == OP_LAST) {
+-            if (fl_take_last && !is_null) {
++            if (!is_null && r > acc->last_row[idx]) {
+                 if (is_f) acc->sum[idx].f = fv;
+                 else acc->sum[idx].i = iv;
+-                last_advanced = true;
++                acc->last_row[idx] = r;
+                 if (nn) nn[idx]++;
+             }
+         } else if (op == OP_MIN) {
+@@ -12521,13 +12507,6 @@
+             if (!is_null && nn) nn[idx]++;
+         }
+     }
+-
+-    /* Commit row-index bounds only when an OP_FIRST/OP_LAST actually
+-     * accepted this row's value.  An all-null row at the smallest index
+-     * must NOT advance first_row[gid] — otherwise the next non-null row
+-     * loses the FIRST race. */
+-    if (first_advanced) acc->first_row[gid] = r;
+-    if (last_advanced)  acc->last_row[gid]  = r;
+ }
+ 
+ /* Off the hot loop: an id past the pinned mapping / snapshot. */
+@@ -20140,6 +20119,7 @@
+              * ~8 bytes per (group, agg). */
+             if (da_any_nullable) arrays_per_agg += 1;
+             if (da_strlen_avg) arrays_per_agg += 1;              /* sl_null */
++            if (da_has_first_last) arrays_per_agg += 2;          /* first_row+last_row */
+             uint64_t cells_per_worker = (uint64_t)n_slots
+                 * ((uint64_t)arrays_per_agg * n_aggs + 1u);
+             uint64_t max_workers = cells_per_worker
+@@ -20152,10 +20132,8 @@
+             bool da_ranged = false;
+             uint32_t da_part_tasks = 0;
+             if ((uint64_t)da_n_workers > max_workers && da_has_first_last) {
+-                /* Several FIRST/LAST aggregates share one first_row/last_row
+-                 * per slot (see da_accum_row): the answer for a null-mixed
+-                 * pair depends on the order the rows arrive in, so past the
+-                 * budget those keep the serial scan in row order. */
++                /* FIRST/LAST merge by row index over whole sets, so past the
++                 * budget they keep the serial scan. */
+                 da_n_workers = 1;
+             } else if ((uint64_t)da_n_workers > max_workers) {
+                 if (n_slots >= 2 * da_n_workers && nrows <= INT32_MAX && !grp_staged) {
+@@ -20263,15 +20241,15 @@
+                 #undef DA_ARR
+                 if (da_has_first_last) {   /* never lazy */
+                     accums[w].first_row = (int64_t*)scratch_alloc(
+-                        &accums[w]._h_first_row, n_slots * sizeof(int64_t));
++                        &accums[w]._h_first_row, total * sizeof(int64_t));
+                     if (!accums[w].first_row) { alloc_ok = false; break; }
+-                    for (uint32_t s = 0; s < n_slots; s++)
+-                        accums[w].first_row[s] = INT64_MAX;
++                    for (size_t i = 0; i < total; i++)
++                        accums[w].first_row[i] = INT64_MAX;
+                     accums[w].last_row = (int64_t*)scratch_alloc(
+-                        &accums[w]._h_last_row, n_slots * sizeof(int64_t));
++                        &accums[w]._h_last_row, total * sizeof(int64_t));
+                     if (!accums[w].last_row) { alloc_ok = false; break; }
+-                    for (uint32_t s = 0; s < n_slots; s++)
+-                        accums[w].last_row[s] = INT64_MIN;
++                    for (size_t i = 0; i < total; i++)
++                        accums[w].last_row[i] = INT64_MIN;
+                 }
+             }
+             if (!alloc_ok) {
+@@ -20498,8 +20476,8 @@
+             /* Merge per-worker accumulators into accums[0].
+              * FIRST/LAST need row-index-aware merge: pool dispatch is
+              * work-stealing, so worker_id ordering does not reflect global
+-             * row order.  Use per-slot first_row/last_row to pick the
+-             * worker whose entry has the smallest/largest row index. */
++             * row order.  Use each aggregate's first_row/last_row to pick
++             * the worker whose value has the smallest/largest row index. */
+             if (has_first_last) {
+                 for (uint32_t w = 1; w < da_n_workers; w++) {
+                     da_accum_t* wa = &accums[w];
+@@ -20518,10 +20496,6 @@
+                     if (need_flags & DA_NEED_SUM) {
+                         for (uint32_t s = 0; s < n_slots; s++) {
+                             size_t base = (size_t)s * n_aggs;
+-                            bool take_first = wa->first_row && merged->first_row &&
+-                                wa->first_row[s] < merged->first_row[s];
+-                            bool take_last  = wa->last_row && merged->last_row &&
+-                                wa->last_row[s]  > merged->last_row[s];
+                             for (uint32_t a = 0; a < n_aggs; a++) {
+                                 size_t idx = base + a;
+                                 uint16_t aop = ext->agg_ops[a];
+@@ -20544,13 +20518,17 @@
+                                             merged->sum[idx].i = (int64_t)((uint64_t)merged->sum[idx].i * (uint64_t)wa->sum[idx].i);
+                                     }
+                                 } else if (aop == OP_FIRST) {
+-                                    if (take_first) merged->sum[idx] = wa->sum[idx];
++                                    if (wa->first_row[idx] < merged->first_row[idx]) {
++                                        merged->sum[idx] = wa->sum[idx];
++                                        merged->first_row[idx] = wa->first_row[idx];
++                                    }
+                                 } else if (aop == OP_LAST) {
+-                                    if (take_last)  merged->sum[idx] = wa->sum[idx];
++                                    if (wa->last_row[idx] > merged->last_row[idx]) {
++                                        merged->sum[idx] = wa->sum[idx];
++                                        merged->last_row[idx] = wa->last_row[idx];
++                                    }
+                                 }
+                             }
+-                            if (take_first) merged->first_row[s] = wa->first_row[s];
+-                            if (take_last)  merged->last_row[s]  = wa->last_row[s];
+                         }
+                     }
+                     if (need_flags & DA_NEED_MIN) {

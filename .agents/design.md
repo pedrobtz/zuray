@@ -552,6 +552,12 @@ rules differ:
 - **`first` and `last` (2026-12-29).** The engine's skip nulls too. The first of
   `(nil? x)`, which has none, says whether the first value was one. So the route by
   row numbers, which was planned here, is not needed.
+- **`first` and `last` beside each other (2026-12-31, #49).** One of a `TIMESPAN` sends
+  its query to an older way of the engine through groups, where all `first`s of a group
+  shared one row number, and all `last`s another. So one could be null, or 0, that is
+  right alone, and with several threads at random. The engine is patched (0020), and
+  not the verb: it is a fault that upstream's own comment names, any query as text has
+  it, and the verb could not tell which way a query goes.
 - **An aggregate in the argument of another (2026-12-29, #27).** The verbs refuse it.
   That is a choice for a clear API, not a guard. As vendored the engine could crash on
   text beside one: where it takes the groups one by one, `min`, `max` and `mode` of a

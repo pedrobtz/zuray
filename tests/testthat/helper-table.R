@@ -87,17 +87,19 @@ column_types <- function() {
   types
 }
 
-# A data frame of `n` rows with a column of every type, without names of elements.
+# The values of `x` at `i`, without names of elements. A duration is a list of fields.
+values_at <- function(x, i) {
+  if (inherits(x, "zutempo_duration")) {
+    return(structure(lapply(unclass(x), `[`, i), class = class(x)))
+  }
+  names(x) <- NULL
+  x[i]
+}
+
+# A data frame of `n` rows with a column of every type.
 all_types <- function(n) {
-  types <- column_types()
-  names(types$named) <- NULL
-  columns <- lapply(types, function(x) {
-    i <- rep_len(seq_len(count_values(x)), n)
-    if (inherits(x, "zutempo_duration")) {
-      structure(lapply(unclass(x), `[`, i), class = class(x))
-    } else {
-      x[i]
-    }
+  columns <- lapply(column_types(), function(x) {
+    values_at(x, rep_len(seq_len(count_values(x)), n))
   })
   structure(columns, class = "data.frame", row.names = .set_row_names(n))
 }

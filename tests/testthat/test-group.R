@@ -35,6 +35,90 @@ test_that("each aggregate is data.table's, over types, NA and sizes of groups", 
   expect_groups_like_dt(df[0, ], NULL, kinds, strings = "t")
 })
 
+# A column of each kind, a key `g` of integers and one row in three missing. The first
+# and the last rows of each group are missing in some columns and not in others.
+with_gaps <- function(n) {
+  pick <- function(x, gap) {
+    x <- rep_len(x, n)
+    group <- (seq_len(n) - 1L) %% 4L
+    turn <- (seq_len(n) - 1L) %/% 4L
+    x[(turn + group) %% 3L == gap | turn == gap | n - turn * 4 < 4 * gap] <- NA
+    x
+  }
+  at <- as.POSIXct("2026-01-05 09:30:00.123456", tz = "UTC")
+  data.frame(
+    g = (seq_len(n) - 1L) %% 4L,
+    i = pick(c(3L, -1L, 100L, 0L, 7L), 0L),
+    x = pick(c(0.5, -2.25, 1e10, 3), 1L),
+    span = pick(as.difftime(c(1.5, -90, 60, 0, 7), units = "mins"), 2L),
+    span2 = pick(as.difftime(c(4, 9, -1), units = "secs"), 0L),
+    at = pick(at + c(60.5, 0, 7), 1L),
+    day = pick(as.Date("2026-01-05") + c(3, 0, 1, 9, 4), 2L),
+    l = pick(c(TRUE, FALSE, FALSE, TRUE, TRUE), 1L),
+    s = pick(c("b", "B", "longer than twelve bytes"), 0L),
+    t = pick(c("b", "longer than twelve bytes", "B"), 2L)
+  )
+}
+
+test_that("two aggregates are right beside each other, whatever they are (#49)", {
+  skip_if_not_installed("data.table")
+  kinds <- c(
+    c(i = "number", x = "number", span = "span", span2 = "span"),
+    c(at = "moment", day = "day", l = "number", s = "text", t = "text")
+  )
+  df <- with_gaps(48)
+  rt <- engine_table(df, "t")
+  plan <- aggregate_plan(kinds, na_rm = TRUE)
+  # To the engine these two are of a type that another column has.
+  ends <- plan$fun %in% c("first", "last")
+  plan <- plan[ends | !plan$name %in% c("span2", "l"), ]
+  want <- dt_groups(df, "g", plan)
+  pairs <- utils::combn(nrow(plan), 2, simplify = FALSE)
+  few <- unless_torture(length(pairs), 40)
+  pairs <- pairs[unique(round(seq(1, length(pairs), length.out = few)))]
+  expect_identical(wrong_queries(rt, "g", plan, pairs, want), character())
+  # The engine groups each day of a partitioned table, and then the results.
+  dir <- local_store()
+  held <- cbind(df[names(df) != "l"], on = as.Date("2026-01-05") + 0:47 %/% 16)
+  ray_write_splayed(ray_table(held, strings = "t"), dir, "on")
+  end <- vapply(
+    pairs,
+    function(pair) {
+      !"l" %in% plan$name[pair] &&
+        all(plan$fun[pair] %in% c("first", "last", "max"))
+    },
+    NA
+  )
+  wrong <- wrong_queries(ray_open(dir), "g", plan, pairs[end], want)
+  expect_identical(wrong, character())
+  # And with what tells whether a value is missing beside them.
+  plan <- aggregate_plan(kinds, na_rm = FALSE)
+  plan <- plan[plan$fun %in% c("first", "last", "max"), ]
+  want <- dt_groups(df, "g", plan)
+  pairs <- utils::combn(nrow(plan), 2, simplify = FALSE)
+  few <- unless_torture(length(pairs), 20)
+  pairs <- pairs[unique(round(seq(1, length(pairs), length.out = few)))]
+  expect_identical(wrong_queries(rt, "g", plan, pairs, want), character())
+})
+
+test_that("first() and last() on several threads are each their own (#49)", {
+  skip_if_not_installed("data.table")
+  old <- ray_set_threads(2)
+  withr::defer(ray_set_threads(old))
+  df <- with_gaps(300000)
+  # Missing at one end, in all that a thread takes.
+  df$i[1:120000] <- NA
+  df$x[180001:300000] <- NA
+  kinds <- c(i = "number", x = "number", span = "span", span2 = "span")
+  plan <- aggregate_plan(kinds, na_rm = TRUE)
+  plan <- plan[plan$fun %in% c("first", "last"), ]
+  want <- dt_groups(df, "g", plan)
+  rt <- ray_table(df[c("g", names(kinds))])
+  # The threads take the rows in no order, so more than once.
+  sets <- rep(list(seq_len(nrow(plan)), c(3L, 4L), c(7L, 6L, 5L)), 5)
+  expect_identical(wrong_queries(rt, "g", plan, sets, want), character())
+})
+
 test_that("many groups of many rows, on more than one thread, are data.table's", {
   skip_if_not_installed("data.table")
   skip_if_not_installed("bit64")

@@ -389,11 +389,32 @@ dt_aggregate <- function(fun, name, held, na_rm) {
   }
 }
 
-# Each aggregate of the columns in `kinds`, with `na.rm` false and true, in one
-# query, against data.table on the same groups. `kinds` has the kind of each column.
-# Only sums, means and deviations have a tolerance (relative, `1e-9`): R's own differ
-# by platform.
-expect_groups_like_dt <- function(df, by, kinds, strings = NULL) {
+# Every aggregate that the columns in `kinds` take: a data frame with the `name` of the
+# column, `fun` and `na_rm`, and in `expr` the call. `kinds` has the kind of each column.
+aggregate_plan <- function(kinds, na_rm = c(FALSE, TRUE)) {
+  plan <- expand.grid(
+    name = names(kinds),
+    fun = kind_aggregates("number"),
+    na_rm = na_rm,
+    stringsAsFactors = FALSE
+  )
+  takes <- lapply(kinds, kind_aggregates)
+  plan <- plan[mapply(function(x, f) f %in% takes[[x]], plan$name, plan$fun), ]
+  plan$expr <- lapply(seq_len(nrow(plan)), function(i) {
+    call(plan$fun[i], as.name(plan$name[i]), na.rm = plan$na_rm[i])
+  })
+  plan
+}
+
+# The keys of each row as one text.
+group_text <- function(x, by) {
+  parts <- lapply(by, function(name) plain_values(x[[name]]))
+  do.call(paste, c(parts, sep = "\r"))
+}
+
+# What data.table gives for each row of `plan`, on the groups of `by`: `values`, and
+# the `key` and number of `rows` of each group.
+dt_groups <- function(df, by, plan) {
   dt <- data.table::as.data.table(df)
   # data.table sums an integer as one, and does not know zuint's class.
   wide <- names(dt)[vapply(dt, inherits, NA, what = "zu_int64")]
@@ -401,35 +422,8 @@ expect_groups_like_dt <- function(df, by, kinds, strings = NULL) {
     text <- as.character(dt[[name]])
     data.table::set(dt, j = name, value = bit64::as.integer64(text))
   }
-  plan <- expand.grid(
-    name = names(kinds),
-    fun = kind_aggregates("number"),
-    na_rm = c(FALSE, TRUE),
-    stringsAsFactors = FALSE
-  )
-  takes <- lapply(kinds, kind_aggregates)
-  plan <- plan[mapply(function(x, f) f %in% takes[[x]], plan$name, plan$fun), ]
-  exprs <- lapply(seq_len(nrow(plan)), function(i) {
-    call(plan$fun[i], as.name(plan$name[i]), na.rm = plan$na_rm[i])
-  })
-  names(exprs) <- sprintf("e%d", seq_along(exprs))
-  rt <- engine_table(df, strings)
-  got <- do.call(ray_group, c(list(rt, by), exprs, list(rows = quote(n()))))
-  got <- ray_collect(got)
   sizes <- by_groups(dt, quote(list(rows = .N)), by)
-  if (is.null(by)) {
-    testthat::expect_identical(got$rows, nrow(df))
-    at <- 1L
-  } else {
-    text <- function(x) {
-      parts <- lapply(by, function(name) plain_values(x[[name]]))
-      do.call(paste, c(parts, sep = "\r"))
-    }
-    at <- match(text(sizes), text(got))
-    testthat::expect_identical(sort(at), seq_len(nrow(got)))
-    testthat::expect_identical(got$rows[at], sizes$rows)
-  }
-  want <- lapply(seq_len(nrow(plan)), function(i) {
+  values <- lapply(seq_len(nrow(plan)), function(i) {
     held <- dt[[plan$name[i]]]
     expr <- dt_aggregate(plan$fun[i], plan$name[i], held, plan$na_rm[i])
     if (nrow(df) == 0 && is.null(by)) {
@@ -439,22 +433,71 @@ expect_groups_like_dt <- function(df, by, kinds, strings = NULL) {
     }
     plain_values(by_groups(dt, bquote(list(v = .(expr))), by)$v)
   })
-  got <- lapply(names(exprs), function(name) plain_values(got[[name]])[at])
-  for (i in seq_along(want)) {
-    if (
-      plan$fun[i] %in% c("sum", "mean", "sd", "var") && is.double(want[[i]])
-    ) {
-      near <- abs(got[[i]] - want[[i]]) <= 1e-9 * abs(want[[i]])
-      got[[i]][which(near)] <- want[[i]][which(near)]
+  key <- if (!is.null(by)) group_text(sizes, by)
+  list(values = values, key = key, rows = sizes$rows)
+}
+
+# Whether `got` is `want`, the answer to `fun`. Only sums, means and deviations have a
+# tolerance (relative, `1e-9`): R's own differ by platform.
+like_answer <- function(got, want, fun) {
+  if (fun %in% c("sum", "mean", "sd", "var") && is.double(want)) {
+    near <- abs(got - want) <= 1e-9 * abs(want)
+    got[which(near)] <- want[which(near)]
+  }
+  identical(got, want)
+}
+
+# Each aggregate of the columns in `kinds`, with `na.rm` false and true, in one
+# query, against data.table on the same groups.
+expect_groups_like_dt <- function(df, by, kinds, strings = NULL) {
+  plan <- aggregate_plan(kinds)
+  exprs <- setNames(plan$expr, sprintf("e%d", seq_len(nrow(plan))))
+  want <- dt_groups(df, by, plan)
+  rt <- engine_table(df, strings)
+  got <- do.call(ray_group, c(list(rt, by), exprs, list(rows = quote(n()))))
+  got <- ray_collect(got)
+  if (is.null(by)) {
+    testthat::expect_identical(got$rows, nrow(df))
+    at <- 1L
+  } else {
+    at <- match(want$key, group_text(got, by))
+    testthat::expect_identical(sort(at), seq_len(nrow(got)))
+    testthat::expect_identical(got$rows[at], want$rows)
+  }
+  for (i in seq_along(exprs)) {
+    value <- plain_values(got[[names(exprs)[i]]])[at]
+    if (!like_answer(value, want$values[[i]], plan$fun[i])) {
+      label <- paste(deparse(exprs[[i]]), "by", paste(by, collapse = ", "))
+      testthat::expect_identical(value, want$values[[i]], label = label)
     }
   }
-  if (identical(got, want)) {
-    return(testthat::succeed())
-  }
-  for (i in which(!mapply(identical, got, want))) {
-    label <- paste(deparse(exprs[[i]]), "by", paste(by, collapse = ", "))
-    testthat::expect_identical(got[[i]], want[[i]], label = label)
-  }
+  testthat::succeed()
+}
+
+# Each set of rows of `plan` in `sets` as a query of its own, with the groups of `by`
+# in the engine's table `rt`. `want` is from dt_groups(). What is in a query decides
+# which way the engine takes. `held` makes of a result what data.table had. Returns the
+# queries with a wrong answer, as text.
+wrong_queries <- function(rt, by, plan, sets, want, held = identity) {
+  wrong <- lapply(sets, function(set) {
+    exprs <- setNames(plan$expr[set], paste0("e", seq_along(set)))
+    q <- do.call(ray_group, c(list(rt, by), exprs))
+    got <- tryCatch(ray_collect(q), zuray_error = conditionMessage)
+    text <- paste(vapply(exprs, deparse, ""), collapse = ", ")
+    if (is.character(got)) {
+      return(paste0(text, ": ", got))
+    }
+    got <- held(got)
+    at <- match(want$key, group_text(got, by))
+    right <- identical(sort(at), seq_len(nrow(got)))
+    for (i in seq_along(set)) {
+      value <- plain_values(got[[length(by) + i]])[at]
+      right <- right &&
+        like_answer(value, want$values[[set[i]]], plan$fun[set[i]])
+    }
+    if (!right) text
+  })
+  as.character(unlist(wrong))
 }
 
 # Keys as text, so that data.table compares those of two types as R does.
