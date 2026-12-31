@@ -17,6 +17,7 @@ PKG_CPPFLAGS += -DZURAY_SHELL
 endif
 
 HERE := ../tests/c
+STORE_H := zuray_store.h zuray_store_files.h
 BUILD := $(HERE)/build/$(FLAVOUR)
 CSTD ?= -std=gnu17
 WARN ?= -Wall -pedantic -Wstrict-prototypes
@@ -88,7 +89,7 @@ $(BUILD)/fuzz_store: $(HERE)/fuzz_store.c $(BUILD)/libzuray.a
 # The harness without libFuzzer.
 $(BUILD)/replay_store$(EXE): $(BUILD)/replay_store.o $(ENGINE) $(WIN_SH)
 	$(LINK)
-$(BUILD)/replay_store.o: $(HERE)/fuzz_store.c zuray_host.h zuray_convert.h zuray_store.h
+$(BUILD)/replay_store.o: $(HERE)/fuzz_store.c zuray_host.h zuray_convert.h $(STORE_H)
 	$(COMPILE) $(WARN) -DZT_REPLAY -c $< -o $@
 
 $(BUILD)/vendor/%.o: vendor/%.c zuray_host.h
@@ -96,10 +97,10 @@ $(BUILD)/vendor/%.o: vendor/%.c zuray_host.h
 ifeq ($(FLAVOUR),mutants)
 # With the mutants that .github/workflows/mutation.yaml switches on one by one.
 MUTATED := $(BUILD)/zuray.o $(filter $(BUILD)/zuray_%,$(ENGINE))
-$(MUTATED): $(BUILD)/%.o: %.c zuray_host.h zuray_convert.h zuray_store.h
+$(MUTATED): $(BUILD)/%.o: %.c zuray_host.h zuray_convert.h $(STORE_H)
 	@mkdir -p $(@D) && $(MULL_CC) $(CSTD) -DNDEBUG -fPIC $(PKG_CPPFLAGS) -I. $(R_CPPFLAGS) -c $< -o $@
 else
-$(BUILD)/zuray_%.o: zuray_%.c zuray_host.h zuray_convert.h zuray_store.h
+$(BUILD)/zuray_%.o: zuray_%.c zuray_host.h zuray_convert.h $(STORE_H)
 	$(COMPILE) $(WARN) -c $< -o $@
 endif
 $(BUILD)/%_shim.o: $(HERE)/%_shim.c $(HERE)/shim.h zuray_host.h

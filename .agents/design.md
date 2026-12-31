@@ -794,9 +794,9 @@ from a newer version.
 
 The files are the engine's, so that Rayforce reads what zuray writes and the
 other way round. What zuray adds is in three places: a check of every file
-before the engine maps it, and the writing and opening of partitions
-(`src/zuray_store.c`), and a record of what R knows of the columns
-(`R/record.R`).
+before the engine maps it, and the opening of partitions (`src/zuray_store.c`), the
+writing of partitions (`src/zuray_store_write.c`), and a record of what R knows of the
+columns (`R/record.R`).
 
 Decided in Stage 7 (2026-12-29). The interface:
 
