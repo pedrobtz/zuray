@@ -234,7 +234,7 @@ check_aggregate <- function(name, x, scope) {
     text <- sprintf(message, called(name), kinds[[x$kind]], shown(x$expr))
     refuse_expr(text, scope)
   }
-  class <- x$column$template$attributes$class
+  class <- x$column$template$attributes[["class"]]
   if (name %in% c("min", "max") && "factor" %in% class) {
     if (!"ordered" %in% class) {
       message <- "%s has no meaning for the factor `%s`, which is not ordered"

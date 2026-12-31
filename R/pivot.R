@@ -118,7 +118,7 @@ pivot_names <- function(q, cols, call) {
       column$value <- list("as", "'STR", column$id)
       column$type <- "STR"
       column$template <- NULL
-    } else if (any(zutempo_class %in% column$template$attributes$class)) {
+    } else if (any(zutempo_class %in% column$template$attributes[["class"]])) {
       column$template <- NULL
     }
     column

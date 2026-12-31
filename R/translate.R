@@ -206,7 +206,7 @@ column_node <- function(column, expr, scope) {
   node$expr <- expr
   if (kind == "text") {
     node$string <- column$type == "STR"
-    node$levels <- column$template$attributes$levels
+    node$levels <- column$template$attributes[["levels"]]
   }
   node
 }
@@ -305,7 +305,7 @@ as_node <- function(node, scope) {
   out$number <- if (kind %in% c("integer", "double")) data
   out$template <- plan$template
   if (kind == "text") {
-    out$levels <- plan$template$attributes$levels
+    out$levels <- plan$template$attributes[["levels"]]
   }
   out$expr <- node$expr
   out

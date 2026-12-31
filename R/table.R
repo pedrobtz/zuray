@@ -196,7 +196,7 @@ as_tibble.zuray_table <- function(x, ..., times = NULL) {
 # take it, or inside I() takes the ten for rows. `templates` are the columns'.
 check_tibble <- function(names, templates, call) {
   for (i in seq_along(names)) {
-    class <- templates[[i]]$attributes$class
+    class <- templates[[i]]$attributes[["class"]]
     if (zutempo_class[["TIMESPAN"]] %in% class && !has_zutempo()) {
       name <- names[i]
       problem <- paste(

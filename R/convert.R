@@ -223,7 +223,7 @@ check_column <- function(plan, lossy, subject) {
     ),
     invalid = sprintf(
       "is not a valid %s %s",
-      intersect(plan$template$attributes$class, zutempo_class)[1],
+      intersect(plan$template$attributes[["class"]], zutempo_class)[1],
       where
     ),
     encoding = sprintf("has text %s that is not valid UTF-8", where)
@@ -261,7 +261,7 @@ vector_types <- c(
 is_exact <- function(type, template, all) {
   type %in%
     names(zutempo_class) &&
-    (all || zutempo_class[[type]] %in% template$attributes$class)
+    (all || zutempo_class[[type]] %in% template$attributes[["class"]])
 }
 
 # The value a handle holds, or column number `column` of a table. `template` is
@@ -299,11 +299,11 @@ copy_out <- function(
     refuse(subject, sprintf(problem, row), row)
   }
   if (exact) {
-    if (zutempo_class[[type]] %in% template$attributes$class) {
+    if (zutempo_class[[type]] %in% template$attributes[["class"]]) {
       attributes(x) <- template$attributes
     } else {
       if (type != "TIMESPAN") {
-        names(x) <- template$attributes$names
+        names(x) <- template$attributes[["names"]]
       }
       class(x) <- zutempo_class[[type]]
     }
@@ -314,18 +314,20 @@ copy_out <- function(
   }
 
   attributes <- template$attributes
-  if ("factor" %in% attributes$class) {
+  if ("factor" %in% attributes[["class"]]) {
     if (!factors) {
-      names(x) <- attributes$names
+      names(x) <- attributes[["names"]]
       return(x)
     }
     attributes$levels <- levels_with(x, attributes, subject)
-    x <- match(x, attributes$levels)
-  } else if (type %in% c("TIME", "TIMESPAN") && attributes$units != "secs") {
-    x <- x / seconds_per[[attributes$units]]
+    x <- match(x, attributes[["levels"]])
+  } else if (
+    type %in% c("TIME", "TIMESPAN") && attributes[["units"]] != "secs"
+  ) {
+    x <- x / seconds_per[[attributes[["units"]]]]
   } else if (type == "I64") {
     # bit64's comes back as zuint's.
-    attributes$class <- c(intersect(attributes$class, "AsIs"), int64_class)
+    attributes$class <- c(intersect(attributes[["class"]], "AsIs"), int64_class)
   }
   # A time that R had as an integer can have a fraction now, or more than an integer
   # holds: in an aggregate, or in a partition from another day.
@@ -345,12 +347,12 @@ is_whole <- function(x) {
 # The levels of a factor with those that its text needs besides. A partition of a
 # stored table can have text from after the levels were written, and that is not NA.
 levels_with <- function(text, attributes, subject) {
-  row <- which(!is.na(text) & !text %in% attributes$levels)
-  if (length(row) && "ordered" %in% attributes$class) {
+  row <- which(!is.na(text) & !text %in% attributes[["levels"]])
+  if (length(row) && "ordered" %in% attributes[["class"]]) {
     problem <- "has the text \"%s\" in row %.0f, which is not one of its levels"
     refuse(subject, sprintf(problem, text[row[1]], row[1]), row[1])
   }
-  c(attributes$levels, unique(text[row]))
+  c(attributes[["levels"]], unique(text[row]))
 }
 
 # The class of a column that did not come from R.

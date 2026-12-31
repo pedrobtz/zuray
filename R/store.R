@@ -739,7 +739,7 @@ added_columns <- function(info, columns, at, dir, table, call) {
     old <- info$template$columns[[i]]
     new <- columns[[i]]$template
     levels <- all_levels(old$attributes, new$attributes)
-    if (is.null(levels) && "factor" %in% old$attributes$class) {
+    if (is.null(levels) && "factor" %in% old$attributes[["class"]]) {
       problem <- paste(
         "has a table `%s` whose column `%s` is an ordered factor with other",
         "levels"
@@ -768,13 +768,17 @@ described_types <- function(types, templates) {
 }
 
 # The levels that a factor in a store has after rows of another column are added, and
-# NULL when there is no factor or the rows do not fit.
+# NULL when there is no factor or the rows do not fit. `$` would match a part of a name.
 all_levels <- function(old, new) {
-  if (!"factor" %in% old$class) {
+  if (!"factor" %in% old[["class"]]) {
     return(NULL)
   }
-  if (!"ordered" %in% old$class) {
-    return(union(old$levels, new$levels))
+  if (!"ordered" %in% old[["class"]]) {
+    return(union(old[["levels"]], new[["levels"]]))
   }
-  if (all(new$levels %in% old$levels) && "factor" %in% new$class) old$levels
+  if (
+    all(new[["levels"]] %in% old[["levels"]]) && "factor" %in% new[["class"]]
+  ) {
+    old[["levels"]]
+  }
 }

@@ -161,6 +161,8 @@ Fixed by the design. Add others when a stage establishes them.
   names the column. The one exception is a time finer than a nanosecond (§6). A
   new type or class needs a rule there; an unknown class is refused, never read
   by its storage (zuint's `uint64` is a double to `typeof()`).
+- **A vector's attributes are read with `[["levels"]]`, never `$levels`**, which takes
+  `levels_note` for it (#48).
 - **Check every column before copying the first.** Symbols stay in the engine
   for good (§6).
 - **R strings and the engine take turns.** Making or translating one can

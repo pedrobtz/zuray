@@ -336,3 +336,80 @@ test_that("a table prints as the engine shows it", {
     ))
   )
 })
+
+test_that("an attribute whose name begins like one of R's is not taken for it (#48)", {
+  more <- list(
+    classes = "factor",
+    levels_note = c("q", "p"),
+    names_of = "x",
+    units_note = "weeks",
+    tzone_note = "Asia/Tokyo",
+    storage_note = 1
+  )
+  with_more <- function(x) {
+    attributes(x) <- c(attributes(x), more)
+    x
+  }
+  frame <- function(x) {
+    n <- count_values(x)
+    structure(
+      list(x = x, i = seq_len(n)),
+      class = "data.frame",
+      row.names = .set_row_names(n)
+    )
+  }
+  types <- column_types()
+  for (name in names(types)) {
+    x <- types[[name]]
+    names(x) <- if (is.list(x)) names(x)
+    df <- frame(x)
+    other <- frame(with_more(x))
+    answers <- function(df) {
+      rt <- ray_table(df)
+      take <- function(...) as.list(ray_collect(...))
+      ordered <- !is.factor(x) || is.ordered(x)
+      list(
+        same = as.list(as.data.frame(rt)),
+        with_factors = as.list(as.data.frame(rt, stringsAsFactors = TRUE)),
+        sorted = take(ray_arrange(rt, x)),
+        filtered = take(ray_filter(rt, !is.na(x) & x == x)),
+        ends = take(ray_group(rt, NULL, x = first(x), y = last(x))),
+        most = if (ordered) take(ray_group(rt, NULL, x = max(x, na.rm = TRUE))),
+        joined = take(ray_arrange(
+          ray_join(rt, ray_select(rt, i, y = x), "i", "left"),
+          i
+        ))
+      )
+    }
+    # The same values, and the attributes besides.
+    given <- if (is.factor(x)) "with_factors" else "same"
+    kept <- attributes(answers(other)[[given]]$x)
+    expect_identical(kept[names(more)], more, label = name)
+    plain <- function(answers) {
+      lapply(answers, lapply, function(column) {
+        attributes(column)[names(more)] <- NULL
+        column
+      })
+    }
+    expect_identical(plain(answers(other)), plain(answers(df)), label = name)
+  }
+
+  # Text is compared and sorted as text.
+  rt <- ray_table(one_column(with_more(c("z", "p", "q"))))
+  expect_identical(
+    as.vector(ray_collect(ray_arrange(rt, x))$x),
+    c("p", "q", "z")
+  )
+  expect_identical(nrow(ray_collect(ray_filter(rt, x < "z"))), 2L)
+
+  # And a day is added to a table of days as text too.
+  dir <- local_store()
+  for (day in 1:2) {
+    df <- one_column(with_more(c("z", "p")))
+    df$on <- as.Date("2024-01-01") + day
+    ray_write_splayed(ray_table(df), dir, "on")
+  }
+  got <- as.data.frame(ray_open(dir))$x
+  expect_identical(attributes(got), more)
+  expect_identical(as.vector(got), c("z", "p", "z", "p"))
+})
