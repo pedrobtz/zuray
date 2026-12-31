@@ -219,13 +219,21 @@ query_tree <- function(q) {
 
 select_tree <- function(clauses) list("select", rayfall_dict(clauses))
 
+# A column as a verb passes it on: its value is the one it has.
+passed_on <- function(column) {
+  column$value <- column$id
+  column
+}
+
+# Columns that are passed on, as a `select` has them.
+by_id <- function(ids) structure(as.list(ids), names = ids)
+
 # A `select` that makes the columns `made`, passes the others of `ids` on, and gives those
 # of `ids` in their order. An expression reads the columns that are made before it. Where
 # there are no rows, the engine then does not always know the type of what comes of it, and
 # gives a list (#53). So the expressions are first.
 made_first <- function(clauses, made, ids, sorts = list()) {
-  passed <- setdiff(ids, names(made))
-  passed <- structure(as.list(passed), names = passed)
+  passed <- by_id(setdiff(ids, names(made)))
   tree <- select_tree(c(clauses, made, passed, sorts))
   list("xcols", tree, name_vector(ids))
 }

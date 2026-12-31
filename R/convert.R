@@ -258,11 +258,11 @@ vector_types <- c(
 )
 
 # Whether a vector comes back as zutempo's class: when it went in as one, or
-# when the user asked for `all` times so.
-is_exact <- function(type, template, all) {
+# when the user asked for all times so, with `times`.
+is_exact <- function(type, template, times) {
   type %in%
     names(zutempo_class) &&
-    (all || zutempo_class[[type]] %in% template$attributes[["class"]])
+    (times || zutempo_class[[type]] %in% template$attributes[["class"]])
 }
 
 # The value a handle holds, or column number `column` of a table. `template` is

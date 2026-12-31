@@ -37,6 +37,10 @@ check_choice <- function(x, choices, arg, call) {
   x
 }
 
+# What a message says of zutempo where it is missing.
+from_universe <-
+  "version 0.1.0 or later; install it from https://pedrobtz.r-universe.dev"
+
 # Whether all times are to be zutempo's. Without zutempo that is refused here,
 # before anything runs. `note` ends the message.
 check_times <- function(times, call, note = "") {
@@ -50,7 +54,7 @@ check_times <- function(times, call, note = "") {
   if (!has_zutempo()) {
     message <- paste(
       "`times = \"zutempo\"` needs the zutempo package,",
-      "version 0.1.0 or later; install it from https://pedrobtz.r-universe.dev"
+      from_universe
     )
     zuray_abort(message, "argument", call)
   }

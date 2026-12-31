@@ -136,10 +136,7 @@ grouped <- function(q, keys, exprs, env, call) {
     zuray_abort("a table without columns has no groups", "argument", call)
   }
   scope <- group_scope(q$columns, keys, env, call)
-  kept <- lapply(keys, function(column) {
-    column$value <- column$id
-    column
-  })
+  kept <- lapply(keys, passed_on)
   out <- with_columns(q, exprs, scope, kept)
   if (length(scope$groups$values) == 0) {
     # Without an aggregate the engine reads all columns, for their first values.
@@ -154,12 +151,10 @@ grouped <- function(q, keys, exprs, env, call) {
     # type where there are no rows (#53).
     ids <- column_ids(q$columns)
     read <- c(column_ids(keys), Filter(function(id) reads_any(values, id), ids))
-    passed <- structure(as.list(unique(read)), names = unique(read))
-    clauses <- list(from = select_tree(c(clauses, ahead, passed)))
+    clauses <- list(from = select_tree(c(clauses, ahead, by_id(unique(read)))))
   }
   if (length(keys)) {
-    ids <- column_ids(keys)
-    clauses$by <- rayfall_dict(structure(as.list(ids), names = ids))
+    clauses$by <- rayfall_dict(own_values(keys))
   }
   new_query(select_tree(c(clauses, values)), out$columns, out$ids)
 }
@@ -184,6 +179,9 @@ aggregated <- function(tree, scope) {
   }
   named_once(tree, "values", "a", scope)
 }
+
+# A function that takes an aggregate and what it is of, and gives its name.
+adder <- function(scope) function(...) aggregated(list(...), scope)
 
 # The name of a tree among those in `field`. One that is there is used again.
 named_once <- function(tree, field, prefix, scope) {
@@ -266,7 +264,7 @@ check_aggregate <- function(name, x, scope) {
 
 # An aggregate of `x`, a node on the rows, as a node on the groups.
 aggregate_node <- function(name, x, na_rm, scope) {
-  add <- function(...) aggregated(list(...), scope)
+  add <- adder(scope)
   if (name %in% c("first", "last")) {
     return(end_node(name, x, na_rm, add))
   }

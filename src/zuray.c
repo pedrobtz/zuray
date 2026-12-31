@@ -33,6 +33,7 @@
 
 #include "core/crc32.h"
 #include "core/pool.h"
+#include "core/qstats.h"
 #include "lang/env.h"
 #include "lang/eval.h"
 #include "lang/format.h"
@@ -102,11 +103,16 @@ static SEXP refusal(void)
 
 /* Print what the engine wrote. Never with an engine call below us: printing in
  * R can jump. Each piece is in R's memory by then, so a jump leaks nothing, and
- * the rest stays queued for the next call. */
+ * the rest stays queued for the next call. A piece that R has no memory for is
+ * freed by the next call. */
 static void print_engine_text(void)
 {
+    static zuray_text *held;
+    free(held);
+    held = NULL;
     zuray_text *t;
     while ((t = zuray_text_take())) {
+        held = t;
         size_t len = t->len;
         int is_stderr = t->is_stderr;
         const void *vmax = vmaxget();
@@ -115,6 +121,7 @@ static void print_engine_text(void)
             memcpy(copy, t->text, len);
             copy[len] = '\0';
         }
+        held = NULL;
         free(t);
         /* A NUL ends a C string: print what lies on each side of it. */
         for (size_t i = 0; copy && i < len; i += strlen(copy + i) + 1) {
@@ -126,10 +133,13 @@ static void print_engine_text(void)
 
 /* ---- threads and the runtime -------------------------------------------- */
 
+/* As many as there are CPUs, but no more than the engine has counters for. */
 static int thread_count(void)
 {
     if (ray_pool_live()) return (int)ray_pool_size();
-    return engine.threads ? engine.threads : (int)ray_pool_default_total();
+    if (engine.threads) return engine.threads;
+    uint32_t n = ray_pool_default_total();
+    return n < RAY_QS_MAX_WORKERS ? (int)n : (int)RAY_QS_MAX_WORKERS;
 }
 
 static void stop_engine(void)

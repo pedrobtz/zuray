@@ -167,8 +167,9 @@ read_bytes <- function(path) {
     )
   }
   suppressWarnings(
-    for (try in 1:100) {
-      if (!is.null(bytes <- try_to_read())) {
+    for (i in 1:100) {
+      bytes <- try_to_read()
+      if (!is.null(bytes)) {
         return(bytes)
       }
       if (!is_listed()) {
@@ -328,7 +329,7 @@ abort_changing <- function(dir, call) {
 }
 
 open_splayed <- function(dir, check, call) {
-  for (try in seq_len(most_tries)) {
+  for (i in seq_len(most_tries)) {
     files <- .Call(zuray_splayed_dir, dir)
     files <- store_value(files, dir, cannot_open, call)
     bytes <- read_bytes(record_path(files))

@@ -185,9 +185,7 @@ logical_template <- list(attributes = NULL, storage = "logical")
 # A node as a column of a query's result.
 output <- function(node) {
   if (!is.null(node$column)) {
-    column <- node$column
-    column$value <- column$id
-    return(column)
+    return(passed_on(node$column))
   }
   value <- node$value
   template <- row_free(node$template)
