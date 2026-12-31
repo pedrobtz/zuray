@@ -85,4 +85,9 @@
     Condition
       Error in `ray_eval()`:
       ! `x` is also a column of `d`; give the value another name
+    Code
+      ray_select(ray_table(data.frame(x = 1)), note = "")
+    Condition
+      Error in `ray_select()`:
+      ! column `note` is an empty string, which the engine cannot tell from NA; use NA instead
 

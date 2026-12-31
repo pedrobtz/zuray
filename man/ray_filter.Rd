@@ -65,7 +65,8 @@ As in R, a comparison with \code{NA} is \code{NA}, and an integer result out of 
 \code{NA}, though without R's warning. These points differ:
 \itemize{
 \item The engine has no infinite number. A result that would be infinite, such as
-\code{1 / 0}, is \code{NA}. \code{Inf} in an expression is a \code{zuray_value_error}.
+\code{1 / 0}, is \code{NA}. \code{Inf} in an expression is a \code{zuray_value_error}. So is \code{""} as
+a new column, which the engine cannot tell from \code{NA}; \code{x == ""} works.
 \item Text is compared and sorted by its bytes in UTF-8, as R does in the C locale:
 \code{"B"} comes before \code{"a"}. A factor is compared as text, and only for
 equality.

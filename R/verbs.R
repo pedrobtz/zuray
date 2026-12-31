@@ -29,7 +29,8 @@
 #' `NA`, though without R's warning. These points differ:
 #'
 #' * The engine has no infinite number. A result that would be infinite, such as
-#'   `1 / 0`, is `NA`. `Inf` in an expression is a `zuray_value_error`.
+#'   `1 / 0`, is `NA`. `Inf` in an expression is a `zuray_value_error`. So is `""` as
+#'   a new column, which the engine cannot tell from `NA`; `x == ""` works.
 #' * Text is compared and sorted by its bytes in UTF-8, as R does in the C locale:
 #'   `"B"` comes before `"a"`. A factor is compared as text, and only for
 #'   equality.
@@ -123,6 +124,12 @@ with_columns <- function(q, exprs, scope, before = list()) {
     if (is.null(name)) {
       message <- "a new column needs a name: `name = %s`"
       refuse_expr(sprintf(message, shown(exprs[[i]])), scope)
+    }
+    if (isTRUE(node$empty)) {
+      refuse(
+        subject(sprintf("column `%s`", name), name, "", scope$call),
+        "is an empty string, which the engine cannot tell from NA; use NA instead"
+      )
     }
     column <- output(node)
     column$name <- name

@@ -656,7 +656,9 @@ rules differ:
   by their class before their storage is looked at (2026-12-29).
 - **`character` to `RAY_SYM`.** Null is `NA_character_`. The engine cannot
   tell it from `""`, so `""` is an error by default. Merging the two
-  silently would create false join matches. `SYM` is the default because
+  silently would create false join matches. So `""` as a new column of a verb is an
+  error too (2026-12-31, #50): it came back as `NA`. In a comparison it is a value as
+  any other, for no column has it. `SYM` is the default because
   as-of joins, window joins and pivots do not accept `STR` keys, and a
   `STR` key does not join to a `SYM` one. `strings` names
   the columns to store as `STR` instead (D16).
