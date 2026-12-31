@@ -824,7 +824,10 @@ Decided in Stage 7 (2026-12-29). The interface:
 - **Column and table names are names of files**, so they have to be good ones on
   Linux, macOS and Windows alike: no `/ \ : * ? " < > |`, no device name, no dot
   first or last, and no two that differ only in case. A store can be copied to
-  another system, and an error then would come too late.
+  another system, and an error then would come too late. So a table's name is compared
+  with those that the directories have, and not by asking the system whether it is there
+  (2026-12-31, #60). A name that the session's encoding does not have is refused, for R
+  would write another one (2026-12-31, #61).
 - **A directory with anything else in it is refused**, and so is a splayed table
   where there are partitions and the other way round.
 - **In the directory of a date only a directory is a table** (2026-12-31, #44). A file

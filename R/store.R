@@ -74,7 +74,13 @@ check_column_files <- function(names, call) {
 
 check_table_name <- function(table, call) {
   table <- check_text(table, "table", call)
-  problem <- if (table == "") "is empty" else file_name_problems(table)
+  problem <- if (table == "") {
+    "is empty"
+  } else if (enc2utf8(enc2native(table)) != enc2utf8(table)) {
+    "has a letter that the encoding of this session does not have"
+  } else {
+    file_name_problems(table)
+  }
   if (!is.na(problem)) {
     message <- "`table` is the name of a directory, and `%s` %s"
     zuray_abort(sprintf(message, table, problem), "argument", call)
@@ -104,7 +110,8 @@ look_store <- function(dir, call) {
     return(list(kind = "splayed", dates = character(), others = FALSE))
   }
   plain <- files[!startsWith(files, ".")]
-  parts <- plain[grepl("^[0-9.]+$", plain)]
+  # As bytes, for a name need not be text.
+  parts <- plain[grepl("^[0-9.]+$", plain, useBytes = TRUE)]
   parts <- parts[dir.exists(file.path(dir, parts))]
   dates <- grepl(date_dir, parts)
   dates[dates] <- !is.na(as_days(parts[dates]))
@@ -134,7 +141,10 @@ dates_with <- function(dir, table, dates) {
 # The names of a store's tables, which are directories. A date can have files too.
 store_tables <- function(dir, dates) {
   paths <- list.files(file.path(dir, dates), full.names = TRUE)
-  sort(unique(basename(paths[dir.exists(paths)])), method = "radix")
+  # R does not mark their encoding, and sort() needs it. One that is no text is none of
+  # a table.
+  names <- enc2utf8(basename(paths[dir.exists(paths)]))
+  sort(unique(names[validUTF8(names)]), method = "radix")
 }
 
 record_path <- function(files) file.path(files, ".zuray")
@@ -489,7 +499,7 @@ with_record <- function(x, record, call) {
 #' @param dir The directory to write to. It is created if it is not there.
 #' @param partition_by `NULL`, or the name of the column of dates to partition by.
 #' @param table The name of the table in a partitioned store. By default it is
-#'   `"table"`.
+#'   `"table"`. Two tables of a store cannot have names that differ only in case.
 #' @param overwrite Whether to replace a table that is there, or its partitions of
 #'   the same dates. By default they are an error.
 #' @return `dir`, invisibly.
@@ -714,14 +724,13 @@ write_parted <- function(
   store_value(done, dir, cannot_write, call)
 }
 
-# Two tables cannot differ in case alone, for then they are one on some systems.
+# Two tables cannot differ in case alone, for then they are one on some systems. There
+# dir.exists() takes one name for the other, so this compares with those in the directories.
 check_table_case <- function(dir, table, dates, call) {
-  if (length(dates) && length(dates_with(dir, table, dates)) == 0) {
-    tables <- store_tables(dir, dates)
-    same <- tables[tolower(tables) == tolower(table)]
-    if (length(same)) {
-      store_abort(dir, sprintf("has a table called `%s`", same[1]), call)
-    }
+  tables <- store_tables(dir, dates)
+  same <- tables[tolower(tables) == tolower(table)]
+  if (length(same) && !table %in% same) {
+    store_abort(dir, sprintf("has a table called `%s`", same[1]), call)
   }
 }
 

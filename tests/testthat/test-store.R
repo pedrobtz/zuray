@@ -932,11 +932,84 @@ test_that("a store has more than one table", {
   expect_identical(as.data.frame(ray_open(dir, "quotes")), quotes)
   expect_identical(read_store(dir, "trades"), df)
   expect_store_error(ray_open(dir, "other"), dir)
-  # On some systems this is the same directory.
-  write <- function() {
-    ray_write_splayed(ray_table(quotes), dir, "date", "Trades")
+})
+
+test_that("no two tables have names that differ only in case (#60)", {
+  # On some systems the two are one directory, on others not.
+  df <- data.frame(date = as.Date("2024-01-02") + 0:1, x = 1:2)
+  other <- transform(df, date = date + 5)
+  for (names in list(
+    c("table", "Table"),
+    c("\u00e9t\u00e9", "\u00c9t\u00e9")
+  )) {
+    dir <- local_store()
+    ray_write_splayed(ray_table(df), dir, "date", names[1])
+    for (rows in list(df, other)) {
+      for (overwrite in c(FALSE, TRUE)) {
+        e <- expect_store_error(
+          ray_write_splayed(ray_table(rows), dir, "date", names[2], overwrite),
+          dir
+        )
+        called <- sprintf("called `%s`", names[1])
+        expect_match(conditionMessage(e), called, fixed = TRUE)
+      }
+    }
+    ray_write_splayed(ray_table(other), dir, "date", names[1])
+    expect_identical(as.data.frame(ray_open(dir))$x, c(1:2, 1:2))
   }
-  expect_store_error(write(), dir)
+})
+
+test_that("a table's name can have letters that are not ASCII (#61)", {
+  df <- data.frame(date = as.Date("2024-01-02") + 0:1, x = 1:2)
+  more <- transform(df, date = date + 5)
+  dir <- local_store()
+  name <- "pre\u00e7os"
+  ray_write_splayed(ray_table(df), dir, "date", name)
+  expect_identical(as.data.frame(ray_open(dir)), df)
+  expect_identical(as.data.frame(ray_open(dir, name)), df)
+  # Also when it is given in another encoding.
+  latin <- iconv(name, "UTF-8", "latin1")
+  expect_identical(as.data.frame(ray_open(dir, latin)), df)
+  ray_write_splayed(ray_table(more), dir, "date", latin)
+  expect_identical(as.data.frame(ray_open(dir)), rbind(df, more))
+  # Beside others, before and after it.
+  for (other in c("a", "quotes", "\u4ef7\u683c")) {
+    ray_write_splayed(ray_table(more), dir, "date", other)
+    expect_identical(as.data.frame(ray_open(dir, other)), more)
+  }
+  e <- expect_error(ray_open(dir), class = "zuray_argument_error")
+  listed <- "`a`, `pre\u00e7os`, `quotes`, `\u4ef7\u683c`"
+  expect_match(conditionMessage(e), listed, fixed = TRUE)
+})
+
+test_that("a name that this session cannot write is refused, not changed", {
+  dir <- local_store()
+  rt <- ray_table(data.frame(date = as.Date("2024-01-02"), x = 1))
+  ray_write_splayed(rt, dir, "date", "plain")
+  ray_write_splayed(rt, dir, "date", "pre\u00e7os")
+  withr::local_locale(LC_CTYPE = "C")
+  skip_if(l10n_info()[["UTF-8"]])
+  for (call in list(
+    quote(ray_write_splayed(rt, dir, "date", "caf\u00e9")),
+    quote(ray_open(dir, "pre\u00e7os")),
+    quote(ray_open(dir))
+  )) {
+    expect_error(eval(call), class = "zuray_argument_error")
+  }
+  expect_length(list.files(file.path(dir, "2024.01.02")), 2)
+  expect_identical(nrow(as.data.frame(ray_open(dir, "plain"))), 1L)
+})
+
+test_that("a file whose name is no text is not looked at", {
+  dir <- local_store()
+  df <- data.frame(date = as.Date("2024-01-02"), x = 1)
+  ray_write_splayed(ray_table(df), dir, "date")
+  # Not every system has such names.
+  strange <- "a\xff"
+  suppressWarnings(dir.create(file.path(dir, strange)))
+  suppressWarnings(dir.create(file.path(dir, "2024.01.02", strange)))
+  expect_no_warning(got <- as.data.frame(ray_open(dir)))
+  expect_identical(got, df)
 })
 
 # ---- what is refused ---------------------------------------------------------
@@ -1044,7 +1117,11 @@ test_that("of two writes that do not fit, one is refused, whenever it comes (#58
     keys = list(NULL, write(keys, "date"), write(keys, "day")),
     splayed = list(NULL, write(whole), write(other, "date")),
     parted = list(NULL, write(whole, "date"), write(other)),
-    names = list(NULL, write(whole, "date"), write(other, "date", "Table")),
+    names = list(
+      NULL,
+      write(whole, "date"),
+      write(transform(whole, date = day), "date", "Table")
+    ),
     replaced = list(
       write(other, "date"),
       write(transform(whole, date = day), "date", overwrite = TRUE),

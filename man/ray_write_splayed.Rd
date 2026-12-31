@@ -20,7 +20,7 @@ ray_write_splayed(
 \item{partition_by}{\code{NULL}, or the name of the column of dates to partition by.}
 
 \item{table}{The name of the table in a partitioned store. By default it is
-\code{"table"}.}
+\code{"table"}. Two tables of a store cannot have names that differ only in case.}
 
 \item{overwrite}{Whether to replace a table that is there, or its partitions of
 the same dates. By default they are an error.}
